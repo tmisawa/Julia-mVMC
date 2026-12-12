@@ -23,3 +23,49 @@ mpiexec -n 4 julia -t1 --startup-file=no --project=. -J/tmp/mvmc.so tool/vmc.jl 
 比較用の [L=128 ベンチマーク](../cpu_l128/compare_mpi.py) は
 `--cli --sysimage /tmp/mvmc.so` で起動から終了までを計測する。
 `--cli` のみなら通常のパッケージキャッシュを使う。
+
+## 短いジョブ向けに起動時間を減らす
+
+起動時間が無視できない場合は、別のファイルに `--strip-metadata` 付きでビルドできる。
+
+```sh
+JULIA_IMAGE_THREADS=5 julia --project=benchmark/sysimage benchmark/sysimage/build.jl --strip-metadata /tmp/mvmc-small.so
+mpiexec -n 8 julia -t1 --startup-file=no --project=. -J/tmp/mvmc-small.so tool/vmc.jl -e namelist.def zqp_opt.dat
+```
+
+このオプションは Julia のシステムイメージから docstring とソース位置情報を省く。
+スタックトレースで行番号を追いにくくなるため、開発や不具合調査には通常版を使う。
+追加の入力に応じた実行時コンパイルは有効なままになる。
+
+単一ノード（Ryzen 9 9955HX、Julia 1.13.4、MPICH 5、1 ランク 1 スレッド）で、
+イメージは 455 MiB から 364 MiB に縮小した。L=128、合計 320 サンプルの
+物理量測定 1 回を通常版と交互に起動した例を示す。各版で予熱 1 回を除く 8 回の中央値で、
+`mpiexec` の起動から終了までを含む。ビルド時間は含めていない。
+
+| MPI ランク数 | 通常版 (秒) | `--strip-metadata` (秒) |
+|---:|---:|---:|
+| 4 | 0.491 | 0.479 |
+| 8 | 0.460 | 0.430 |
+| 16 | 0.639 | 0.588 |
+
+この例ではランク数を増やすと起動コストが増え、16 ランクの所要時間が 8 ランクを上回った。
+実行環境で両方のイメージを比較するには、上記ベンチマークの `--sysimage` にそれぞれのパスを渡す。
+
+## 連続測定と単発測定の比較
+
+`compare_mpi.py` の `--measurements` で 1 回の起動あたりの物理量測定回数
+（`NDataQtySmp`、既定値 1）を設定できる。
+以下では `C_BIN` と `RUST_BIN` を MPI 対応の各実行ファイル、`INPUTS` を
+mvmc-rs の `benchmark/cpu_scaling_l128/inputs` に設定する。
+
+```sh
+for count in 1 4; do
+    python3 benchmark/cpu_l128/compare_mpi.py "$C_BIN" "$RUST_BIN" "$INPUTS" \
+        --ranks 8 --cli --sysimage /tmp/mvmc-small.so --measurements "$count" --reps 5
+done
+```
+
+物理量測定の所要時間は全測定の合計で、各回のサンプル数は全ランク合計 320。
+4 回なら合計 1,280 サンプルを生成し、4 組すべてのエネルギーと 1 体・2 体 Green 関数を
+C 版と照合する。各回は同じジョブ内で進むため、初期状態から独立に 4 回起動する場合とは
+乱数列が異なる。最適化のステップ数は `--steps` で個別に設定する。
