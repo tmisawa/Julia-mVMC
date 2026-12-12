@@ -102,6 +102,11 @@ function validate_supported_para_opt_modpara(modpara::ModParaParameters)
             "with NLanczosMode = 1 or 2.",
         )
     end
+    return _validate_sr_split(modpara)
+end
+
+# C 1.5 checks this in readdef.c even when only measuring observables.
+function _validate_sr_split(modpara::ModParaParameters)
     if modpara.nsplit_size > 1 && modpara.nsrcg != 0
         error(
             "NSplitSize > 1 with SR-CG is not supported: sample splitting by " *
@@ -150,7 +155,7 @@ Unsupported projection and Lanczos combinations are rejected by
 `validate_supported_phys_cal_data`.
 """
 function validate_supported_phys_cal_modpara(modpara::ModParaParameters)
-    return nothing
+    return _validate_sr_split(modpara)
 end
 
 """

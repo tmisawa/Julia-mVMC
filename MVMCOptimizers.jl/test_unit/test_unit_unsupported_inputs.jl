@@ -206,7 +206,15 @@ end
         @test occursin("NSplitSize > 1 with SR-CG", msg)
 
         phys_data = ExpertModeData()
+        phys_data.modpara.vmc_calc_mode = 1
         phys_data.modpara.nsplit_size = 3
+        for cg in (1, 2)
+            phys_data.modpara.nsrcg = cg
+            threw, msg = capture_error_message(() -> vmc_phys_cal!(phys_data))
+            @test threw
+            @test occursin("NSplitSize > 1 with SR-CG", msg)
+        end
+        phys_data.modpara.nsrcg = 0
         phys_data.modpara.nsp_gauss_leg = 2
         phys_data.i_flg_orbital_general = 1
         threw, msg = capture_error_message(() -> vmc_phys_cal!(phys_data))
