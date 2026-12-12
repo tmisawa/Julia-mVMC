@@ -1,22 +1,36 @@
 using PackageCompiler
 
 function build_options(args)
-    compact = length(args) == 2 && first(args) == "--strip-metadata"
-    if !(compact || length(args) == 1) || startswith(last(args), "-") || isempty(last(args))
-        error("Usage: build.jl [--strip-metadata] DESTINATION")
-    end
-    return abspath(last(args)), compact ? `--strip-metadata` : ``
+    usage = "Usage: build.jl [--strip-metadata] [--filter-stdlibs] DESTINATION"
+    isempty(args) && error(usage)
+    destination = last(args)
+    (isempty(destination) || startswith(destination, "-")) && error(usage)
+    flags = args[1:end-1]
+    allunique(flags) && all(in(("--strip-metadata", "--filter-stdlibs")), flags) ||
+        error(usage)
+    compact = "--strip-metadata" in flags
+    filtered = "--filter-stdlibs" in flags
+    # A filtered build must start from a fresh base. Let the requested
+    # packages load their dependencies instead of forcing the entire graph.
+    return (sysimage_path=abspath(destination),
+            sysimage_build_args=compact ? `--strip-metadata` : ``,
+            incremental=!filtered, filter_stdlibs=filtered,
+            include_transitive_dependencies=!filtered)
 end
 
-destination, build_args = build_options(ARGS)
-root = normpath(joinpath(@__DIR__, "..", ".."))
-# Train with a singleton communicator outside the MPI launcher. No live MPI
-# state is serialized. PackageCompiler only retains the compiled methods.
-withenv("JULIA_MVMC_MPI"=>"1", "OPENBLAS_NUM_THREADS"=>"1", "OMP_NUM_THREADS"=>"1") do
-    create_sysimage(
-        [:MVMCOptimizers, :MPI];
-        project=root, sysimage_path=destination, cpu_target="native",
-        sysimage_build_args=build_args,
-        precompile_execution_file=joinpath(@__DIR__, "workload.jl"),
-    )
+function build_image(args)
+    options = build_options(args)
+    root = normpath(joinpath(@__DIR__, "..", ".."))
+    # Train outside the launcher. PackageCompiler retains the compiled methods,
+    # so no live MPI communicator is carried over to the new processes.
+    withenv("JULIA_MVMC_MPI"=>"1", "OPENBLAS_NUM_THREADS"=>"1", "OMP_NUM_THREADS"=>"1") do
+        create_sysimage(
+            [:MVMCOptimizers, :MPI];
+            project=root, cpu_target="native",
+            precompile_execution_file=joinpath(@__DIR__, "workload.jl"),
+            options...,
+        )
+    end
 end
+
+abspath(PROGRAM_FILE) == (@__FILE__) && build_image(ARGS)

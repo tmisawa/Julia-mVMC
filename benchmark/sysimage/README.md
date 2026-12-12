@@ -51,6 +51,38 @@ mpiexec -n 8 julia -t1 --startup-file=no --project=. -J/tmp/mvmc-small.so tool/v
 この例ではランク数を増やすと起動コストが増え、16 ランクの所要時間が 8 ランクを上回った。
 実行環境で両方のイメージを比較するには、上記ベンチマークの `--sysimage` にそれぞれのパスを渡す。
 
+## 標準ライブラリの読み込みを絞る
+
+`--filter-stdlibs` は Julia の既定イメージを引き継がずにビルドする。
+PackageCompiler に依存関係を一括ロードさせず、MPI と MVMCOptimizers から
+実際に読み込まれるモジュールを含める。`--strip-metadata` と独立に指定できる。
+
+```sh
+julia --project=benchmark/sysimage benchmark/sysimage/runtests.jl
+JULIA_IMAGE_THREADS=6 julia --project=benchmark/sysimage benchmark/sysimage/build.jl \
+    --strip-metadata --filter-stdlibs /tmp/mvmc-filtered.so
+mpiexec -n 8 julia -t1 --startup-file=no --project=. -J/tmp/mvmc-filtered.so tool/vmc.jl -e namelist.def zqp_opt.dat
+```
+
+上記の単一ノードで PackageCompiler 2.4.5 を使用した。両方に `--strip-metadata` を指定し、
+`--filter-stdlibs` を加えると 364 MiB から 307 MiB に縮小した。
+MPICH の `-bind-to core` でランクを固定し、2 つの版を試行ごとに順番を入れ替えて実行した。
+起動の比較には `using MPI, MVMCOptimizers`、`MPI.Init()`、`MPI.Barrier(MPI.COMM_WORLD)`、
+`MPI.Finalize()` のみを実行するスクリプトを使った。
+測定込みの列は L=128、全ランク合計 320 サンプルの物理量測定 1 回。
+起動から終了までの中央値を秒で示す。各版で予熱 1 回を除き、起動のみは 17 回、測定込みは 9 回。
+
+| ランク数 | 起動のみ | 起動のみ・絞り込みあり | 測定込み | 測定込み・絞り込みあり |
+|---:|---:|---:|---:|---:|
+| 1 | 0.145 | 0.134 | 1.072 | 1.064 |
+| 4 | 0.217 | 0.198 | 0.647 | 0.624 |
+| 8 | 0.242 | 0.233 | 0.500 | 0.438 |
+| 16 | 0.383 | 0.342 | 0.601 | 0.554 |
+
+全試行でエネルギーと 1 体・2 体 Green 関数のファイルが両版で一致した。
+実行時間はホスト負荷やランク配置でも変動する。別の入力や追加モジュールを使うと
+起動後に必要なコンパイルが増える場合があるため、実際のジョブで比較すること。
+
 ## 連続測定と単発測定の比較
 
 `compare_mpi.py` の `--measurements` で 1 回の起動あたりの物理量測定回数
