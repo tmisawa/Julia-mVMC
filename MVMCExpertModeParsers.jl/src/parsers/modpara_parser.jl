@@ -115,7 +115,7 @@ function parse_modpara_parameter!(
     context::ParsingContext,
 )
     # Basic system parameters
-    # Support both "NSite" and "Nsite" (C implementation accepts both)
+    # Match C CheckWords for every keyword. Keep values and diagnostics verbatim.
     key = lowercase(name)
     if key == "outputdir"
         params.output_dir = value
@@ -146,19 +146,19 @@ function parse_modpara_parameter!(
 
         # Calculation modes
         # Support both "NVMCCalMode" and "VMCCalMode" (C implementation uses "NVMCCalMode")
-    elseif name == "VMCCalMode" || name == "NVMCCalMode"
+    elseif key in ("vmccalmode", "nvmccalmode")
         params.vmc_calc_mode = safe_parse_int(value, DEFAULT_VMC_CALC_MODE)
-    elseif name == "LanczosMode" || name == "NLanczosMode"
+    elseif key in ("lanczosmode", "nlanczosmode")
         params.lanczos_mode = safe_parse_int(value, DEFAULT_LANCZOS_MODE)
 
         # VMC parameters
-    elseif name == "NSROptItrStep"
+    elseif key == "nsroptitrstep"
         params.nsr_opt_itr_step = safe_parse_int(value, DEFAULT_NSR_OPT_ITR_STEP)
-    elseif name == "NSROptItrSmp"
+    elseif key == "nsroptitrsmp"
         params.nsr_opt_itr_smp = safe_parse_int(value, DEFAULT_NSR_OPT_ITR_SMP)
-    elseif name == "NSROptFixSmp"
+    elseif key == "nsroptfixsmp"
         params.nsr_opt_fix_smp = safe_parse_int(value, 1)
-    elseif name == "NVMCWarmUp"
+    elseif key == "nvmcwarmup"
         params.nvmc_warmup = safe_parse_int(value, DEFAULT_NVMC_WARMUP)
     elseif key in ("nvmcinterval", "nvmcsample")
         number = parse(Float64, value)
@@ -171,19 +171,19 @@ function parse_modpara_parameter!(
         end
 
         # SR parameters
-    elseif name == "DSROptRedCut"
+    elseif key == "dsroptredcut"
         params.dsr_opt_red_cut = safe_parse_float(value, DEFAULT_DSR_OPT_RED_CUT)
-    elseif name == "DSROptStaDel"
+    elseif key == "dsroptstadel"
         params.dsr_opt_sta_del = safe_parse_float(value, DEFAULT_DSR_OPT_STA_DEL)
-    elseif name == "DSROptStepDt"
+    elseif key == "dsroptstepdt"
         params.dsr_opt_step_dt = safe_parse_float(value, DEFAULT_DSR_OPT_STEP_DT)
-    elseif name == "DSROptCGTol"
+    elseif key == "dsroptcgtol"
         params.dsr_opt_cg_tol = safe_parse_float(value, DEFAULT_DSR_OPT_CG_TOL)
-    elseif name == "NSROptCGMaxIter"
+    elseif key == "nsroptcgmaxiter"
         params.nsr_opt_cg_max_iter = safe_parse_int(value, DEFAULT_NSR_OPT_CG_MAX_ITER)
 
         # Random number generation
-    elseif name == "RndSeed"
+    elseif key == "rndseed"
         params.rnd_seed = safe_parse_int(value, DEFAULT_RND_SEED)
     elseif key == "nsplitsize"
         params.nsplit_size = parse(Cint, value)
@@ -202,9 +202,9 @@ function parse_modpara_parameter!(
         params.two_sz = parse(Cint, value; base=10)
 
         # Data output
-    elseif name == "NDataIdxStart"
+    elseif key == "ndataidxstart"
         params.n_data_idx_start = safe_parse_int(value, DEFAULT_N_DATA_IDX_START)
-    elseif name == "NDataQtySmp"
+    elseif key == "ndataqtysmp"
         params.n_data_qty_smp = safe_parse_int(value, DEFAULT_N_DATA_QTY_SMP)
     elseif key == "cdatafilehead"
         params.c_data_file_head = value
@@ -212,55 +212,55 @@ function parse_modpara_parameter!(
         params.c_para_file_head = value
 
         # File control
-    elseif name == "NFileFlushInterval"
+    elseif key == "nfileflushinterval"
         params.n_file_flush_interval = safe_parse_int(value, DEFAULT_N_FILE_FLUSH_INTERVAL)
-    elseif name == "NStore"
+    elseif key == "nstore"
         # NStoreO: 0 = normal, !=0 = store O samples for BLAS calculation
         params.nstore_o = safe_parse_int(value, 1)  # Default is 1 (from C SetDefaultValuesModPara)
     elseif key == "nsrcg"
         params.nsrcg = parse(Cint, value)
         params.nsrcg in 0:2 || error("NSRCG must be 0, 1 or 2")
-    elseif name == "useDiagScale"
+    elseif key == "usediagscale"
         # C CG option: DiagScale-preconditioned CG
         params.use_diag_scale = safe_parse_int(value, 0)
-    elseif name == "RescaleSmat"
+    elseif key == "rescalesmat"
         # C CG option: Slater-block S-matrix rescaling before SR-CG
         params.rescale_smat = safe_parse_int(value, 0)
-    elseif name == "NSRCGFallback"
+    elseif key == "nsrcgfallback"
         # C 1.4.0: retry a failed SR-CG solve with the other CG variant
         params.nsrcg_fallback = safe_parse_int(value, 0)
-    elseif name == "NSRCGAbortOnFail"
+    elseif key == "nsrcgabortonfail"
         # C 1.4.0: abort on a failed SR-CG solve (default 1)
         params.nsrcg_abort_on_fail = safe_parse_int(value, 1)
-    elseif name == "reweight"
+    elseif key == "reweight"
         params.reweight = safe_parse_int(value, 0)
 
     # Complex flag
-    elseif name == "ComplexType"
+    elseif key == "complextype"
         params.complex_flag = safe_parse_int(value, DEFAULT_COMPLEX_FLAG)
 
         # RBM parameters
-    elseif name == "Nneuron"
+    elseif key == "nneuron"
         params.nneuron = safe_parse_int(value, DEFAULT_NNEURON)
-    elseif name == "NneuronGeneral"
+    elseif key == "nneurongeneral"
         params.nneuron_general = safe_parse_int(value, DEFAULT_NNEURON)
-    elseif name == "NneuronCharge"
+    elseif key == "nneuroncharge"
         params.nneuron_charge = safe_parse_int(value, DEFAULT_NNEURON)
-    elseif name == "NneuronSpin"
+    elseif key == "nneuronspin"
         params.nneuron_spin = safe_parse_int(value, DEFAULT_NNEURON)
-    elseif name == "NBlockSize_RBMRatio"
+    elseif key == "nblocksize_rbmratio"
         params.nblock_size_rbm_ratio = safe_parse_int(value, DEFAULT_NBLOCK_SIZE_RBM_RATIO)
 
         # Lanczos parameters
-    elseif name == "NOneBodyG"
+    elseif key == "nonebodyg"
         params.n_one_body_g = safe_parse_int(value, DEFAULT_N_ONE_BODY_G)
-    elseif name == "NTwoBodyG"
+    elseif key == "ntwobodyg"
         params.n_two_body_g = safe_parse_int(value, DEFAULT_N_TWO_BODY_G)
-    elseif name == "NTwoBodyGEx"
+    elseif key == "ntwobodygex"
         params.n_two_body_g_ex = safe_parse_int(value, DEFAULT_N_TWO_BODY_G_EX)
 
         # Exchange update
-    elseif name == "NExUpdatePath"
+    elseif key == "nexupdatepath"
         params.nex_update_path = safe_parse_int(value, DEFAULT_NEX_UPDATE_PATH)
 
     else
