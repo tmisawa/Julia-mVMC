@@ -42,12 +42,23 @@ using MVMCOptimizers
                     file = "zvo_$(tag)_001.dat"
                     got = row(joinpath(output_dir, file))
                     @test length(got) == length(ref)
-                    @test all(isapprox.(got, ref; atol = 1e-8, rtol = 1e-9, nans = true))
+                    function compare_row(values)
+                        if kind == "repair" && tag == "ls_out"
+                            # In this Kondo fixture the discriminant cancels.
+                            # Perturbing the C moments by one ulp changes the
+                            # variance by ~5e-6 and alpha by ~2.4e-6.
+                            @test values[1] ≈ ref[1] atol = 2e-8
+                            @test values[2] ≈ ref[2] atol = 7e-6
+                            @test values[3] ≈ ref[3] atol = 3.5e-6
+                        elseif kind == "repair" && tag == "ls_qqqq"
+                            @test all(isapprox.(values, ref; rtol = 1e-12))
+                        else
+                            @test all(isapprox.(values, ref; atol = 1e-8, rtol = 1e-9, nans = true))
+                        end
+                    end
+                    compare_row(got)
                     if haskey(ENV, "MVMC_150_BIN")
-                        external = row(joinpath(input, "output", file))
-                        @test all(
-                            isapprox.(external, ref; atol = 1e-8, rtol = 1e-9, nans = true),
-                        )
+                        compare_row(row(joinpath(input, "output", file)))
                     end
                 end
                 if kind == "repair"
