@@ -459,19 +459,16 @@ function _lanczos_pfaffians_real!(ele_idx, data::ExpertModeData, state::VMCOptim
     mat = ws.pfapack_workspace.workspaces[1].buf_m_real
     for q in eachindex(sm.pf_m_real)
         offset = (q - 1) * nsite2 * nsite2
-        max_abs2 = 0.0
         @inbounds for i in 1:n
             ri = ele_idx[i] + (i > ne ? n_site : 0)
             for j in 1:n
                 rj = ele_idx[j] + (j > ne ? n_site : 0)
                 x = -sm.slater_elm_real[offset + ri * nsite2 + rj + 1]
                 mat[j, i] = x
-                max_abs2 = max(max_abs2, abs2(x))
             end
         end
-        max_abs2 < 1e-14 ^ 2 && return 2
         info = _ordinary_dsktf2_c_order!(mat, piv)
-        info == 0 || return info
+        _full_skew_usable(info, mat) || return info
         pf = utu2pfa(n, mat, n, piv)
         isfinite(pf) || return 1
         pf_new[q] = pf

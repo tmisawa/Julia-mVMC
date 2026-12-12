@@ -3456,14 +3456,13 @@ function calculate_m_all_fsz!(
 
         # Call the LTL factorization (zsktf2) - only needs matrix and pivot array
         info = julia_zsktf2!(inv_m, iwork)
-        info != 0 && return info
+        _full_skew_usable(info, inv_m) || return info
 
         # Calculate Pfaffian using utu2pfa(n, a, lda, ipiv)
         pfaff = utu2pfa(n_size, inv_m, n_size, iwork)
-        if !isfinite(real(pfaff) + imag(pfaff))
+        if !(info == 0 ? isfinite(real(pfaff) + imag(pfaff)) : isfinite(pfaff))
             return qp_local
         end
-        pf_m_temp[qp_local] = pfaff
 
         # Calculate inverse matrix
         # cimpl_utu2inv!(n, a, lda, ipiv, work, buf, ldb)
@@ -3475,6 +3474,8 @@ function calculate_m_all_fsz!(
                 inv_m[i, j] = -inv_m[i, j]
             end
         end
+        info > 0 && !all(isfinite, inv_m) && return qp_local
+        pf_m_temp[qp_local] = pfaff
     end
 
     # Copy results back to state
@@ -5062,13 +5063,14 @@ function calculate_m_all_fsz_real!(
             ]
         end
         info = julia_dsktf2!(inv_m, thread_ws.iwork)
-        info != 0 && return info
+        _full_skew_usable(info, inv_m) || return info
         pfaff = utu2pfa(n_size, inv_m, n_size, thread_ws.iwork)
         !isfinite(pfaff) && return qp_local
-        pf_m_temp[qp_local] = pfaff
         cimpl_utu2inv!(n_size, inv_m, n_size, thread_ws.iwork,
             thread_ws.v_t_real, thread_ws.buf_m_real, n_size)
         inv_m .*= -1
+        info > 0 && !all(isfinite, inv_m) && return qp_local
+        pf_m_temp[qp_local] = pfaff
     end
 
     # Preserve Julia's all-QP staged publication; leave complex shadows and

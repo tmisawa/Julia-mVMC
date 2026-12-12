@@ -12,7 +12,7 @@ function gc_cofactor!(cache, idx, n, i, j, q, L)
             matrix[a, b] = cache.slater[off+2L*idx[u]+idx[v]+1]
         end
     end
-    _ordinary_zsktf2_c_order!(matrix, cache.pivots)==0 || return zero(ComplexF64)
+    _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix) || return zero(ComplexF64)
     return sign*utu2pfa(n-2, matrix, n-2, cache.pivots)
 end
 
@@ -26,7 +26,7 @@ function gc_inverse_component!(cache, idx, n, q, L, work, vt)
         matrix[i, j] = cache.slater[off+2L*idx[i]+idx[j]+1]
     end
     scale = maximum(abs, matrix)
-    _ordinary_zsktf2_c_order!(matrix, cache.pivots)==0 || return nothing
+    _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix) || return nothing
     pf = utu2pfa(n, matrix, n, cache.pivots)
     isfinite(pf) && !iszero(pf) || return nothing
     any(i -> abs(matrix[i, i+1]) <= eps(Float64)*scale, 1:2:(n-1)) && return nothing
