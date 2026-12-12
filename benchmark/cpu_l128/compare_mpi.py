@@ -25,8 +25,11 @@ def compare(args, root):
             shutil.copytree(args.inputs / name, directory)
             params = directory / "modpara.def"
             text = params.read_text()
-            for key, value in (("NVMCSample", 320 // chains), ("NSplitSize", args.split),
-                               ("NSROptItrStep", args.steps)):
+            settings = {"NVMCSample": 320 // chains, "NSplitSize": args.split,
+                        "NSROptItrStep": args.steps}
+            if name == "phys":
+                settings["NDataQtySmp"] = args.measurements
+            for key, value in settings.items():
                 text, count = re.subn(rf"(?m)^{key}\s+\d+", f"{key} {value}", text)
                 assert count == 1
             params.write_text(text)
@@ -71,9 +74,9 @@ def compare(args, root):
                 if trial:
                     times[impl, name].append(elapsed)
 
-        def table(impl, kind):
+        def table(impl, kind, index):
             indexed = impl == "C" or name == "phys" or (args.cli and impl == "Julia")
-            suffix = "_001" if indexed else ""
+            suffix = f"_{index:03d}" if indexed else ""
             path = root / impl / name / "output" / f"zvo_{kind}{suffix}.dat"
             rows = path.read_text().splitlines()
             if kind == "out":
@@ -86,11 +89,17 @@ def compare(args, root):
             assert len(times[impl, name]) == args.reps
             print(impl, name, "median", median(times[impl, name]), flush=True)
         for kind in (["out"] if name == "opt" else ["out", "cisajs", "cisajscktalt"]):
-            ref = table("C", kind)
-            for impl in ("Julia", "Rust"):
-                values = table(impl, kind)
-                assert len(values) == len(ref)
-                delta = max(abs(x-y) for x, y in zip(values, ref))
+            # Compare every measurement from one launch, including the final output file.
+            errors = {"Julia": 0.0, "Rust": 0.0}
+            count = args.measurements if name == "phys" else 1
+            for index in range(1, count + 1):
+                ref = table("C", kind, index)
+                for impl in errors:
+                    values = table(impl, kind, index)
+                    assert len(values) == len(ref)
+                    delta = max(abs(x-y) for x, y in zip(values, ref))
+                    errors[impl] = max(errors[impl], delta)
+            for impl, delta in errors.items():
                 print(impl, name, kind, "max_abs", delta, flush=True)
                 assert delta < 1e-8
 
@@ -103,6 +112,8 @@ if __name__ == "__main__":
     parser.add_argument("--ranks", type=int, default=2)
     parser.add_argument("--split", type=int, default=1)
     parser.add_argument("--steps", type=int, default=5)
+    parser.add_argument("--measurements", type=int, default=1,
+                        help="NDataQtySmp for PhysCal (320 total samples per measurement)")
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--cold", action="store_true",
                         help="time each Julia job from mpiexec through process exit too")
@@ -111,7 +122,7 @@ if __name__ == "__main__":
     parser.add_argument("--sysimage", type=Path, help="optional Julia system image")
     args = parser.parse_args()
     args.cold |= args.cli
-    assert min(args.split, args.ranks, args.steps, args.reps) >= 1
+    assert min(args.split, args.ranks, args.steps, args.reps, args.measurements) >= 1
     assert args.ranks % args.split == 0 and 320 % (args.ranks // args.split) == 0
     with tempfile.TemporaryDirectory() as tmp:
         compare(args, Path(tmp))
