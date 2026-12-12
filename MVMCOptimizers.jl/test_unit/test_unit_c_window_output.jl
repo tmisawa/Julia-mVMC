@@ -6,7 +6,7 @@ using MVMCExpertModeParsers: GutzwillerTerm, JastrowTerm, DoublonHolon2SiteIndex
 using MVMCOptimizers: VMCOptimizationState, OptDataPoint
 
 # Independent literal C avevar.c contract: n=2+NPara; NSROptItrSmp=1
-# emits real/zero pairs, otherwise complex means and sample deviations.
+# emits complex values with zero deviation, otherwise complex means and sample deviations.
 @testset "unit/data_io: C optimization window" begin
     data = ExpertModeData()
     data.modpara.n_orbital_idx = 1
@@ -26,7 +26,9 @@ using MVMCOptimizers: VMCOptimizationState, OptDataPoint
         MVMCOptimizers.output_opt_data!(data, state; output_dir=output)
         lines = readlines(joinpath(output, "zqp_opt.dat"))
         @test length(lines) == 1
-        @test parse.(Float64, split(only(lines))) == [-3, 0, 11, 0, 7, 0]
+        @test parse.(Float64, split(only(lines))) == [-3, 0.25, 0, 11, 0.5, 0, 7, 2, 0]
+        @test read_opt_para_file!(data, joinpath(output, "zqp_opt.dat")) == 1
+        @test pack_parameters(data) == ComplexF64[7 + 2im]
         @test readdir(output) == ["zqp_opt.dat"] # C creates no children for window1.
     end
 
@@ -146,8 +148,29 @@ using MVMCOptimizers: VMCOptimizationState, OptDataPoint
             lines = readlines(joinpath(output, "zqp_opt.dat"))
             @test length(lines) == 1
             @test parse.(Float64, split(only(lines))) ==
-                collect(Iterators.flatten((value, 0.0) for value in [-1, 2, collect(1:14)...]))
-            @test length(split(only(lines))) == 32
+                collect(Iterators.flatten((value, 0.0, 0.0) for value in [-1, 2, collect(1:14)...]))
+            @test length(split(only(lines))) == 48
         end
     end
+end
+
+@testset "mVMC 1.5.0 first-step Lanczos failure policy" begin
+    moments = zeros(ComplexF64, 16)
+    energy = MVMCOptimizers._lanczos_energy
+    indices = [3, 4, 11, 12, 16]
+    # A state with zero mean energy can have a nonsingular overlap.
+    moments[indices] = [0, 1, 1, 0, 1]
+    @test energy(moments, 100) == (-1.0, 0.0, -1.0)
+    moments[indices] = [-1, 4, 0, -4, 8]
+    @test energy(moments, 100)[1] == -4 / 3
+    moments[16] = Inf
+    @test_throws "non-finite moments" energy(moments, 100)
+    moments[indices] = [1, 1 + 256eps(Float64), 2, 1, 2]
+    @test_throws "singular overlap" energy(moments, 100)
+    moments[indices] = [0, 1, -1, 0, 1]
+    @test_throws "singular alpha equation" energy(moments, 100)
+    # These nearly dependent moment combinations produce a negative
+    # discriminant in binary64 even though the overlap is nonsingular.
+    moments[indices] = [0.2, 6, -5.92, 1.2000000000000002, 4]
+    @test_throws "negative alpha discriminant" energy(moments, 100)
 end

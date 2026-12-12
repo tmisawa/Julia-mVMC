@@ -9,7 +9,7 @@ function _ordinary_zsktf2_c_order!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{<
         ipiv[i] = i
     end
     info = 0
-    for k in n:-1:2
+    @inbounds for k in n:-1:2
         # IZAMAX uses abs(real)+abs(imag), with the first maximum retained.
         kp = 1
         pivot_score = abs(real(A[1,k])) + abs(imag(A[1,k]))
@@ -20,9 +20,9 @@ function _ordinary_zsktf2_c_order!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{<
                 pivot_score = score
             end
         end
-        colmax = abs(A[kp,k])
+        zero_pivot = iszero(A[kp,k])
         kk = k - 1
-        if colmax == 0.0
+        if zero_pivot
             info == 0 && (info = kk)
             kp = kk
         end
@@ -43,7 +43,7 @@ function _ordinary_zsktf2_c_order!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{<
                 A[kp,j] = (-1.0+0.0im) * A[kp,j]
             end
         end
-        if colmax != 0.0
+        if !zero_pivot
             # The received ZSKR2 alpha is GNU/LLVM C division, not inv(pivot).
             alpha = _ordinary_complex_divide(1.0+0.0im, A[kk,k])
             for j in 1:k-2

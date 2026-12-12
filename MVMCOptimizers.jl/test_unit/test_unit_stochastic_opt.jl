@@ -446,14 +446,15 @@ end
           err.msg == "error: fallback SR-CG-diag became numerically unstable at iter=0 " *
                      "(max_iter=1). Abort."
 
-    # Documented deviation: no active component stays a no-op (C 1.4.0 aborts).
+    # C 1.5.0 skips the solve and writes an empty-update row.
     data, state = _one_parameter_cg_case()
     data.optimization_flags = fill(false, 2)
     mktempdir() do dir
         @test (@test_logs (:warn,) MVMCOptimizers.stochastic_opt_cg!(
             data, state, MVMCOptimizers.CTIMER_DISABLED,
             MVMCOptimizers.serial_context(), dir)) == 0
-        @test !isfile(joinpath(dir, "zvo_SRinfo.dat"))
+        row = split(last(readlines(joinpath(dir, "zvo_SRinfo.dat"))))
+        @test parse.(Float64, row[end-2:end]) == [0, -1, 0]
     end
 end
 

@@ -69,3 +69,6 @@ _fixture_harvest/
 .devcontainer/
 .vscode/
 .idea/
+
+!test/integration/reference/mvmc150/gc/*/expected/zvo_*.dat
+!test/integration/reference/mvmc150/fsz_lanczos/zvo_*.dat

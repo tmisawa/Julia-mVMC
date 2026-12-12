@@ -77,3 +77,24 @@ end
         @test actual_rhs == [-0.5, -0.5]
     end
 end
+
+@testset "direct SR failure returns nonzero status before output readback" begin
+    # C 1.5.0 returns DPOSV info=1 at step 0 for this negative diagonal shift.
+    mktempdir() do dir
+        input = joinpath(dir, "input")
+        fixture = joinpath(@__DIR__, "..", "..", "test", "integration", "reference",
+                           "hubbard_chain_real", "inputs")
+        cp(fixture, input)
+        modpara = joinpath(input, "modpara.def")
+        write(modpara, replace(read(modpara, String), r"DSROptStaDel +\S+" => "DSROptStaDel -2.0"))
+        result = @test_logs (:error, r"Stochastic optimization error: info=1 at step=0") min_level=Base.CoreLogging.Error run_para_opt_from_namelist(
+            joinpath(input, "namelist.def"); mode=:real, nsteps=2, nsmp=1,
+            output_dir=joinpath(dir, "out"),
+        )
+        @test result.status == 1
+        @test isempty(result.zvo_first_n)
+        @test isempty(result.ctest_values)
+        @test isnan(result.final_energy_per_site)
+        @test !isfile(joinpath(result.output_dir, "zqp_opt.dat"))
+    end
+end

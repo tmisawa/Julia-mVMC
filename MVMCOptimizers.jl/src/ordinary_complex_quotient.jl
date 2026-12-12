@@ -113,3 +113,38 @@ function _ordinary_complex_divide(z::ComplexF64, w::ComplexF64)
             arm_fma=Sys.isapple() && Sys.ARCH == :aarch64)
     end
 end
+
+# The triangular solve divides an entire row by the same pivot. For the
+# ordinary GNU branch, hoist the two denominator operations out of that row.
+# Keep scaled, subnormal and exceptional operands on the scalar reference path.
+@inline function _solve_row!(C, i, n, pivot, numerator)
+    @static if _ordinary_complex_uses_gnu(
+        Base.BinaryPlatforms.os(Base.BinaryPlatforms.HostPlatform()),
+        Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()))
+        c, d = reim(pivot)
+        imag_major = abs(c) < abs(d)
+        major, minor = imag_major ? (d, c) : (c, d)
+        if eps(Float64) <= abs(major) < floatmax(Float64) / 2
+            ratio = minor / major
+            if abs(ratio) > floatmin(Float64)
+                denom = minor * ratio + major
+                for j in 1:n
+                    z = numerator(j)
+                    a, b = reim(z)
+                    if (abs(a) >= floatmin(Float64)) & (abs(b) >= floatmin(Float64)) &
+                       isfinite(a) & isfinite(b)
+                        C[i, j] = imag_major ?
+                            complex((a * ratio + b) / denom, (b * ratio - a) / denom) :
+                            complex((b * ratio + a) / denom, (b - a * ratio) / denom)
+                    else
+                        C[i, j] = _ordinary_complex_divide(z, pivot)
+                    end
+                end
+                return
+            end
+        end
+    end
+    for j in 1:n
+        C[i, j] = _ordinary_complex_divide(numerator(j), pivot)
+    end
+end

@@ -52,7 +52,7 @@ end
 function assert_para_opt_files(dir::AbstractString; nsmp::Int = 1)
     assert_files_present(dir, para_opt_files)
     if nsmp == 1
-        # C OutputOptData writes only the combined pairs record for one sample.
+        # C OutputOptData writes only the combined triplet record for one sample.
         @test all(name -> !isfile(joinpath(dir, name)), para_opt_family_files)
     else
         assert_files_present(dir, para_opt_family_files)
@@ -396,4 +396,9 @@ end
                  "JULIA_MVMC_MPI" => "1")
     out = read(cmd, String)
     @test count("worker: root rank ok", out) == 1   # size=1 の MPI context で完走
+end
+
+@testset "MPI Power-Lanczos support and split" begin
+    script = joinpath(@__DIR__, "mpi_lanczos2_smoke.jl")
+    @test success(`$(mpiexec()) -n 2 $(Base.julia_cmd()) --project=$project $script`)
 end

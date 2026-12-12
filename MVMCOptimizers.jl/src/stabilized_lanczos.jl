@@ -1,0 +1,377 @@
+# The pilot, coefficient chain and final chain use deterministic SplitMix64
+# streams independent of the ordinary SFMT sampler.
+mutable struct PowerRNG
+    state::UInt64
+end
+const POWER_GAMMA = 0x9e3779b97f4a7c15
+function power_mix(x)
+    x = (x ⊻ (x>>30))*0xbf58476d1ce4e5b9
+    x = (x ⊻ (x>>27))*0x94d049bb133111eb
+    return x ⊻ (x>>31)
+end
+function PowerRNG(seed, domain)
+    initial = power_mix((seed ⊻ domain)+POWER_GAMMA)
+    return PowerRNG(max(initial, UInt64(1)) ⊻ power_mix(domain+POWER_GAMMA))
+end
+power_word!(rng) = power_mix(rng.state += POWER_GAMMA)
+function power_draw!(rng, n)
+    threshold = -UInt64(n)%UInt64(n)
+    while true
+        v=power_word!(rng)
+        v>=threshold && return Int(v%UInt64(n))
+    end
+end
+
+function power_start(::Type{K}, p, rng) where {K}
+    mask=zero(K)
+    L=p.nsite
+    for s = 0:1
+        need=p.nelec
+        for i = 0:(L-1)
+            need==0 && break
+            if need==L-i || power_draw!(rng, L-i)<need
+                mask|=one(K)<<(s*L+i)
+                need-=1
+            end
+        end
+        if p.nex_update_path==2
+            return mask | ((((one(K)<<L)-1) ⊻ mask)<<L)
+        end
+    end
+    return mask
+end
+
+function power_neighbor(mask, p, rng)
+    power_draw!(rng, 16)==0 && return power_start(typeof(mask), p, rng)
+    L, m=p.nsite, p.nelec
+    spin=p.nex_update_path==2
+    count=m*(L-m)
+    s, k=divrem(power_draw!(rng, spin ? count : 2count), count)
+    src, dst=divrem(k, L-m)
+    change=zero(mask)
+    for i = (s*L):((s+1)*L-1)
+        if isodd(mask>>i)
+            src==0 && (change|=one(mask)<<i)
+            src-=1
+        else
+            dst==0 && (change|=one(mask)<<i)
+            dst-=1
+        end
+    end
+    return mask ⊻ (spin ? change|(change<<L) : change)
+end
+
+function power_walk(mask, p, rng, n, weight)
+    w=weight(mask)
+    isfinite(w) && w>0 || error("Invalid initial Lanczos sampling weight")
+    for _ = 1:n
+        proposed=power_neighbor(mask, p, rng)
+        u=Float64(power_word!(rng)>>11)*0x1p-53
+        v=weight(proposed)
+        isfinite(v) || error("Nonfinite Lanczos sampling weight")
+        if u*w<v
+            mask, w=proposed, v
+        end
+    end
+    return mask
+end
+
+function power_solve(matrices)
+    S, H, Q=eachslice(matrices; dims = 3)
+    all(>(0), real.(diag(S))) || error("Nonpositive Lanczos overlap diagonal")
+    D=Diagonal(1 ./ sqrt.(real.(diag(S))))
+    λ, U=eigen(Hermitian(D*S*D))
+    keep=findall(>(last(λ)*0x1p-40), λ)
+    isempty(keep) && error("Zero Lanczos overlap")
+    B=D*U[:, keep]*Diagonal(1 ./ sqrt.(λ[keep]))
+    Hs=Hermitian((H+H')/2)
+    values, V=eigen(Hermitian(B'*Hs*B))
+    c=B*V[:, 1]
+    second=real(dot(c, Q*c)/dot(c, S*c))
+    residual=norm(Hs*c-values[1]*S*c)/((norm(Hs)+abs(values[1])*norm(S))*norm(c)+eps())
+    return (; c, second, rank = length(keep), condition = last(λ)/λ[first(keep)], residual)
+end
+
+function power_tau(energy)
+    n=length(energy)
+    x=real.(energy)
+    x .-= sum(x)/n
+    cov(k) = dot(view(x, 1:(n-k)), view(x, (k+1):n))
+    var=cov(0)
+    var==0 && return 0.5
+    tau=-0.5
+    for k = 0:2:(n-1)
+        pair=(cov(k)+cov(k+1))/var
+        pair>0 || break
+        tau+=pair
+    end
+    return max(tau, 0.5)
+end
+
+# Each group owns one Markov chain. Only its first rank contributes to
+# reductions. Propagate failures before the next collective.
+function power_stage!(f, ctx, buf)
+    failure=nothing
+    if ctx.rank1==0
+        try
+            f()
+        catch err
+            failure=err
+        end
+    end
+    if allreduce_max_scalar(ctx, Int(failure!==nothing))!=0
+        failure===nothing && error("Stabilized Lanczos failed on another rank")
+        throw(failure)
+    end
+    allreduce_sum!(ctx, buf)
+end
+
+function stabilized_bin(
+    cache::Union{LanczosPowerCache{K},GCPowerCache{K},IndependentPower{K}},
+    data,
+    state,
+    complex_mode,
+    index,
+    ctx,
+) where {K}
+    p=data.modpara
+    M=p.nvmc_sample
+    chains=cld(ctx.size0, p.nsplit_size)
+    N=M*chains
+    blocks=min(16, N÷2)
+    while blocks>=4 && N%blocks!=0
+        blocks-=1
+    end
+    blocks>=4 || throw(ArgumentError("Need 4 to 16 equal blocks of at least two samples"))
+    width=N÷blocks
+    d=p.lanczos_step+1
+    sweep=p.nvmc_interval*p.nsite
+    warmup=p.nvmc_warmup*sweep
+    independent=cache isa IndependentPower
+    seed=((p.rnd_seed%UInt64)<<32) ⊻ UInt64(index+1) ⊻
+         (independent ? 0x494e444c414e4331 : 0x504c534c494d5631)
+    seed=max(seed, UInt64(1)) ⊻ UInt64(ctx.group1)*POWER_GAMMA
+    start=PowerRNG(seed, independent ? 0x494e44424f4f5431 : 0x504c424f4f545354)
+    rng=PowerRNG(seed, independent ? 0x494e44434f454631 : 0x504c434f45464631)
+    final=PowerRNG(seed, independent ? 0x494e4446494e4131 : 0x504c46494e414c31)
+    gc=cache isa GCPowerCache
+    model=gc ? cache : p
+    gc && (cache.selected[]=-1)
+    current=Ref(zero(K))
+    value(x, k) =
+        independent ? independent_value!(cache, x, k, data, state) :
+        gc ? fock_power!(cache.gc, cache.tables, x, k) :
+        _power!(cache, x, k, data, state, complex_mode)
+    image(x, k) = value(x, independent ? k+1 : k)
+    # Discard complete snapshots only between proposals. Keep the pilot
+    # normalization and the selected coefficients across cache flushes.
+    tables=gc ? cache.tables : independent ? cache.base.powers : cache.powers
+    function trim_cache!()
+        if length(tables[1])>=65536
+            foreach(empty!, tables)
+            independent && empty!(cache.counts)
+        end
+    end
+    function pilot(x)
+        trim_cache!()
+        return 0x1p-40*(1+abs2(value(x, 0)))+sum(k->abs2(value(x, k)), 1:d)
+    end
+    scales=zeros(d+1)
+    samples=min(256, M)
+    if independent
+        current[]=power_start(K, p, start)
+        fill!(scales, 1)
+    else
+        power_stage!(ctx, scales) do
+            mask=power_walk(
+                power_start(K, model, start),
+                model,
+                rng,
+                min(256, warmup),
+                pilot,
+            )
+            for _ = 1:samples
+                mask=power_walk(mask, model, rng, 1, pilot)
+                for k = 0:d
+                    scales[k+1]+=abs2(value(mask, k))
+                end
+            end
+            current[]=mask
+        end
+        scales .= map(x->iszero(x) ? 1.0 : sqrt(samples*chains/x), scales)
+    end
+    function guide(x)
+        trim_cache!()
+        return independent ? 0x1p-40+abs2(value(x, 0))+abs2(value(x, 1)) :
+               0x1p-40*(d+1)+sum(k->abs2(scales[k+1]*value(x, k)), 0:d)
+    end
+    rows=Ref(0)
+    matrices=zeros(ComplexF64, d, d, 3, blocks)
+    power_stage!(ctx, matrices) do
+        mask=power_walk(current[], model, rng, warmup, guide)
+        for i = 0:(M-1)
+            j=(ctx.group1*M+i)÷width+1
+            mask=power_walk(mask, model, rng, sweep, guide)
+            w=1/guide(mask)
+            for a = 1:d, b = 1:d
+                weight=w*scales[a]*scales[b]
+                matrices[a, b, 1, j]+=weight*conj(value(mask, a-1))*value(mask, b-1)
+                matrices[a, b, 2, j]+=weight*conj(value(mask, a-1))*image(mask, b)
+                matrices[a, b, 3, j]+=weight*conj(image(mask, a))*image(mask, b)
+            end
+            independent && (rows[]+=cache.counts[mask])
+        end
+    end
+    total=dropdims(sum(matrices; dims = 4); dims = 4)
+    sol=power_solve(total)
+    leave=[power_solve(total-matrices[:, :, :, j]).second for j = 1:blocks]
+    second_se=sqrt((blocks-1)/blocks)*norm(leave .- sum(leave)/blocks)
+    coeff=sol.c .* scales[1:d]
+    wave(x, offset) = sum(k->coeff[k]*value(x, k-1+offset*(independent ? 2 : 1)), 1:d)
+    function density(x)
+        trim_cache!()
+        return abs2(wave(x, 0))
+    end
+    refinement = gc ? GCRefinement(cache, coeff) : nothing
+    final_walk(x, n) = gc ? gc_final_walk(x, cache, final, n, density, wave, refinement) :
+                            power_walk(x, model, final, n, density)
+    stats=zeros(ComplexF64, gc ? 3blocks+2+2p.nsite : blocks+1)
+    power_stage!(ctx, stats) do
+        mask=zero(K)
+        for attempt = 1:1024
+            mask=gc ? power_start(K, cache, final; global_draw = iseven(attempt)) :
+                 power_start(K, p, final)
+            density(mask)>0 && break
+        end
+        density(mask)>0 || error("Zero final-state amplitude")
+        mask=final_walk(mask, warmup)
+        energy=zeros(ComplexF64, M)
+        for j = 1:M
+            mask=final_walk(mask, sweep)
+            energy[j] = gc && haskey(refinement.energies, mask) ?
+                refinement.energies[mask] : wave(mask, 1)/wave(mask, 0)
+            b=(ctx.group1*M+j-1)÷width+1
+            stats[b]+=energy[j]
+            if gc
+                n=count_ones(mask)
+                stats[blocks+2b]+=n
+                stats[blocks+2b+1]+=n*n
+                stats[3blocks+2+n]+=1
+            end
+        end
+        stats[blocks+1]=M/(2power_tau(energy))
+    end
+    # _power! follows the classic bra convention. The stabilized estimator
+    # reports the local energy of the ket for Hermitian H.
+    E=conj(sum(stats[1:blocks])/N)
+    means=real.(stats[1:blocks])/width
+    se=norm(means .- real(E))/sqrt(blocks*(blocks-1))
+    variance=sol.second-E^2
+    effective=real(stats[blocks+1])
+    tau=N/(2effective)
+    pivot=sol.c[argmax(abs.(sol.c))]
+    normalized=conj.(coeff .* (conj(sign(pivot))/maximum(abs, coeff)))
+    row = (
+        real(E),
+        se,
+        real(variance),
+        hypot(second_se, 2abs(E)*se),
+        imag(E),
+        imag(variance),
+        tau,
+        effective,
+        sol.rank,
+        sol.condition,
+        sol.residual,
+    )
+    if independent
+        count=only(allreduce_sum!(ctx, [rows[]]))
+        return blocks, stats, normalized, (row..., count)
+    end
+    return blocks, stats, normalized, row
+end
+
+function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
+    p=data.modpara
+    isempty(data.green_two_ex_terms) || throw(ArgumentError("Stabilized Lanczos does not support TwoBodyGEx"))
+    if !p.grand_canonical
+        isempty(data.ls_terms) && validate_lanczos2(data)
+        isempty(data.bf_params) &&
+        isempty(data.opt_trans) &&
+        data.i_flg_orbital_general==0 &&
+        0<p.nelec<p.nsite &&
+        (p.nlocspin==0 || p.nex_update_path==2) || throw(
+            ArgumentError("Unsupported stabilized Lanczos combination. Use run_mvmc_150"),
+        )
+    end
+    if p.grand_canonical
+        hopping=Dict{Tuple{Int,Int,Int},ComplexF64}()
+        for t in data.transfer_terms
+            k=(t.site1, t.site2, t.spin1)
+            hopping[k]=get(hopping, k, 0im)+t.value
+        end
+        for ((i, j, s), v) in hopping
+            isapprox(v, conj(get(hopping, (j, i, s), 0im)); atol = 1e-12, rtol = 1e-12) ||
+                throw(ArgumentError("GC Lanczos requires Hermitian Trans"))
+        end
+    end
+    all(t->t.spin1==t.spin2, data.transfer_terms) ||
+        throw(ArgumentError("Spin-changing transfer in stabilized Lanczos"))
+    if !complex_mode
+        sm = state.slater_matrix
+        copy_complex_realpart!(
+            sm.slater_elm_real,
+            sm.slater_elm,
+            length(sm.slater_elm_real),
+        )
+    end
+    independent=!isempty(data.ls_terms)
+    cache=independent ? independent_cache(data, complex_mode) :
+          p.grand_canonical ? gc_power_cache(data, state) : LanczosPowerCache(data)
+    M=p.nvmc_sample
+    chains=cld(ctx.size0, p.nsplit_size)
+    N=chains*M
+    for bin = 0:(p.n_data_qty_smp-1)
+        index=p.n_data_idx_start+bin
+        blocks, stats, coeff, row=stabilized_bin(
+            cache,
+            data,
+            state,
+            complex_mode,
+            index,
+            ctx,
+        )
+        power_stage!(ctx, Int[]) do
+            is_output_rank(ctx) || return
+            if p.grand_canonical
+                number_file=@sprintf("%s_gc_pl_number_%03d.dat", p.c_data_file_head, index)
+                gc_power_number(
+                    _output_path(number_file, dir),
+                    p,
+                    chains,
+                    blocks,
+                    stats,
+                    coeff,
+                )
+            end
+            file=@sprintf("%s_pl_out_%03d.dat", p.c_data_file_head, index)
+            open(_output_path(file, dir), "w") do io
+                prefix=independent ?
+                       "independent_power_lanczos version=2 basis={Psi,HprimePsi}" :
+                       "stabilized_power_lanczos version=2 order=$(p.lanczos_step)"
+                println(
+                    io,
+                    "# $prefix chains=$chains samples_per_chain=$M coefficient_samples=$N final_samples=$N blocks=$blocks",
+                )
+                println(
+                    io,
+                    "# energy energy_se variance variance_se energy_imag variance_imag tau_int effective_samples retained_rank condition gevp_residual" *
+                    (independent ? " streamed_row_terms" : ""),
+                )
+                println(io, join(row, " "))
+            end
+        end
+        callback===nothing || callback(bin, data, complex(row[1], row[5]), 0)
+    end
+    return 0
+end

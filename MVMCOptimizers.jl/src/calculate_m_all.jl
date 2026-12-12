@@ -78,101 +78,41 @@ function calculate_m_all_child_fcmp!(
     n_size = n_elec  # Nsize = 2*Ne (total electrons)
     n_site2 = 2 * n_site
 
-    # Construct invM from SlaterElm
-    # C code:
-    #   for(msi=0;msi<nsize;msi++) {
-    #     rsi = eleIdx[msi] + (msi/Ne)*Nsite;
-    #     invM_i = invM + msi*Nsize;
-    #     sltE_i = sltE + rsi*Nsite2;
-    #     for(msj=0;msj<nsize;msj++) {
-    #       rsj = eleIdx[msj] + (msj/Ne)*Nsite;
-    #       invM_i[msj] = -sltE_i[rsj];
-    #     }
-    #   }
-    # This means: invM[msi*Nsize + msj] = -sltE[rsi*Nsite2 + rsj]
-    # In Julia with 1-based indexing: invM[msi, msj] = -slater_elm[rsi*n_site2 + rsj + 1]
-
-    # Determine Ne (electrons per spin) from n_elec
-    # n_elec should be even (2*Ne)
-    ne = div(n_elec, 2)
-
+    # Validate the selected sites once. Pivot scratch is not yet live: the
+    # factorization resets every entry before use, so it can temporarily hold
+    # combined site/spin indices without allocation. This removes division and
+    # repeated bounds checks from the O(N^2) gather while preserving each store.
+    n_size >= 2 && iseven(n_size) || throw(ArgumentError("complex inverse requires positive even electron count"))
+    length(iwork) >= n_size || throw(DimensionMismatch("pivot workspace is too short"))
+    size(inv_m) == (n_size,n_size) || throw(DimensionMismatch("inverse dimensions"))
+    checkbounds(ele_idx,n_size)
+    ne = div(n_size,2)
+    max_site_spin = 0
     for msi in 1:n_size
-        # Calculate rsi: rsi = ele_idx[msi] + (msi-1)/ne * n_site
-        # ele_idx[msi] contains 0-based site index (ri)
-        # msi is 1-based Julia index: msi = mi + si*ne + 1
-        # si = div(msi - 1, ne) gives spin index (0 or 1)
-        si = div(msi - 1, ne)  # spin index (0 or 1)
-        ri = ele_idx[msi]  # 0-based site index
-        rsi = ri + si * n_site  # 0-based rsi (ri + si*Nsite)
-
-        # Bounds check for rsi
+        rsi = ele_idx[msi] + (msi > ne ? n_site : 0)
         if rsi < 0 || rsi >= n_site2
-            @error "rsi out of bounds: rsi=$rsi, msi=$msi, ri=$ri, si=$si, n_site=$n_site"
+            @error "combined site/spin index out of bounds" rsi msi n_site
             return 2
         end
-
-        for msj in 1:n_size
-            # Calculate rsj: rsj = ele_idx[msj] + (msj-1)/ne * n_site
-            sj = div(msj - 1, ne)  # spin index (0 or 1)
-            rj = ele_idx[msj]  # 0-based site index
-            rsj = rj + sj * n_site  # 0-based rsj (rj + sj*Nsite)
-
-            # Bounds check for rsj
-            if rsj < 0 || rsj >= n_site2
-                @error "rsj out of bounds: rsj=$rsj, msj=$msj, rj=$rj, sj=$sj, n_site=$n_site"
-                return 2
-            end
-
-            # C: invM[msi*Nsize + msj] = -sltE[rsi*Nsite2 + rsj]
-            # Julia: inv_m[msi, msj] = -slater_elm[rsi * n_site2 + rsj + 1]
-            linear_idx = rsi * n_site2 + rsj + 1  # 1-based index
-
-            if linear_idx > length(slater_elm)
-                @error "linear_idx out of bounds: linear_idx=$linear_idx, rsi=$rsi, rsj=$rsj, n_site2=$n_site2, length(slater_elm)=$(length(slater_elm))"
-                return 2
-            end
-
-            # C stores: invM[msi*Nsize + msj] = -sltE[rsi*Nsite2 + rsj]
-            # C実装では、メモリ上では行優先として格納: invM[msi*Nsize + msj]
-            # しかし、LAPACK/Fortranの規約では列優先として扱われる
-            # LTL分解（M_ZSKTRF）は列優先を期待するため、Julia実装では列優先として格納: inv_m[msj, msi]
-            # これにより、LTL分解が正しく動作する
-            # その後、M_ZSCALで-1を掛け、使用時には行優先レイアウトでアクセスする
-            inv_m[msj, msi] = -slater_elm[linear_idx]
-        end
+        iwork[msi] = rsi
+        max_site_spin = max(max_site_spin,rsi)
     end
-
-    # Check if inv_m is all zeros or has issues
-    max_abs2 = typemin(Float64)
-    for i in 1:n_size
-        for j in 1:n_size
-            @inbounds max_abs2 = max(max_abs2, abs2(inv_m[i, j]))
-        end
-    end
-    if max_abs2 < 1e-14 ^ 2
+    max_linear = max_site_spin * n_site2 + max_site_spin + 1
+    if max_linear > length(slater_elm)
+        @error "SlaterElm is too short for selected sites" max_linear length(slater_elm)
         return 2
     end
-
-    # Check skew-symmetry: inv_m should be skew-symmetric (A = -A^T)
-    # For a skew-symmetric matrix, diagonal elements should be zero
-    # and A[i,j] = -A[j,i]
-    #=
-    max_skew_error = 0.0
-    for i in 1:n_size
-        for j in 1:n_size
-            if i == j
-                # Diagonal should be zero for skew-symmetric
-                if abs(inv_m[i, j]) > 1e-10
-                    max_skew_error = max(max_skew_error, abs(inv_m[i, j]))
-                end
-            else
-                # Off-diagonal: A[i,j] should equal -A[j,i]
-                skew_error = abs(inv_m[i, j] + inv_m[j, i])
-                max_skew_error = max(max_skew_error, skew_error)
-            end
+    max_abs2 = 0.0
+    @inbounds for msi in 1:n_size
+        offset = Int(iwork[msi]) * n_site2
+        for msj in 1:n_size
+            value = -slater_elm[offset+Int(iwork[msj])+1]
+            inv_m[msj,msi] = value
+            max_abs2 = max(max_abs2, abs2(value))
         end
     end
-    =#
+
+    max_abs2 < 1e-14 ^ 2 && return 2
 
     # LTL decomposition (upper triangular)
     # M_ZSKTRF("U", "P", &n, invM, &lda, iwork, bufM, &nsq, &info)
@@ -181,9 +121,6 @@ function calculate_m_all_child_fcmp!(
     if info != 0
         return info
     end
-
-    # Copy inv_m to buf_m for LTL decomposition result
-    buf_m .= inv_m
 
     # Calculate Pfaffian using utu2pfa from LTL-decomposed matrix
     # This avoids copying the original matrix and is more efficient
@@ -202,8 +139,6 @@ function calculate_m_all_child_fcmp!(
     # Input: inv_m contains LTL-decomposed matrix, iwork contains pivot info
     # Output: inv_m contains the inverse matrix
 
-    # Copy LTL-decomposed matrix back to inv_m (it was already modified by julia_zsktf2_turbo!)
-    # buf_m already has the LTL result, but we'll use inv_m directly
     _ordinary_utu2inv_complex_c_order!(n_size, inv_m, n_size, iwork, v_t, m_work, n_size)
     #cimpl_utu2inv!(n_size, inv_m, n_size, iwork, v_t, m_work, n_size)
 
@@ -320,7 +255,8 @@ function calculate_m_all_fcmp!(
         # inv_m_array has shape (n_size, n_size, qp_num) - Julia column-major
         inv_m = view(inv_m_array, :, :, qpidx)
         # Pfaffian value (as Ref for in-place modification)
-        pf_m = Ref(pf_m_array[qpidx])
+        pf_m = workspace.pf_complex
+        pf_m[] = pf_m_array[qpidx]
 
         # Call child function
         my_info = calculate_m_all_child_fcmp!(
@@ -467,7 +403,8 @@ function calculate_m_all_fcmp!(
         # Get inverse matrix for this QP index
         inv_m = view(inv_m_array, :, :, qpidx)
         # Pfaffian value (as Ref for in-place modification)
-        pf_m = Ref(pf_m_array[qpidx])
+        pf_m = workspace.pf_complex
+        pf_m[] = pf_m_array[qpidx]
 
         # Call child function
         my_info = calculate_m_all_child_fcmp!(
@@ -575,7 +512,8 @@ function calculate_m_all_child_real!(
     end
     @inbounds for msi in 1:n_size
         offset = Int(iwork[msi]) * n_site2
-        for msj in 1:n_size
+        # DSKTF2 reads only the upper triangle. The solve overwrites the lower.
+        for msj in 1:msi
             inv_m[msj,msi] = -slater_elm[offset+Int(iwork[msj])+1]
         end
     end
@@ -695,7 +633,8 @@ function calculate_m_all_real!(
         # Get inverse matrix for this QP index
         inv_m = view(inv_m_array, :, :, qpidx)
         # Pfaffian value (as Ref for in-place modification)
-        pf_m = Ref(pf_m_array[qpidx])
+        pf_m = workspace.pf_real
+        pf_m[] = pf_m_array[qpidx]
 
         # Call child function
         my_info = calculate_m_all_child_real!(
@@ -885,7 +824,8 @@ function calculate_m_all_real!(
         # Get inverse matrix for this QP index
         inv_m = view(inv_m_array, :, :, qpidx)
         # Pfaffian value (as Ref for in-place modification)
-        pf_m = Ref(pf_m_array[qpidx])
+        pf_m = workspace.pf_real
+        pf_m[] = pf_m_array[qpidx]
 
         # Call child function
         my_info = calculate_m_all_child_real!(

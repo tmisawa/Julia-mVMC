@@ -185,7 +185,7 @@ end
     end
 
     mktempdir() do dir
-        write(joinpath(dir, "modpara.def"), "Nsite 3\nNCond -1\n")
+        write(joinpath(dir, "modpara.def"), "Nsite 3\nNe 1\nNCond -1\n")
         write(joinpath(dir, "dh2.def"), _dh2_content())
         write(joinpath(dir, "namelist.def"), "ModPara modpara.def\nDH2 dh2.def\n")
 
@@ -195,13 +195,13 @@ end
     end
 
     mktempdir() do dir
-        write(joinpath(dir, "modpara.def"), "Nsite 3\nNCond -1\n")
+        write(joinpath(dir, "modpara.def"), "Nsite 3\nNe 1\nNCond -1\n")
         write(joinpath(dir, "namelist.def"), "ModPara modpara.def\nDH2 missing.def\n")
         @test_throws ErrorException parse_expert_mode_files(joinpath(dir, "namelist.def"))
     end
 
     mktempdir() do dir
-        write(joinpath(dir, "modpara.def"), "Nsite 3\nNCond -1\n")
+        write(joinpath(dir, "modpara.def"), "Nsite 3\nNe 1\nNCond -1\n")
         write(
             joinpath(dir, "dh2.def"),
             _dh2_content(main_rows = ["0 1 2 0", "0 2 1 0", "2 0 1 0"]),
@@ -213,12 +213,13 @@ end
 
 @testset "DH final layout is used for orbital opt flags regardless of namelist order" begin
     mktempdir() do dir
-        write(joinpath(dir, "modpara.def"), "Nsite 3\nNCond -1\n")
         write(joinpath(dir, "orbital.def"), _orbital_content())
+        write(joinpath(dir, "modpara.def"), "Nsite 3\nNe 1\nNMPTrans 1\n")
+        write(joinpath(dir, "qp.def"), "===\nNQPTrans 1\n===\n===\n===\n0 1\n0 0 0\n0 1 1\n0 2 2\n")
         write(joinpath(dir, "dh2.def"), _dh2_content())
         write(
             joinpath(dir, "namelist.def"),
-            "ModPara modpara.def\nOrbital orbital.def\nDH2 dh2.def\n",
+            "ModPara modpara.def\nOrbital orbital.def\nDH2 dh2.def\nTransSym qp.def\n",
         )
 
         data = parse_expert_mode_files(joinpath(dir, "namelist.def"))

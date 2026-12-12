@@ -139,6 +139,7 @@ function initialize_phys_quantities!(state::VMCOptimizationState, data::ExpertMo
     n_cis_ajs_ckt_alt_dc = length(data.green_two_terms)
 
     phys = PhysicalQuantities(n_cis_ajs, n_cis_ajs_ckt_alt, n_cis_ajs_ckt_alt_dc)
+    phys.phys_nbody = zeros(ComplexF64, length(data.nbody_g))
     phys.cis_ajs_idx = cis_ajs_idx
     phys.cis_ajs_ckt_alt_idx = cis_ajs_ckt_alt_idx
     state.phys_quantities = phys
@@ -160,6 +161,7 @@ function reset_phys_quantities!(state::VMCOptimizationState)
     fill!(phys.phys_cis_ajs_ckt_alt, 0.0 + 0.0im)
     fill!(phys.local_cis_ajs_ckt_alt_dc, 0.0 + 0.0im)
     fill!(phys.phys_cis_ajs_ckt_alt_dc, 0.0 + 0.0im)
+    fill!(phys.phys_nbody, 0.0 + 0.0im)
     fill!(phys.phys_lanczos_qqqq, 0.0 + 0.0im)
     fill!(phys.phys_lanczos_qcisajsq, 0.0 + 0.0im)
     fill!(phys.phys_lanczos_qcisajscktaltq, 0.0 + 0.0im)
@@ -277,13 +279,6 @@ end
 
 const LANCZOS_N_LS_HAM = 2
 const LANCZOS_QQQQ_LENGTH = LANCZOS_N_LS_HAM^4
-
-struct LanczosElectronConfig
-    ele_idx::Vector{Int}
-    ele_cfg::Vector{Int}
-    ele_num::Vector{Int}
-    ele_proj_cnt::Vector{Int}
-end
 
 function _lanczos_config(
     ele_idx::Vector{Int},
@@ -1236,6 +1231,16 @@ function calculate_green_func_into!(
         for idx in 1:n_one_body
             accumulate_phys_cis_ajs!(dst, phys, idx, w, one_body_values[idx])
         end
+    elseif scratch !== nothing && !all_complex && !has_rbm_terms(data) && isreal(ip)
+        # Serial measurements can use the same in-place kernel as CalHamiltonian.
+        # It restores the original occupation before evaluating the next term.
+        for (idx, (ri, _, rj, sj)) in enumerate(phys.cis_ajs_idx)
+            value = green_func1_real_value!(
+                ri, rj, sj, real(ip), ele_idx, ele_cfg, ele_num, ele_proj_cnt,
+                data, state, scratch.proj_cnt_new, scratch.pf_m_new_real,
+            )
+            accumulate_phys_cis_ajs!(dst, phys, idx, w, complex(value))
+        end
     else
         for (idx, (ri, si, rj, sj)) in enumerate(phys.cis_ajs_idx)
             # Calculate GreenFunc1 with s = sj to match C
@@ -1310,6 +1315,10 @@ function calculate_green_func_into!(
     # 2-body Green's function (product): <c†_i c_j> × conj(<c†_k c_l>)
     # using the resolved 1-based index pairs into the one-body Greens above.
     accumulate_factored_green!(dst, phys, w)
+    for (k, term) in enumerate(data.nbody_g)
+        dst.phys_nbody[k] += w * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
+                                            ele_proj_cnt, data, state, all_complex)
+    end
 end
 
 """
@@ -1493,5 +1502,9 @@ function calculate_green_func_fsz_into!(
     end
 
     # Factored 2-body Green uses the one-body locals produced above.
+    for (k, term) in enumerate(data.nbody_g)
+        dst.phys_nbody[k] += w * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
+                                            ele_proj_cnt, data, state, true, ele_spn)
+    end
     accumulate_factored_green!(dst, phys, w)
 end

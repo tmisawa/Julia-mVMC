@@ -72,7 +72,15 @@ mutable struct ModParaParameters
 
     # Calculation modes
     vmc_calc_mode::Int  # 0: optimization, 1: physics calculation
+    output_dir::String
+    binary_output::Bool
     lanczos_mode::Int   # 0: none, 1: energy only, 2: Green functions
+    lanczos_step::Int
+    stabilized_lanczos::Bool
+    lanczos_support_mode::Int
+    lanczos_guide_eps::Float64
+    grand_canonical::Bool
+    gc_init_nelec::Int
 
     # VMC parameters
     nsr_opt_itr_step::Int
@@ -96,7 +104,7 @@ mutable struct ModParaParameters
     rescale_smat::Int   # C RescaleSmat: Slater-block S-matrix rescale before SR-CG
     nsrcg_fallback::Int      # C 1.4.0 NSRCGFallback: retry a failed CG with the other variant
     nsrcg_abort_on_fail::Int # C 1.4.0 NSRCGAbortOnFail: abort on a failed CG (default 1)
-    reweight::Int            # C 1.4.0 reweight: sample reweighting (not ported; 1 is rejected)
+    reweight::Int            # C 1.4.0 reweight: sample reweighting
 
     # Random number generation
     rnd_seed::Int
@@ -144,7 +152,15 @@ mutable struct ModParaParameters
         nlocspin::Int = 0,
         ncond::Int = -1,
         vmc_calc_mode::Int = 0,
+        output_dir::String = "",
+        binary_output::Bool = false,
         lanczos_mode::Int = 0,
+        lanczos_step::Int = 1,
+        stabilized_lanczos::Bool = false,
+        lanczos_support_mode::Int = 0,
+        lanczos_guide_eps::Float64 = 0.0,
+        grand_canonical::Bool = false,
+        gc_init_nelec::Int = -1,
         nsr_opt_itr_step::Int = 1000,
         nsr_opt_itr_smp::Int = 1000,
         nsr_opt_fix_smp::Int = 0,
@@ -193,7 +209,15 @@ mutable struct ModParaParameters
             nlocspin,
             ncond,
             vmc_calc_mode,
+            output_dir,
+            binary_output,
             lanczos_mode,
+            lanczos_step,
+            stabilized_lanczos,
+            lanczos_support_mode,
+            lanczos_guide_eps,
+            grand_canonical,
+            gc_init_nelec,
             nsr_opt_itr_step,
             nsr_opt_itr_smp,
             nsr_opt_fix_smp,
@@ -707,6 +731,18 @@ struct ProjectionLayout
     n_proj::Int
 end
 
+struct AnomalousTerm
+    create::Bool
+    indices::NTuple{4,Int}
+    value::ComplexF64
+end
+
+# Ordered product of creation/annihilation pairs, in zero-based C notation.
+struct NBodyTerm
+    factors::Vector{NTuple{4,Int}}
+    value::ComplexF64
+end
+
 """
     ExpertModeData
 
@@ -726,6 +762,14 @@ mutable struct ExpertModeData
     exchange_terms::Vector{ExchangeTerm}
     pair_hop_terms::Vector{PairHopTerm}
     inter_all_terms::Vector{InterAllTerm}
+    update_weights::Union{Nothing,NTuple{3,Float64}}
+    ls_terms::Vector{NBodyTerm}
+    nbody_g::Vector{NBodyTerm}
+    nbody_inter_all::Vector{NBodyTerm}
+    anomalous_terms::Vector{AnomalousTerm}
+    anomalous_g::Vector{AnomalousTerm}
+    bf_neighbors::Vector{Vector{NTuple{3,Int}}}
+    bf_params::Vector{ComplexF64}
 
     # Variational parameters
     gutzwiller_terms::Vector{GutzwillerTerm}
@@ -815,6 +859,14 @@ mutable struct ExpertModeData
             ExchangeTerm[],
             PairHopTerm[],
             InterAllTerm[],
+            nothing,
+            NBodyTerm[],
+            NBodyTerm[],
+            NBodyTerm[],
+            AnomalousTerm[],
+            AnomalousTerm[],
+            Vector{NTuple{3,Int}}[],
+            ComplexF64[],
             GutzwillerTerm[],
             JastrowTerm[],
             OrbitalTerm[],

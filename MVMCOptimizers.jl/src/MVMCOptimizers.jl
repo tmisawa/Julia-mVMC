@@ -62,6 +62,7 @@ const calculate_m_all_real_pfapack! = calculate_m_all_real!
 # Include optimization functions
 include("qp_weight_update.jl")
 include("slater_update.jl")
+include("lanczos_sampling.jl")
 include("vmc_sampling.jl")
 include("vmc_main_cal.jl")
 include("weight_average.jl")
@@ -74,9 +75,18 @@ include("initial_params.jl")
 # ModPara combinations. Must precede the entry points that call it below.
 include("unsupported_inputs.jl")
 include("vmc_para_opt.jl")
+include("grand_canonical.jl")
+include("grand_canonical_sr.jl")
+include("backflow.jl")
+include("gc_lanczos.jl")
+include("gc_refinement.jl")
+include("independent_lanczos.jl")
+include("stabilized_lanczos.jl")
+include("canonical_sampling.jl")
 include("vmc_phys_cal.jl")
 include("run_para_opt_from_namelist.jl")
 include("run_phys_cal_from_namelist.jl")
+include("run_mvmc_150.jl")
 
 # Export main functions
 export ParallelContext, serial_context, build_parallel_context, is_output_rank
@@ -95,6 +105,7 @@ export gpu_observables_workspace
 export run_gpu_para_opt_from_namelist, run_gpu_phys_cal_from_namelist
 export run_para_opt_from_namelist
 export run_phys_cal_from_namelist
+export run_mvmc_150
 export read_initial_def!
 export read_opt_para_file!
 

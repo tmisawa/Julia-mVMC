@@ -64,6 +64,7 @@ end
     _PARAM_DH2
     _PARAM_DH4
     _PARAM_RBM
+    _PARAM_BACKFLOW
     _PARAM_ORBITAL
     _PARAM_OPTTRANS
 end
@@ -110,14 +111,17 @@ function _foreach_parameter_location(f, data::ExpertModeData, counts)
         rbm_offset += n_section
     end
 
-    slater_start = counts.n_proj + counts.n_rbm + 1
+    for i in eachindex(data.bf_params)
+        f(rbm_offset+i, _ParameterLocation(_PARAM_BACKFLOW, 0, i))
+    end
+    slater_start = counts.n_proj + counts.n_rbm + length(data.bf_params) + 1
     for term_idx in eachindex(data.orbital_terms)
         para_idx = slater_start + data.orbital_terms[term_idx].idx
         slater_start <= para_idx < slater_start + counts.n_orbital_idx &&
             f(para_idx, _ParameterLocation(_PARAM_ORBITAL, 0, term_idx))
     end
 
-    opt_trans_start = counts.n_proj + counts.n_rbm + counts.n_orbital_idx + 1
+    opt_trans_start = counts.n_proj + counts.n_rbm + length(data.bf_params) + counts.n_orbital_idx + 1
     for i = 1:min(counts.n_opt_trans, length(data.opt_trans))
         para_idx = opt_trans_start + i - 1
         1 <= para_idx <= n_para &&
@@ -167,9 +171,11 @@ function _foreach_parameter_location_at(f, data::ExpertModeData, counts, para_id
         return nothing
     end
 
-    slater_start = counts.n_proj + counts.n_rbm + 1
-    opt_trans_start = counts.n_proj + counts.n_rbm + counts.n_orbital_idx + 1
-    if slater_start <= para_idx < opt_trans_start
+    slater_start = counts.n_proj + counts.n_rbm + length(data.bf_params) + 1
+    opt_trans_start = counts.n_proj + counts.n_rbm + length(data.bf_params) + counts.n_orbital_idx + 1
+    if para_idx < slater_start
+        f(_ParameterLocation(_PARAM_BACKFLOW,0,para_idx-counts.n_proj-counts.n_rbm))
+    elseif slater_start <= para_idx < opt_trans_start
         orbital_idx = para_idx - slater_start
         for term_idx in eachindex(data.orbital_terms)
             data.orbital_terms[term_idx].idx == orbital_idx &&
@@ -194,6 +200,8 @@ function _parameter_location_value(data::ExpertModeData, loc::_ParameterLocation
         return ComplexF64(data.doublon_holon_4site_params[loc.item_idx])
     elseif loc.kind == _PARAM_RBM
         return ComplexF64(_rbm_parameter_sections(data)[loc.section_idx][loc.item_idx].value)
+    elseif loc.kind == _PARAM_BACKFLOW
+        return data.bf_params[loc.item_idx]
     elseif loc.kind == _PARAM_ORBITAL
         return ComplexF64(data.orbital_terms[loc.item_idx].value)
     elseif loc.kind == _PARAM_OPTTRANS
@@ -216,6 +224,8 @@ function _set_parameter_location_value!(
         data.doublon_holon_4site_params[loc.item_idx] = value
     elseif loc.kind == _PARAM_RBM
         _rbm_parameter_sections(data)[loc.section_idx][loc.item_idx].value = value
+    elseif loc.kind == _PARAM_BACKFLOW
+        data.bf_params[loc.item_idx] = value
     elseif loc.kind == _PARAM_ORBITAL
         data.orbital_terms[loc.item_idx].value = value
     elseif loc.kind == _PARAM_OPTTRANS
@@ -619,7 +629,6 @@ function _write_cg_srinfo!(
     output_dir::Union{String,Nothing},
 )
     output_dir === nothing && return nothing
-    n_smat > 0 || return nothing
 
     data_file_head = data.modpara.c_data_file_head
     if isempty(data_file_head)
@@ -629,7 +638,7 @@ function _write_cg_srinfo!(
     write_header = !isfile(srinfo_file) || filesize(srinfo_file) == 0
 
     simax = 1
-    rmax = x[1]
+    rmax = n_smat == 0 ? 0.0 : x[1]
     for si = 2:n_smat
         if abs(rmax) < abs(x[si])
             rmax = x[si]
@@ -653,7 +662,7 @@ function _write_cg_srinfo!(
             s_diag_max,
             s_diag_min,
             rmax,
-            smat_to_para_idx[simax],
+            n_smat == 0 ? -1 : smat_to_para_idx[simax],
             info,
         )
     end
@@ -1053,8 +1062,8 @@ function _rescale_4_srcg!(
     counts = _parameter_count_breakdown(data)
     n_proj = counts.n_proj
     n_slater = counts.n_orbital_idx
-    # Para = Proj | RBM | ProjBF (always empty in Julia) | Slater | OptTrans.
-    slt_start = n_proj + counts.n_rbm
+    # Para = Proj | RBM | ProjBF | Slater | OptTrans.
+    slt_start = n_proj + counts.n_rbm + length(data.bf_params)
     slt_end = slt_start + n_slater
     (n_proj <= 0 || n_proj >= n_para || n_slater <= 0) && return nothing
     off = offset_factor
@@ -1125,9 +1134,8 @@ a failure).
   `NSRCGAbortOnFail = 0` (the update is skipped, as in C). A non-finite increment
   throws when `NSRCGAbortOnFail` is set.
 
-Deviation from C 1.4.0: an SR-CG step with no active parameter (`nSmat = 0`)
-stays a no-op returning 0. C runs the solver on the empty system, gets
-`-(0+1)`, aborts by default and reads `r[0]` out of bounds for `zqp_SRinfo.dat`.
+As in C 1.5.0, an SR-CG step with no active parameter skips the solve
+and records a zero increment with index -1 in SRinfo.
 """
 function stochastic_opt_cg!(
     data::ExpertModeData,
@@ -1230,9 +1238,12 @@ function stochastic_opt_cg!(
 
     n_smat = length(smat_to_para_idx)
 
-    # Documented deviation (see docstring): an empty active set is a no-op.
     if n_smat == 0
-        @warn "StochasticOptCG: No parameters to optimize (all fixed or cut)"
+        if root
+            @warn "StochasticOptCG: No parameters to optimize (all fixed or cut)" maxlog = 1
+            _write_cg_srinfo!(data, n_para, 0, opt_num, cut_num, s_diag_max, s_diag_min,
+                              smat_to_para_idx, Float64[], 0, output_dir)
+        end
         return 0
     end
 

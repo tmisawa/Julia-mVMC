@@ -122,182 +122,83 @@ end
 Parse qptransidx.def content from string.
 """
 function parse_qptransidx_content(content::String)::ParseResult{Vector{QPTransTerm}}
-    context = ParsingContext("qptransidx.def")
-    terms = QPTransTerm[]
-
-    lines = split(content, '\n')
-
-    # Skip header lines (first 5 lines)
-    IGNORE_LINES_IN_DEF = 5
-    if length(lines) <= IGNORE_LINES_IN_DEF
-        return ParseResult{Vector{QPTransTerm}}(false, nothing, "File has too few lines", 0)
+    try
+        lines = readlines(IOBuffer(content))
+        projection = _read_projection(lines, "TransSym", 0, false, false)
+        terms = _translation_terms(projection.weights)
+        return ParseResult{Vector{QPTransTerm}}(true, terms, "", length(lines))
+    catch e
+        return ParseResult{Vector{QPTransTerm}}(false, nothing, sprint(showerror, e), 0)
     end
-
-    # Read NQPTrans from header (line 2: "NQPTrans N")
-    n_qp_trans = 0
-    if length(lines) > 1
-        header_line = clean_line(lines[2])
-        tokens = split_def_line(header_line)
-        if length(tokens) >= 2 && tokens[1] == "NQPTrans"
-            n_qp_trans = safe_parse_int(tokens[2], 0)
-        end
-    end
-
-    if n_qp_trans == 0
-        return ParseResult{Vector{QPTransTerm}}(
-            false,
-            nothing,
-            "Could not parse NQPTrans from header",
-            0,
-        )
-    end
-
-    # Read ParaQPTrans values (first NQPTrans lines after header)
-    para_qp_trans = ComplexF64[]
-    line_idx = IGNORE_LINES_IN_DEF + 1
-    for i = 1:n_qp_trans
-        while line_idx <= length(lines)
-            line = clean_line(lines[line_idx])
-            if isempty(line)
-                line_idx += 1
-                continue
-            end
-
-            tokens = split_def_line(line)
-            if length(tokens) >= 2
-                idx = safe_parse_int(tokens[1], -1)
-                value = safe_parse_float(tokens[2])
-                if idx >= 0
-                    # Store ParaQPTrans value (imaginary part is 0)
-                    while length(para_qp_trans) <= idx
-                        push!(para_qp_trans, ComplexF64(0.0))
-                    end
-                    para_qp_trans[idx+1] = ComplexF64(value)
-                end
-                line_idx += 1
-                break
-            end
-            line_idx += 1
-        end
-    end
-
-    # Create QPTransTerm for each ParaQPTrans value
-    # Each term represents one quantum projection translation
-    for i = 1:n_qp_trans
-        if i <= length(para_qp_trans)
-            momentum = Float64[]  # Empty momentum vector
-            phase = real(para_qp_trans[i])  # Use ParaQPTrans value as phase
-            # Use site=0 as default (actual site mapping is in the index part)
-            term = QPTransTerm(0, momentum, phase)
-            push!(terms, term)
-        end
-    end
-
-    success = length(context.errors) == 0
-    return ParseResult{Vector{QPTransTerm}}(
-        success,
-        success ? terms : nothing,
-        join(context.errors, "; "),
-        context.line_number,
-    )
 end
 
-"""
-    parse_opttrans_def!(data::ExpertModeData, filepath::String) -> ExpertModeData
+_translation_terms(weights) = [QPTransTerm(0, Float64[], real(w)) for w in weights]
 
-Parse C-mVMC's `opttrans.def` / `QPOptTrans` file and initialise both
-`data.para_qp_opt_trans` and the mutable runtime `data.opt_trans`.
-"""
+function _projection_int(tok, path, line, field)
+    value = tryparse(Cint, tok; base = 10)
+    isnothing(value) && error("$path:$line invalid $field '$tok'")
+    return Int(value)
+end
+
+# The two tables share the same permutation and sign contract in mVMC 1.5.
+# An OptTrans coefficient is real. TransSym also permits an imaginary column.
+function _read_projection(lines, path, nsite, antiperiodic, opt)
+    keyword = opt ? "NQPOptTrans" : "NQPTrans"
+    length(lines) >= 5 || error("$path missing five-line header")
+    header = split(lines[2])
+    length(header) == 2 && header[1] == keyword || error("$path:2 expected $keyword count")
+    count = _projection_int(header[2], path, 2, keyword)
+    1 <= count <= typemax(Cint) || error("$path:2 invalid $keyword count")
+    # Check the actual number of rows before allocating from untrusted counts.
+    size, remainder = divrem(length(lines) - 5, count)
+    remainder == 0 && size >= 2 && (nsite == 0 || size == nsite + 1) ||
+        error("$path incorrect projection row count")
+    nsite = size - 1
+    weights = Vector{ComplexF64}(undef, count)
+    seen = falses(count)
+    for line in 6:(5+count)
+        fields = split(lines[line])
+        length(fields) == 2 || (!opt && length(fields) == 3) ||
+            error("$path:$line invalid projection coefficient row")
+        idx = _projection_int(fields[1], path, line, "projection index")
+        0 <= idx < count || error("$path:$line projection index out of range")
+        seen[idx+1] && error("$path:$line duplicate projection index $idx")
+        seen[idx+1] = true
+        re = _parse_float_strict(fields[2], path, line, "real part")
+        im = length(fields) == 3 ? _parse_float_strict(fields[3], path, line, "imaginary part") : 0.0
+        weights[idx+1] = complex(re, im)
+    end
+    forward = [fill(-1, nsite) for _ in 1:count]
+    inverse = [fill(-1, nsite) for _ in 1:count]
+    signs = [ones(Int, nsite) for _ in 1:count]
+    for line in (6+count):length(lines)
+        fields = split(lines[line])
+        length(fields) == 4 || (!antiperiodic && length(fields) == 3) ||
+            error("$path:$line invalid projection mapping columns")
+        idx = _projection_int(fields[1], path, line, "projection index")
+        src = _projection_int(fields[2], path, line, "source site")
+        dst = _projection_int(fields[3], path, line, "destination site")
+        sign = length(fields) == 4 ? _projection_int(fields[4], path, line, "sign") : 1
+        0 <= idx < count && 0 <= src < nsite && 0 <= dst < nsite ||
+            error("$path:$line projection mapping index out of range")
+        sign in (-1, 1) || error("$path:$line sign must be +1 or -1")
+        forward[idx+1][src+1] == -1 || error("$path:$line duplicate source $src for projection $idx")
+        inverse[idx+1][dst+1] == -1 || error("$path:$line duplicate destination $dst for projection $idx")
+        forward[idx+1][src+1] = dst
+        inverse[idx+1][dst+1] = src
+        antiperiodic && (signs[idx+1][src+1] = sign)
+    end
+    return (; weights, forward, inverse, signs)
+end
+
 function parse_opttrans_def!(data::ExpertModeData, filepath::String)
-    n_site = data.modpara.nsite
-    n_site > 0 || error("OptTrans requires ModPara/Nsite to be parsed before $filepath")
-
-    content = read_def_file(filepath)
-    lines = split(content, '\n')
-    ignore_lines = 5
-    length(lines) > ignore_lines || error("$filepath must include 5 header lines")
-
-    header_tokens = split_def_line(clean_line(lines[2]))
-    length(header_tokens) >= 2 || error("$filepath:2 missing NQPOptTrans header")
-    n_qp_opt_trans = _parse_int_strict(header_tokens[2], filepath, 2, "NQPOptTrans")
-    n_qp_opt_trans >= 1 || error("NQPOptTrans should be larger than 0 in $filepath")
-
-    para = fill(0.0 + 0.0im, n_qp_opt_trans)
-    seen_para = falses(n_qp_opt_trans)
-    line_idx = ignore_lines + 1
-
-    for _ = 1:n_qp_opt_trans
-        while line_idx <= length(lines) && isempty(clean_line(lines[line_idx]))
-            line_idx += 1
-        end
-        line_idx <= length(lines) || error("$filepath ended before ParaQPOptTrans block was complete")
-
-        tokens = split_def_line(clean_line(lines[line_idx]))
-        length(tokens) >= 2 || error("$filepath:$line_idx expected 'idx value'")
-        idx = _parse_int_strict(tokens[1], filepath, line_idx, "ParaQPOptTrans index")
-        0 <= idx < n_qp_opt_trans ||
-            error("$filepath:$line_idx ParaQPOptTrans index $idx out of range [0, $(n_qp_opt_trans - 1)]")
-        !seen_para[idx+1] || error("$filepath:$line_idx duplicated ParaQPOptTrans index $idx")
-        value = _parse_float_strict(tokens[2], filepath, line_idx, "ParaQPOptTrans value")
-        seen_para[idx+1] = true
-        para[idx+1] = ComplexF64(value, 0.0)
-        line_idx += 1
-    end
-
-    missing_para = findfirst(x -> !x, seen_para)
-    missing_para === nothing ||
-        error("$filepath missing ParaQPOptTrans index $(missing_para - 1)")
-
-    qp_opt_trans = [fill(-1, n_site) for _ = 1:n_qp_opt_trans]
-    qp_opt_trans_sgn = [ones(Int, n_site) for _ = 1:n_qp_opt_trans]
-    seen_map = falses(n_qp_opt_trans, n_site)
-
-    while line_idx <= length(lines)
-        line = clean_line(lines[line_idx])
-        if isempty(line)
-            line_idx += 1
-            continue
-        end
-
-        tokens = split_def_line(line)
-        length(tokens) >= 4 || error("$filepath:$line_idx expected 'optidx site mapped sign'")
-        optidx = _parse_int_strict(tokens[1], filepath, line_idx, "QPOptTrans index")
-        site = _parse_int_strict(tokens[2], filepath, line_idx, "site index")
-        mapped = _parse_int_strict(tokens[3], filepath, line_idx, "mapped site index")
-        sign = _parse_int_strict(tokens[4], filepath, line_idx, "QPOptTrans sign")
-
-        0 <= optidx < n_qp_opt_trans ||
-            error("$filepath:$line_idx QPOptTrans index $optidx out of range [0, $(n_qp_opt_trans - 1)]")
-        0 <= site < n_site || error("$filepath:$line_idx site index $site out of range [0, $(n_site - 1)]")
-        0 <= mapped < n_site || error("$filepath:$line_idx mapped site index $mapped out of range [0, $(n_site - 1)]")
-        sign == 1 || sign == -1 || error("$filepath:$line_idx sign must be +1 or -1")
-        !seen_map[optidx+1, site+1] || error("$filepath:$line_idx duplicated QPOptTrans entry optidx=$optidx site=$site")
-
-        seen_map[optidx+1, site+1] = true
-        qp_opt_trans[optidx+1][site+1] = mapped
-        qp_opt_trans_sgn[optidx+1][site+1] = sign
-        line_idx += 1
-    end
-
-    for optidx = 1:n_qp_opt_trans
-        for site = 1:n_site
-            if !seen_map[optidx, site]
-                error("$filepath missing QPOptTrans entry optidx=$(optidx - 1) site=$(site - 1)")
-            end
-        end
-    end
-
-    if data.modpara.nmp_trans >= 0
-        for signs in qp_opt_trans_sgn
-            fill!(signs, 1)
-        end
-    end
-
-    data.n_qp_opt_trans = n_qp_opt_trans
-    data.para_qp_opt_trans = para
-    data.opt_trans = copy(para)
-    data.qp_opt_trans = qp_opt_trans
-    data.qp_opt_trans_sgn = qp_opt_trans_sgn
-
+    p = data.modpara
+    p.nsite > 0 || error("OptTrans requires Nsite before $filepath")
+    table = _read_projection(readlines(filepath), filepath, p.nsite, p.nmp_trans < 0, true)
+    data.n_qp_opt_trans = length(table.weights)
+    data.para_qp_opt_trans = table.weights
+    data.opt_trans = copy(table.weights)
+    data.qp_opt_trans = table.forward
+    data.qp_opt_trans_sgn = table.signs
     return data
 end

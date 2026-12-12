@@ -93,7 +93,7 @@ function sync_modified_parameter!(data::ExpertModeData; shift_correlations::Bool
     gutz = MVMCExpertModeParsers.retained_family!(data, :gutzwiller, layout.n_gutzwiller)
     jast = MVMCExpertModeParsers.retained_family!(data, :jastrow, layout.n_jastrow)
 
-    if shift_correlations
+    if shift_correlations && !data.modpara.grand_canonical
         g_shift = 0.0
         flag_shift_dh2(data, layout) && (g_shift += shift_dh2!(data, layout))
         flag_shift_dh4(data, layout) && (g_shift += shift_dh4!(data, layout))
@@ -148,7 +148,7 @@ function sync_modified_parameter!(data::ExpertModeData; shift_correlations::Bool
             xmax = abs_val
         end
     end
-    if xmax > 0.0
+    if xmax > 0.0 && !data.modpara.grand_canonical
         ratio = D_AMP_MAX / xmax
         for i in eachindex(slater)
             slater[i] *= ratio

@@ -181,126 +181,27 @@ Build QPTrans, QPTransInv, QPTransSgn, QPOptTrans, and QPOptTransSgn mappings fr
 Equivalent to C's GetInfoTransSym.
 
 # Format
-- First NQPTrans lines: idx value (ParaQPTrans) - already parsed
-- Then Nsite * NQPTrans lines: i j itmp itmpsgn (QPTrans indices)
-  - i: original site index (0-based)
-  - j: translated site index (0-based)
-  - itmp: translated site index (itmp = j)
-  - itmpsgn: sign (+1 or -1)
+- NQPTrans coefficient rows with a transform index, real part and optional imaginary part.
+- Nsite * NQPTrans rows with a transform, source, destination and sign.
+  The sign is optional under periodic boundary conditions.
 """
 function build_qp_trans_mappings!(data::ExpertModeData, file_path::String)
-    n_site = data.modpara.nsite
-    n_qp_trans = data.n_qp_trans
-
-    if n_qp_trans <= 0 || n_site <= 0
-        return
+    p = data.modpara
+    p.nsite > 0 || error("TransSym requires Nsite before $file_path")
+    table = _read_projection(readlines(file_path), file_path, p.nsite, p.nmp_trans < 0, false)
+    count = length(table.weights)
+    1 <= abs(p.nmp_trans) <= count ||
+        error("$file_path requires 1 <= abs(NMPTrans) <= NQPTrans ($count)")
+    data.n_qp_trans = count
+    data.qptrans_terms = _translation_terms(table.weights)
+    data.para_qp_trans = table.weights
+    data.qp_trans = table.forward
+    data.qp_trans_inv = table.inverse
+    data.qp_trans_sgn = table.signs
+    if isempty(data.qp_opt_trans)
+        nopt = max(1, data.n_qp_opt_trans)
+        data.qp_opt_trans = [collect(0:(p.nsite-1)) for _ in 1:nopt]
+        data.qp_opt_trans_sgn = [ones(Int, p.nsite) for _ in 1:nopt]
     end
-
-    # Initialize arrays
-    qp_trans = Vector{Vector{Int}}()
-    qp_trans_inv = Vector{Vector{Int}}()
-    qp_trans_sgn = Vector{Vector{Int}}()
-
-    # Read file content
-    content = read_def_file(file_path)
-    lines = split(content, '\n')
-
-    IGNORE_LINES_IN_DEF = 5
-
-    # Skip header and ParaQPTrans lines
-    line_idx = IGNORE_LINES_IN_DEF + 1
-    for i = 1:n_qp_trans
-        # Skip ParaQPTrans line
-        while line_idx <= length(lines)
-            line = clean_line(lines[line_idx])
-            if !isempty(line)
-                line_idx += 1
-                break
-            end
-            line_idx += 1
-        end
-    end
-
-    # Read QPTrans mappings: mpidx j itmp itmpsgn
-    # Format: first column (i) is mpidx (translation operator index),
-    #         second column (j) is original site index,
-    #         third column (itmp) is translated site index
-    # Initialize arrays for each mpidx
-    for mpidx = 1:n_qp_trans
-        trans = fill(-1, n_site)  # Initialize with -1 (invalid)
-        trans_inv = fill(-1, n_site)
-        trans_sgn = ones(Int, n_site)  # Default sign is +1
-
-        push!(qp_trans, trans)
-        push!(qp_trans_inv, trans_inv)
-        push!(qp_trans_sgn, trans_sgn)
-    end
-
-    # Read all mapping lines
-    while line_idx <= length(lines)
-        line = clean_line(lines[line_idx])
-        if isempty(line)
-            line_idx += 1
-            continue
-        end
-
-        tokens = split_def_line(line)
-        # Support both 3-column (mpidx, j, itmp) and 4-column (mpidx, j, itmp, itmpsgn) formats
-        if length(tokens) >= 3
-            mpidx_0 = safe_parse_int(tokens[1], -1)  # Translation operator index (0-based)
-            j = safe_parse_int(tokens[2], -1)  # Original site index (0-based)
-            itmp = safe_parse_int(tokens[3], -1)  # Translated site index (0-based)
-            itmpsgn = length(tokens) >= 4 ? safe_parse_int(tokens[4], 1) : 1  # Sign (default +1)
-
-            # Validate indices
-            if mpidx_0 >= 0 &&
-               j >= 0 &&
-               itmp >= 0 &&
-               0 <= mpidx_0 < n_qp_trans &&
-               0 <= j < n_site &&
-               0 <= itmp < n_site
-                mpidx_1 = mpidx_0 + 1  # Convert to 1-based for Julia
-                # QPTrans[mpidx][j] = itmp (j is original, itmp is translated)
-                qp_trans[mpidx_1][j+1] = itmp  # Convert to 1-based for Julia
-                qp_trans_inv[mpidx_1][itmp+1] = j  # Inverse mapping
-                qp_trans_sgn[mpidx_1][j+1] = itmpsgn
-            end
-        end
-        line_idx += 1
-    end
-
-    # QPOptTrans: keep an already parsed OptTrans mapping. Otherwise install
-    # the C FlagOptTrans<=0 identity mapping.
-    qp_opt_trans = data.qp_opt_trans
-    qp_opt_trans_sgn = data.qp_opt_trans_sgn
-    if isempty(qp_opt_trans) || isempty(qp_opt_trans_sgn)
-        n_qp_opt_trans = max(1, data.n_qp_opt_trans)
-        qp_opt_trans = Vector{Vector{Int}}()
-        qp_opt_trans_sgn = Vector{Vector{Int}}()
-
-        for optidx = 1:n_qp_opt_trans
-            opt_trans = collect(0:(n_site-1))  # Identity mapping (0-based)
-            opt_trans_sgn = ones(Int, n_site)  # All signs are +1
-
-            push!(qp_opt_trans, opt_trans)
-            push!(qp_opt_trans_sgn, opt_trans_sgn)
-        end
-    end
-
-    # Apply APFlag: if APFlag == 0, set all QPTransSgn to 1 (C implementation behavior)
-    ap_flag = (data.modpara.nmp_trans < 0) ? 1 : 0
-    if ap_flag == 0
-        for mpidx = 1:n_qp_trans
-            for j = 1:n_site
-                qp_trans_sgn[mpidx][j] = 1
-            end
-        end
-    end
-
-    # Store in data
-    data.qp_trans = qp_trans
-    data.qp_trans_inv = qp_trans_inv
-    data.qp_trans_sgn = qp_trans_sgn
-    data.qp_opt_trans = qp_opt_trans
-    data.qp_opt_trans_sgn = qp_opt_trans_sgn
+    return data
 end

@@ -26,14 +26,14 @@ function validate_modpara_params(params::ModParaParameters)::ValidationResult
         push!(errors, "NLocSpin must be non-negative")
     end
 
-    if params.ncond != -1 && params.ncond < 0
+    if !params.grand_canonical && params.ncond != -1 && params.ncond < 0
         push!(errors, "NCond must be non-negative or -1")
     end
 
     # Electron number consistency
-    if params.ncond != -1
-        if params.ncond % 2 != 0
-            push!(errors, "NCond must be even")
+    if !params.grand_canonical && params.ncond != -1
+        if isodd(params.nlocspin + params.ncond)
+            push!(errors, "NLocalSpin + NCond must be even")
         end
         expected_nelec = (params.nlocspin + params.ncond) ÷ 2
         if params.nelec != expected_nelec

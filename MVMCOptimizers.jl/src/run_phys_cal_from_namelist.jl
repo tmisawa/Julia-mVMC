@@ -1,6 +1,6 @@
 """
     run_phys_cal_from_namelist(namelist_path; opt_para, mode, seed=nothing,
-                               output_dir=tempname()) -> NamedTuple
+                               output_dir=nothing) -> NamedTuple
 
 Drive `vmc_phys_cal!` (VMCPhysCal mode) from a C-mVMC `namelist.def`, loading a
 committed *fixed* optimized-parameter file (`zqp_opt.dat`) so the Green-function
@@ -28,6 +28,8 @@ precondition (the parser already created the Gutzwiller/Jastrow/orbital term
 arrays and set `modpara.n_orbital_idx`; the loader only sets each term's
 `.value`).
 
+Set `binary_output=true` for C 1.5.0 binary parameter records (`-b`).
+
 # Arguments
 - `namelist_path::AbstractString`: path to `namelist.def`; sibling `.def` files
   resolve relative to it.
@@ -41,7 +43,8 @@ arrays and set `modpara.n_orbital_idx`; the loader only sets each term's
   `modpara.RndSeed` with the same C-parity `resolve_rnd_seed` rule as
   `run_para_opt_from_namelist`; under MPI the per-group `+ group1` offset is
   applied so each `NSplitSize=1` rank runs an independent chain.
-- `output_dir::AbstractString = tempname()`: directory for the `zvo_*` outputs
+- `output_dir=nothing` uses ModPara `OutputDir` or a fresh temporary directory.
+  An explicit path overrides the directory for the `zvo_*` outputs
   (created if absent).
 
 # Timer
@@ -67,7 +70,8 @@ function run_phys_cal_from_namelist(
     opt_para::AbstractString,
     mode::Symbol,
     seed::Union{Integer,Nothing} = nothing,
-    output_dir::AbstractString = tempname(),
+    binary_output::Bool = false,
+    output_dir::Union{AbstractString,Nothing} = nothing,
 )
     mode in (:real, :cmp, :fsz) ||
         throw(ArgumentError("mode must be :real, :cmp, or :fsz; got :$mode"))
@@ -94,6 +98,10 @@ function run_phys_cal_from_namelist(
     # 1. Parse expert-mode .def files (relative paths resolved from namelist_path).
     ctimer_start!(c_timer, 11)  # [11] ReadDefFile
     data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str)
+    data.modpara.binary_output = binary_output
+    if output_dir === nothing
+        output_dir = isempty(data.modpara.output_dir) ? tempname() : data.modpara.output_dir
+    end
     ctimer_stop!(c_timer, 11)
     validate_supported_modpara(data.modpara)
     validate_supported_phys_cal_modpara(data.modpara)
@@ -105,6 +113,7 @@ function run_phys_cal_from_namelist(
     rng = SFMT19937RNG()
     actual_seed = resolve_rnd_seed(ctx, data.modpara.rnd_seed, seed)
     Random.seed!(rng, actual_seed)
+    data.modpara.stabilized_lanczos && (data.modpara.rnd_seed = actual_seed - ctx.group1)
 
     # 3-5. Fixed-parameter load, In*.def overlays and sync. C bundles
     #      InitParameter + ReadInputParameters + SyncModifiedParameter under
@@ -119,6 +128,7 @@ function run_phys_cal_from_namelist(
     # 4. In*.def overlays (C ReadInputParameters), after the fixed load so any
     #    overlay wins — matching C's order.
     read_input_parameters!(data, namelist_str)
+    validate_real_coefficients(data)
 
     # 5. Slater rescale before PhysCal. C enables DH/GJ shift flags only in Opt mode.
     #    MPI R1: rank0 fixed parameters are broadcast before local sync, matching

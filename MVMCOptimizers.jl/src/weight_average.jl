@@ -217,6 +217,7 @@ function weight_average_green_func!(state::VMCOptimizationState)
     phys.phys_cis_ajs .*= inv_w
     phys.phys_cis_ajs_ckt_alt .*= inv_w
     phys.phys_cis_ajs_ckt_alt_dc .*= inv_w
+    phys.phys_nbody .*= inv_w
     phys.phys_lanczos_qqqq .*= inv_w
     phys.phys_lanczos_qcisajsq .*= inv_w
     phys.phys_lanczos_qcisajscktaltq .*= inv_w
@@ -243,6 +244,13 @@ function weight_average_green_func!(ctx::ParallelContext, state::VMCOptimization
     reduce_sum_to_root!(ctx, phys.phys_cis_ajs; root = 0, which = :comm0)
     reduce_sum_to_root!(ctx, phys.phys_cis_ajs_ckt_alt; root = 0, which = :comm0)
     reduce_sum_to_root!(ctx, phys.phys_cis_ajs_ckt_alt_dc; root = 0, which = :comm0)
+    reduce_sum_to_root!(ctx, phys.phys_nbody; root = 0, which = :comm0)
+    if !isempty(phys.lanczos_samples)
+        # Each independent chain has a separate sample sequence. Keep rank
+        # order for the block error estimate, including any skipped rows.
+        samples = MPI.Gather(phys.lanczos_samples, ctx.comm0; root = 0)
+        is_output_rank(ctx) && (phys.lanczos_samples = samples)
+    end
     reduce_sum_to_root!(ctx, phys.phys_lanczos_qqqq; root = 0, which = :comm0)
     reduce_sum_to_root!(ctx, phys.phys_lanczos_qcisajsq; root = 0, which = :comm0)
     reduce_sum_to_root!(ctx, phys.phys_lanczos_qcisajscktaltq; root = 0, which = :comm0)
@@ -253,6 +261,7 @@ function weight_average_green_func!(ctx::ParallelContext, state::VMCOptimization
         phys.phys_cis_ajs .*= inv_w
         phys.phys_cis_ajs_ckt_alt .*= inv_w
         phys.phys_cis_ajs_ckt_alt_dc .*= inv_w
+        phys.phys_nbody .*= inv_w
         phys.phys_lanczos_qqqq .*= inv_w
         phys.phys_lanczos_qcisajsq .*= inv_w
         phys.phys_lanczos_qcisajscktaltq .*= inv_w

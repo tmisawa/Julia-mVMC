@@ -44,6 +44,8 @@ include("parsers/hund_parser.jl")
 include("parsers/exchange_parser.jl")
 include("parsers/pairhop_parser.jl")
 include("parsers/interall_parser.jl")
+include("parsers/operators.jl")
+include("parsers/backflow.jl")
 include("parsers/gutzwiller_parser.jl")
 include("parsers/jastrow_parser.jl")
 include("parsers/orbital_parser.jl")
@@ -59,9 +61,15 @@ export parse_expert_mode_files
 export init_qp_weight!
 export update_qp_weight!
 
+const _operator_keys = Dict(lowercase(name) => name for name in (
+    "TransSym", "OptTrans", "OrbitalGeneral", "ModPara", "InUpdateWeight", "Trans", "InterAll", "OneBodyG", "TwoBodyG",
+    "TwoBodyGEx", "NBodyG", "NBodyInterAll", "AnomalousG", "AnomalousTerm",
+    "CoulombIntra", "CoulombInter", "Hund", "Exchange", "PairHop",
+))
+
 function _is_required_if_present_file_type(file_type::String)::Bool
     return (
-        file_type == "TwoBodyGEx" ||
+        haskey(_operator_keys, lowercase(file_type)) ||
         file_type == "Jastrow" ||  # C 1.4.0 strict GetInfoJastrow
         file_type == "DH2" ||
         file_type == "DH4" ||
@@ -96,117 +104,99 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
     base_dir = dirname(abspath(namelist_path))
 
     data = ExpertModeData()
-    errors = String[]
-    warnings = String[]
-    # Some inputs are required-if-present: record a fatal failure and rethrow
-    # AFTER the outer try/catch below, which would otherwise swallow an in-loop
-    # error and return a data object with a missing required block.
-    required_file_fatal = nothing
+    file_list = parse_namelist_content(read_def_file(namelist_path))
+    # Canonicalize names before the follow-up pass over orbital flags.
+    file_list = [(get(_operator_keys, lowercase(k), k), path) for (k, path) in file_list]
+    # OrbitalParallel is built on top of the parsed anti-parallel block.
+    order_error = _orbital_file_order_error(file_list)
+    order_error === nothing || error(order_error)
 
-    try
-        # Read namelist.def to get file list
-        namelist_content = read_def_file(namelist_path)
-        file_list = parse_namelist_content(namelist_content)
-
-        # C reads every orbital-block count in a first pass, so OrbitalParallel may
-        # appear in any namelist position. This single-pass parser instead builds
-        # the parallel block on top of the already-parsed anti-parallel block (whose
-        # NArrayAP offsets the parallel indices), so the anti-parallel file must be
-        # listed first. Enforce that explicitly rather than emit a wrong layout.
-        required_file_fatal = _orbital_file_order_error(file_list)
-
-        # Parse each file (continue on errors, like C implementation)
-        for (file_type, file_path) in file_list
-            required_file_fatal === nothing || break
-            full_path = joinpath(base_dir, file_path)
-
-            if _is_unsupported_projection_file_type(file_type)
-                required_file_fatal =
-                    "$file_type inputs are not supported yet; SpinJastrow must hard-fail because projection layout would otherwise be wrong"
-                break
-            end
-
-            if !validate_file_exists(full_path)
-                if _is_required_if_present_file_type(file_type)
-                    required_file_fatal = "Required $file_type file not found: $full_path"
-                    break   # stop parsing; post-loop work is guarded below
-                end
-                warning_msg = "File not found: $full_path"
-                push!(warnings, warning_msg)
-                @warn warning_msg
-                continue
-            end
-
-            try
-                parse_file_by_type!(data, file_type, full_path)
-            catch e
-                if _is_required_if_present_file_type(file_type)
-                    required_file_fatal = "Error parsing required $file_type file $full_path: $e"
-                    break   # stop parsing; post-loop work is guarded below
-                end
-                error_msg = "Error parsing $file_type file $full_path: $e"
-                push!(warnings, error_msg)  # Treat as warning, not error
-                @warn error_msg
-                # Continue processing other files
-            end
+    # Read ModPara first for site validation. Preserve orbital block order.
+    sort!(file_list; by = pair -> lowercase(first(pair)) != "modpara")
+    ls_files = Set{String}()
+    bf_files = Dict{String,String}()
+    for (name, file_path) in file_list
+        key = lowercase(name)
+        if key in ("bf","bfrange")
+            haskey(bf_files,key) && error("Duplicate $name")
+            bf_files[key] = joinpath(base_dir,file_path)
+            continue
+        elseif key in ("lstrans", "lsinterall")
+            key in ls_files && error("Duplicate $name")
+            push!(ls_files,key)
+            kind = key == "lstrans" ? "Trans" : "InterAll"
+            append!(data.ls_terms,read_operator_rows(joinpath(base_dir,file_path),kind,data.modpara.nsite))
+            continue
         end
-
-        # Skip all post-loop processing when a required-if-present file failed:
-        # the run is about to error, so avoid spurious warnings / side effects.
-        if required_file_fatal === nothing
-            # RBM OptFlag is defined in RBM idx files and uses C-specific block offsets.
-            # Apply projection-family-dependent flags after all files are parsed,
-            # independent of namelist order.
-            set_dh_opt_flags!(data)
-            apply_rbm_opt_flags_from_files!(data, file_list, base_dir)
-            apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
-            set_opt_trans_opt_flags!(data)
-
-            # Judge orbital mode (equivalent to C's JudgeOrbitalMode)
-            judge_orbital_mode!(data)
-
-            # Build orbital matrices AFTER judge_orbital_mode! so i_flg_orbital_general is correctly set
-            # This ensures FSZ mode uses 2*Nsite x 2*Nsite matrices
-            if !isempty(data.orbital_terms)
-                build_orbital_sgn_matrix!(data)
-            end
-
-            # Calculate Ne from NLocSpin and NCond if NCond != -1 (C code: readdef.c:593)
-            # This matches C implementation's behavior in ReadDefFileNInt
-            if data.modpara.ncond != -1
-                if data.modpara.ncond % 2 != 0
-                    push!(warnings, "NCond must be even, got $(data.modpara.ncond)")
-                elseif data.modpara.nelec == 0
-                    # Calculate Ne = (NLocSpin + NCond) / 2
-                    data.modpara.nelec = (data.modpara.nlocspin + data.modpara.ncond) ÷ 2
-                end
-            end
-
-            # Read input parameter files (InGutzwiller.def, InJastrow.def, InOrbital.def, etc.)
-            # This updates parameter values in gutzwiller_terms, jastrow_terms, orbital_terms
-            # Equivalent to C's ReadInputParameters()
-            read_input_parameters!(data, namelist_path)
-
-            # Print summary like C implementation
-            if !isempty(warnings)
-                @info "Parsing completed with $(length(warnings)) warnings"
-            else
-                @info "Parsing completed successfully"
-            end
-        end  # if required_file_fatal === nothing
-
-    catch e
-        error_msg = "Critical error in parse_expert_mode_files: $e"
-        push!(errors, error_msg)
-        @error error_msg
+        file_type = name
+        full_path = joinpath(base_dir, file_path)
+        if _is_unsupported_projection_file_type(file_type)
+            error("$file_type inputs are not supported yet; SpinJastrow must hard-fail because projection layout would otherwise be wrong")
+        end
+        if !validate_file_exists(full_path)
+            _is_required_if_present_file_type(file_type) &&
+                error("Required $file_type file not found: $full_path")
+            @warn "File not found: $full_path"
+            continue
+        end
+        try
+            parse_file_by_type!(data, file_type, full_path)
+        catch e
+            _is_required_if_present_file_type(file_type) &&
+                error("Error parsing required $file_type file $full_path: $(sprint(showerror, e))")
+            @warn "Error parsing $file_type file $full_path: $e"
+        end
     end
 
-    # Required-if-present failures are fatal on the public path. Throw here,
-    # outside the outer try/catch, so the error is not swallowed.
-    if required_file_fatal !== nothing
-        error(required_file_fatal)
+    if !isempty(ls_files)
+        p = data.modpara
+        !isempty(data.ls_terms) && !p.grand_canonical && p.stabilized_lanczos &&
+            p.lanczos_step==1 && p.nex_update_path==0 && isempty(bf_files) ||
+            error("Independent Lanczos requires a nonempty operator and canonical stabilized step 1")
     end
+    length(bf_files)==1 && error("Both BFRange and BF are required")
+    bf_flags = isempty(bf_files) ? Int[] :
+        read_backflow(bf_files["bfrange"],bf_files["bf"],data)
+    # Apply flags after resolving all projection-family offsets.
+    set_dh_opt_flags!(data)
+    apply_rbm_opt_flags_from_files!(data, file_list, base_dir)
+    apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
+    set_opt_trans_opt_flags!(data)
+    apply_bf_flags!(data,bf_flags)
+    judge_orbital_mode!(data)
+    isempty(data.orbital_terms) || build_orbital_sgn_matrix!(data)
 
+    if data.modpara.grand_canonical
+        p = data.modpara
+        -1 <= p.gc_init_nelec <= 2p.nsite || error("NGCInitNelec outside physical range")
+        p.nlocspin == 0 && p.nex_update_path == 0 && p.nsrcg == 0 ||
+            error("Grand canonical sampling requires itinerant electrons, NExUpdatePath=0 and direct SR")
+        isempty(data.orbital_terms) && error("Grand canonical sampling needs a pairing function")
+        p.two_sz == (data.i_flg_orbital_general == 0 ? 0 : -1) ||
+            error("Grand canonical pairing requires 2Sz=0 for antiparallel or -1 for general orbitals")
+        # Allocate capacity for all spin orbitals. The chain carries its own particle count.
+        p.nelec = p.nsite
+    elseif !isempty(data.anomalous_terms) || !isempty(data.anomalous_g)
+        error("AnomalousTerm and AnomalousG require NGrandCanonical=1")
+    elseif data.modpara.ncond != -1
+        total = data.modpara.nlocspin + data.modpara.ncond
+        data.modpara.ncond >= 0 && iseven(total) ||
+            error("NCond must be nonnegative and NLocalSpin + NCond must be even")
+        data.modpara.nelec = total ÷ 2
+    end
+    # Standalone file fragments can be parsed without a ModPara record.
+    if any(pair -> first(pair) == "ModPara", file_list)
+        p = data.modpara
+        if !p.grand_canonical
+            p.nelec > 0 || error("Ne must be positive when NGrandCanonical=0")
+            0 <= 2p.nelec - p.nlocspin <= 2*(p.nsite - p.nlocspin) ||
+                error("Ncond must be between 0 and 2*(Nsite-NLocalSpin)")
+        end
+        if (!isempty(data.orbital_terms) || p.nmp_trans != 0) && isempty(data.qp_trans)
+            error("TransSym with NQPTrans > 0 is required")
+        end
+    end
+    read_input_parameters!(data, namelist_path; strict = true)
     return data
 end
 
@@ -465,9 +455,8 @@ Parse a specific file type and update the ExpertModeData.
 function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path::String)
     if file_type == "ModPara"
         result = parse_modpara_def(file_path)
-        if result.success
-            data.modpara = result.data
-        end
+        result.success || error(result.error_message)
+        data.modpara = result.data
     elseif file_type == "LocSpin"
         # Read NLocSpin from the first line of locspn.def (C code: ReadBuffInt)
         # Format: first line after separator contains "NlocalSpin N"
@@ -491,41 +480,40 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
         if result.success
             data.locspin_terms = result.data
         end
+    elseif file_type == "InUpdateWeight"
+        data.update_weights = read_update_weights(file_path)
+    elseif file_type == "AnomalousTerm"
+        data.anomalous_terms = read_anomalous(file_path, true, data.modpara.nsite)
+    elseif file_type == "AnomalousG"
+        data.anomalous_g = read_anomalous(file_path, false, data.modpara.nsite)
+    elseif file_type == "NBodyG"
+        data.nbody_g = read_operator_rows(file_path, file_type, data.modpara.nsite)
+    elseif file_type == "NBodyInterAll"
+        data.nbody_inter_all = read_operator_rows(file_path, file_type, data.modpara.nsite)
     elseif file_type == "Trans"
-        result = parse_trans_def(file_path)
-        if result.success
-            data.transfer_terms = result.data
-        end
+        terms = read_operator_rows(file_path, file_type, data.modpara.nsite)
+        data.transfer_terms = [TransferTerm(only(t.factors)..., t.value) for t in terms]
     elseif file_type == "CoulombIntra"
-        result = parse_coulomb_intra_def(file_path)
-        if result.success
-            data.coulomb_intra_terms = result.data
-        end
+        data.coulomb_intra_terms = read_interaction_rows(
+            file_path, file_type, data.modpara.nsite, CoulombIntraTerm,
+        )
     elseif file_type == "CoulombInter"
-        result = parse_coulomb_inter_def(file_path)
-        if result.success
-            data.coulomb_inter_terms = result.data
-        end
+        data.coulomb_inter_terms = read_interaction_rows(
+            file_path, file_type, data.modpara.nsite, CoulombInterTerm,
+        )
     elseif file_type == "Hund"
-        result = parse_hund_def(file_path)
-        if result.success
-            data.hund_terms = result.data
-        end
+        data.hund_terms = read_interaction_rows(file_path, file_type, data.modpara.nsite, HundTerm)
     elseif file_type == "Exchange"
-        result = parse_exchange_def(file_path)
-        if result.success
-            data.exchange_terms = result.data
-        end
+        data.exchange_terms = read_interaction_rows(
+            file_path, file_type, data.modpara.nsite, ExchangeTerm,
+        )
     elseif file_type == "PairHop"
-        result = parse_pairhop_def(file_path)
-        if result.success
-            data.pair_hop_terms = result.data
-        end
+        data.pair_hop_terms = read_interaction_rows(
+            file_path, file_type, data.modpara.nsite, PairHopTerm,
+        )
     elseif file_type == "InterAll"
-        result = parse_interall_def(file_path)
-        if result.success
-            data.inter_all_terms = result.data
-        end
+        terms = read_operator_rows(file_path, file_type, data.modpara.nsite)
+        data.inter_all_terms = [InterAllTerm(t.factors[1]..., t.factors[2]..., t.value, abs(imag(t.value)) > 1e-14) for t in terms]
     elseif file_type == "Gutzwiller"
         # Use extended parser to get site->idx mapping
         content = read_def_file(file_path)
@@ -671,29 +659,19 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
             data.modpara.n_orbital_idx = n_orbital_anti_parallel + 2 * parallel_count
         end
     elseif file_type == "OrbitalGeneral"
-        fast_orb = parse_orbital_def_fast(file_path, data.modpara.nsite)
-        result, opt_flags, general_count = fast_orb === nothing ?
-            parse_orbital_def(file_path) : fast_orb
-        if result.success
-            data.orbital_terms = result.data
-            data.i_flg_orbital_general = 1
-            # NOTE: build_orbital_sgn_matrix! is called after judge_orbital_mode!
-            # Use the header declared count (C's NOrbitalIdx for OrbitalGeneral).
-            if general_count > 0
-                data.modpara.n_orbital_idx = general_count
-            end
-        end
+        data.orbital_terms, data.modpara.n_orbital_idx =
+            read_general_orbitals(file_path, data.modpara.nsite, data.modpara.nmp_trans < 0)
+        data.i_flg_orbital_general = 1
     elseif file_type == "OneBodyG"
-        result = parse_green_one_def(file_path)
-        if result.success
-            data.green_one_terms = result.data
-        end
+        terms = read_operator_rows(file_path, file_type, data.modpara.nsite)
+        data.green_one_terms = [_one_body(t) for t in terms]
     elseif file_type == "TwoBodyG"
-        result = parse_green_two_def(file_path)
-        if result.success
-            data.green_two_terms = result.data
-        end
+        terms = read_operator_rows(file_path, file_type, data.modpara.nsite)
+        data.green_two_terms = [_two_body(t) for t in terms]
     elseif file_type == "TwoBodyGEx"
+        if data.modpara.nsite > 0
+            read_operator_rows(file_path, file_type, data.modpara.nsite)
+        end
         result = parse_green_two_ex_def(file_path)
         if result.success
             data.green_two_ex_terms = result.data
@@ -708,60 +686,7 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
             data.qptrans_terms = result.data
         end
     elseif file_type == "TransSym"
-        # qptransidx.def format: first NQPTrans lines are idx value (ParaQPTrans),
-        # then Nsite * NQPTrans lines are i j itmp itmpsgn (QPTrans indices)
-        result = parse_qptransidx_def(file_path)
-        if result.success
-            data.qptrans_terms = result.data
-            # Also read ParaQPTrans and NQPTrans from qptransidx.def
-            content = read_def_file(file_path)
-            lines = split(content, '\n')
-            IGNORE_LINES_IN_DEF = 5
-            if length(lines) > IGNORE_LINES_IN_DEF
-                # Read NQPTrans from header (line 2: "NQPTrans N")
-                n_qp_trans = 0
-                if length(lines) > 1
-                    header_line = clean_line(lines[2])
-                    tokens = split_def_line(header_line)
-                    if length(tokens) >= 2 && tokens[1] == "NQPTrans"
-                        n_qp_trans = safe_parse_int(tokens[2], 0)
-                    end
-                end
-                data.n_qp_trans = n_qp_trans
-
-                # Read ParaQPTrans values (first NQPTrans lines after header)
-                para_qp_trans = ComplexF64[]
-                line_idx = IGNORE_LINES_IN_DEF + 1
-                for i = 1:n_qp_trans
-                    while line_idx <= length(lines)
-                        line = clean_line(lines[line_idx])
-                        if isempty(line)
-                            line_idx += 1
-                            continue
-                        end
-                        tokens = split_def_line(line)
-                        if length(tokens) >= 2
-                            idx = safe_parse_int(tokens[1], -1)
-                            value = safe_parse_float(tokens[2])
-                            imaginary = length(tokens) >= 3 ? safe_parse_float(tokens[3]) : 0.0
-                            if idx >= 0
-                                while length(para_qp_trans) <= idx
-                                    push!(para_qp_trans, ComplexF64(0.0))
-                                end
-                                para_qp_trans[idx+1] = ComplexF64(value, imaginary)
-                            end
-                            line_idx += 1
-                            break
-                        end
-                        line_idx += 1
-                    end
-                end
-                data.para_qp_trans = para_qp_trans
-
-                # Build QPTrans mappings
-                build_qp_trans_mappings!(data, file_path)
-            end
-        end
+        build_qp_trans_mappings!(data, file_path)
     elseif file_type == "OptTrans"
         parse_opttrans_def!(data, file_path)
     elseif file_type == "ChargeRBM_PhysLayer"

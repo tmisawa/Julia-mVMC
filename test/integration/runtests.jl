@@ -51,6 +51,8 @@ function parse_zvo_first_n(path, n)
     end
 end
 
+include(joinpath(@__DIR__, "..", "restart_triplets.jl"))
+
 function parse_complex_pairs(path)
     vals = parse.(Float64, split(read(path, String)))
     @assert iseven(length(vals)) "expected an even number of floats in $path"
@@ -123,11 +125,11 @@ end
         @test abs(ours_vals[j] - ref_vals[j]) <= tol
     end
 
-    # For NSROptItrSmp=1 C writes raw pairs: (Etot, Etot2, Para...).
+    # For NSROptItrSmp=1 C 1.4 wrote raw pairs: (Etot, Etot2, Para...).
     # Both writers emit E/E² followed by unique Para in C order. Keep the
     # energy/projection checks tight and the existing SR-CG orbital budget.
     c_pairs = parse_complex_pairs(joinpath(refdir, "zqp_opt_1step.dat"))
-    julia_pairs = parse_complex_pairs(joinpath(outdir, "zqp_opt.dat"))
+    julia_pairs = read_restart_triplets(joinpath(outdir, "zqp_opt.dat"))
     @test length(c_pairs) == 2 + 14
     @test length(julia_pairs) == length(c_pairs)
     if length(julia_pairs) == length(c_pairs) == 16
@@ -146,3 +148,6 @@ include(joinpath(@__DIR__, "test_run_phys_cal_contract.jl"))
 include(joinpath(@__DIR__, "lanczos_equivalent.jl"))
 include(joinpath(@__DIR__, "pairhop_equivalent.jl"))
 include(joinpath(@__DIR__, "srcg_option_equivalent.jl"))
+include("mvmc150.jl")
+include("binary_output.jl")
+include("fsz_lanczos.jl")

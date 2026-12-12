@@ -38,7 +38,22 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
         end
 
         tokens = split(clean_line_str)
-        if length(tokens) < 2
+        key = lowercase(first(tokens))
+        if key == "nmptrans" && (length(split(line)) != 2 || length(tokens) != 2 || strip(line) != clean_line_str)
+            push!(context.errors, "Line $line_num: expected NMPTrans followed by one integer")
+            continue
+        end
+        if key in ("outputdir", "nvmcinterval", "nvmcsample", "ngrandcanonical", "ngcinitnelec",
+            "nlanczosstep", "nlanczosestimatormode", "nlanczossupportmode", "dlanczosguideeps")
+            if !(length(tokens) == 2 || (length(tokens) == 3 && tokens[2] == "="))
+                push!(context.errors, "Line $line_num: expected a single value for $(tokens[1])")
+                continue
+            end
+        end
+        if length(tokens) < 2 || (length(tokens) == 2 && tokens[2] == "=")
+            if !(key in ("model_parameters", "vmc_cal_parameters") || all(c -> c in ('-', '='), key))
+                push!(context.errors, "Line $line_num: missing value for $(tokens[1])")
+            end
             continue
         end
 
@@ -61,6 +76,17 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
         end
     end
 
+    if params.nsplit_size > 1 && params.nsrcg != 0
+        push!(context.errors, "NSplitSize > 1 with SR-CG requires NSRCG = 0")
+    end
+    if params.stabilized_lanczos &&
+       (params.vmc_calc_mode != 1 || params.lanczos_mode != 1 || params.lanczos_guide_eps != 0)
+        push!(context.errors, "NLanczosEstimatorMode=1 requires PhysCal, NLanczosMode=1 and no guide floor")
+    end
+    if params.lanczos_guide_eps > 0 &&
+       (params.vmc_calc_mode != 1 || params.lanczos_mode != 1 || params.lanczos_step != 1)
+        push!(context.errors, "DLanczosGuideEps requires PhysCal, NLanczosMode=1 and NLanczosStep=1")
+    end
     success = length(context.errors) == 0
     success && normalize_sr_cg_modpara!(params)
     return ParseResult{ModParaParameters}(
@@ -84,14 +110,33 @@ function parse_modpara_parameter!(
 )
     # Basic system parameters
     # Support both "NSite" and "Nsite" (C implementation accepts both)
-    if name == "NSite" || name == "Nsite"
-        params.nsite = safe_parse_int(value, DEFAULT_NSITE)
-    elseif name == "NElec" || name == "Nelec"
-        params.nelec = safe_parse_int(value, DEFAULT_NELEC)
-    elseif name == "NLocSpin" || name == "NlocalSpin"
-        params.nlocspin = safe_parse_int(value, DEFAULT_NLOCSPIN)
-    elseif name == "NCond" || name == "Ncond"
-        params.ncond = safe_parse_int(value, -1)
+    key = lowercase(name)
+    if key == "outputdir"
+        params.output_dir = value
+    elseif key == "nlanczosstep"
+        params.lanczos_step = parse(Int, value)
+        params.lanczos_step in (1, 2) || error("NLanczosStep must be 1 or 2")
+    elseif key == "nlanczossupportmode"
+        params.lanczos_support_mode = parse(Int, value)
+        params.lanczos_support_mode in (0, 1) || error("NLanczosSupportMode must be 0 or 1")
+    elseif key == "dlanczosguideeps"
+        eps = parse(Float64, value)
+        isfinite(eps) && eps >= 0 || error("DLanczosGuideEps must be finite and nonnegative")
+        params.lanczos_guide_eps = eps
+    elseif key == "ngrandcanonical"
+        params.grand_canonical = Bool(parse(Int,value))
+    elseif key == "ngcinitnelec"
+        params.gc_init_nelec = parse(Int,value)
+    elseif key == "nlanczosestimatormode"
+        params.stabilized_lanczos = Bool(parse(Int, value))
+    elseif key == "nsite"
+        params.nsite = parse(Cint, value)
+    elseif key in ("ne", "nelectron", "nelec")
+        params.nelec = parse(Cint, value)
+    elseif key in ("nlocspin", "nlocalspin")
+        params.nlocspin = parse(Cint, value)
+    elseif key == "ncond"
+        params.ncond = parse(Cint, value)
 
         # Calculation modes
         # Support both "NVMCCalMode" and "VMCCalMode" (C implementation uses "NVMCCalMode")
@@ -109,10 +154,15 @@ function parse_modpara_parameter!(
         params.nsr_opt_fix_smp = safe_parse_int(value, 0)
     elseif name == "NVMCWarmUp"
         params.nvmc_warmup = safe_parse_int(value, DEFAULT_NVMC_WARMUP)
-    elseif name == "NVMCInterval"
-        params.nvmc_interval = safe_parse_int(value, DEFAULT_NVMC_INTERVAL)
-    elseif name == "NVMCSample"
-        params.nvmc_sample = safe_parse_int(value, DEFAULT_NVMC_SAMPLE)
+    elseif key in ("nvmcinterval", "nvmcsample")
+        number = parse(Float64, value)
+        isinteger(number) && 1 <= number <= typemax(Cint) ||
+            error("$name must be a positive integer in C int range")
+        if key == "nvmcinterval"
+            params.nvmc_interval = Int(number)
+        else
+            params.nvmc_sample = Int(number)
+        end
 
         # SR parameters
     elseif name == "DSROptRedCut"
@@ -129,16 +179,19 @@ function parse_modpara_parameter!(
         # Random number generation
     elseif name == "RndSeed"
         params.rnd_seed = safe_parse_int(value, DEFAULT_RND_SEED)
-    elseif name == "NSplitSize"
-        params.nsplit_size = safe_parse_int(value, DEFAULT_NSPLIT_SIZE)
+    elseif key == "nsplitsize"
+        params.nsplit_size = parse(Cint, value)
+        params.nsplit_size >= 1 || error("NSplitSize must be positive")
 
         # Quantum projection
     elseif name == "NSPGaussLeg"
         params.nsp_gauss_leg = safe_parse_int(value, DEFAULT_NSP_GAUSS_LEG)
     elseif name == "NSPStot"
         params.nsp_stot = safe_parse_int(value, DEFAULT_NSP_STOT)
-    elseif name == "NMPTrans"
-        params.nmp_trans = safe_parse_int(value, DEFAULT_NMP_TRANS)
+    elseif key == "nmptrans"
+        params.nmp_trans = parse(Cint, value; base = 10)
+        1 <= abs(params.nmp_trans) <= typemax(Cint) ||
+            error("NMPTrans must be nonzero with magnitude in C int range")
     elseif name == "2Sz"
         params.two_sz = safe_parse_int(value, DEFAULT_TWO_SZ)
 
@@ -158,9 +211,9 @@ function parse_modpara_parameter!(
     elseif name == "NStore"
         # NStoreO: 0 = normal, !=0 = store O samples for BLAS calculation
         params.nstore_o = safe_parse_int(value, 1)  # Default is 1 (from C SetDefaultValuesModPara)
-    elseif name == "NSRCG"
-        # NSRCG: 0 = direct solver (LAPACK), !=0 = CG solver
-        params.nsrcg = safe_parse_int(value, 0)  # Default is 0 (from C SetDefaultValuesModPara)
+    elseif key == "nsrcg"
+        params.nsrcg = parse(Cint, value)
+        params.nsrcg in 0:2 || error("NSRCG must be 0, 1 or 2")
     elseif name == "useDiagScale"
         # C CG option: DiagScale-preconditioned CG
         params.use_diag_scale = safe_parse_int(value, 0)
@@ -174,7 +227,6 @@ function parse_modpara_parameter!(
         # C 1.4.0: abort on a failed SR-CG solve (default 1)
         params.nsrcg_abort_on_fail = safe_parse_int(value, 1)
     elseif name == "reweight"
-        # C 1.4.0 sample reweighting; parsed, rejected by the runtime when 1
         params.reweight = safe_parse_int(value, 0)
 
     # Complex flag
@@ -221,7 +273,7 @@ Apply the SR-CG option normalization of C mVMC 1.4.0 `ReadDefFileNInt`
 - `useDiagScale` with `NSRCG != 1` is cleared (C prints "Use direct method instead").
 
 The fatal C checks that follow (`RescaleSmat` without `NSRCG == 1`, SR-CG with a
-negative `DSROptStepDt`, `reweight 1`) belong to the runtime contract in
+negative `DSROptStepDt`) belong to the runtime contract in
 `MVMCOptimizers.validate_supported_modpara`.
 """
 function normalize_sr_cg_modpara!(params::ModParaParameters)

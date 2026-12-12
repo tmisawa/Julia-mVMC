@@ -1,0 +1,264 @@
+using Test
+using Random: MersenneTwister
+using MVMCExpertModeParsers
+using MVMCOptimizers
+
+@testset "mVMC 1.5.0 Expert operators" begin
+    reference = joinpath(@__DIR__, "reference")
+    root = joinpath(reference, "hubbard_chain_real", "physcal_ref")
+    oracle = joinpath(reference, "mvmc150")
+    for mode in (:real, :cmp)
+        mktempdir() do dir
+            input = joinpath(dir, "inputs")
+            cp(joinpath(root, "inputs"), input)
+            namelist = joinpath(input, "namelist.def")
+            modpara = joinpath(input, "modpara.def")
+            output = joinpath(dir, "results")
+            write(
+                modpara,
+                replace(read(modpara, String), r"NLanczosMode +2" => "NLanczosMode 0"),
+                "OutputDir $output\n",
+            )
+            cp(joinpath(oracle, "nbody.def"), joinpath(input, "nbody.def"))
+            open(namelist, "a") do io
+                println(io, "NBodyG nbody.def")
+                if mode == :cmp
+                    orbital = joinpath(input, "orbitalidx.def")
+                    write(
+                        orbital,
+                        replace(
+                            read(orbital, String),
+                            r"ComplexType +0" => "ComplexType 1",
+                        ),
+                    )
+                    cp(joinpath(oracle, "nbodyint.def"), joinpath(input, "nbodyint.def"))
+                    println(io, "NBodyInterAll nbodyint.def")
+                end
+            end
+            opt_para = joinpath(root, "zqp_opt.dat")
+            result = run_phys_cal_from_namelist(namelist; mode, opt_para)
+            @test result.output_dir == output
+            for kind in ("NBodyG", "out")
+                expected = readlines(joinpath(oracle, "$(mode)_$kind.dat"))
+                actual = readlines(joinpath(output, "zvo_$(kind)_001.dat"))
+                @test length(actual) == length(expected)
+                for (got, ref) in zip(actual, expected)
+                    nums = parse.(Float64, split(got))
+                    vals = parse.(Float64, split(ref))
+                    @test nums ≈ vals atol = 1e-10 rtol = 0
+                end
+            end
+            if haskey(ENV, "MVMC_150_BIN")
+                rm(output; recursive = true)
+                @test run_mvmc_150(namelist; opt_para) == input
+                for kind in ("NBodyG", "out")
+                    actual = read(joinpath(output, "zvo_$(kind)_001.dat"), String)
+                    ref = read(joinpath(oracle, "$(mode)_$kind.dat"), String)
+                    @test parse.(Float64, split(actual)) ≈ parse.(Float64, split(ref)) atol =
+                        1e-10
+                end
+            end
+        end
+    end
+end
+
+@testset "mVMC 1.5.0 malformed or unsupported inputs are fatal" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        modpara = joinpath(dir, "modpara.def")
+        write(modpara, "Nsite 6\n")
+        for (key, row) in [
+            ("Trans", "0 0 1 0 1.0"),
+            ("InterAll", "0 0 1 0 2 1 3 1 1.0"),
+            ("OneBodyG", "0 0 1 0\n"),
+            ("TwoBodyG", "0 0 1 0 2 1 3 2"),
+            ("NBodyG", "1 0 0 6 0"),
+            ("NBodyG", "2 0 0 1 0"),
+            ("NBodyInterAll", "0 1 0"),
+            ("NBodyInterAll", "1 0 0 1 0 0.1 NaN"),
+            ("BF", ""),
+            ("AnomalousTerm", ""),
+            ("InUpdateWeight", ""),
+        ]
+            write(list, "$key rows.def\nModPara modpara.def\n")
+            write(joinpath(dir, "rows.def"), "===\nCount 1\n===\n===\n===\n$row\n")
+            @test_throws ErrorException MVMCExpertModeParsers.parse_expert_mode_files(list)
+        end
+        write(list, "ModPara modpara.def\n")
+        for option in (
+            "NVMCInterval 0",
+            "NVMCSample 1.5",
+            "NGrandCanonical 1",
+            "NLanczosStep 3",
+            "NLanczosEstimatorMode 1",
+            "DLanczosGuideEps 0.1",
+            "OutputDir two paths",
+        )
+            write(modpara, "Nsite 6\n$option\n")
+            @test_throws ErrorException MVMCExpertModeParsers.parse_expert_mode_files(list)
+        end
+    end
+end
+
+@testset "mVMC 1.5.0 weighted spin updates" begin
+    root = joinpath(@__DIR__, "reference", "heisenberg_chain_fsz", "physcal_ref")
+    oracle = joinpath(@__DIR__, "reference", "mvmc150")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "inputs"), input)
+        namelist = joinpath(input, "namelist.def")
+        open(namelist, "a") do io
+            println(io, "InUpdateWeight weights.def")
+        end
+        weights = joinpath(input, "weights.def")
+        cp(joinpath(oracle, "weights.def"), weights)
+        output_dir = joinpath(dir, "julia")
+        opt_para = joinpath(root, "zqp_opt.dat")
+        run_phys_cal_from_namelist(namelist; opt_para, mode = :fsz, output_dir)
+        ref = parse.(Float64, split(read(joinpath(oracle, "weighted_out.dat"), String)))
+        got = parse.(Float64, split(read(joinpath(output_dir, "zvo_out_001.dat"), String)))
+        @test got ≈ ref atol = 1e-9 rtol = 0
+        for rows in (
+            "Exchange 1\nExchange 1",
+            "Exchange 0\nPairSpinFlip 0",
+            "LocalSpinFlip -1\nExchange 2",
+            "Other 1\nExchange 2",
+        )
+            write(weights, "===\nNUpdateWeight 2\n===\n===\n===\n$rows\n")
+            @test_throws ErrorException MVMCExpertModeParsers.parse_expert_mode_files(
+                namelist,
+            )
+        end
+    end
+end
+
+@testset "mVMC 1.5.0 Kondo pair count" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        modpara = joinpath(dir, "modpara.def")
+        write(list, "ModPara modpara.def\n")
+        write(modpara, "Nsite 6\nNLocSpin 3\nNcond 3\n")
+        @test MVMCExpertModeParsers.parse_expert_mode_files(list).modpara.nelec == 3
+        write(modpara, "Nsite 6\nNLocSpin 3\nNcond 2\n")
+        @test_throws ErrorException MVMCExpertModeParsers.parse_expert_mode_files(list)
+    end
+end
+
+@testset "mVMC 1.5.0 SR-CG with no active parameter" begin
+    mktempdir() do dir
+        data = MVMCExpertModeParsers.ExpertModeData()
+        MVMCOptimizers._write_cg_srinfo!(
+            data,
+            2,
+            0,
+            2,
+            0,
+            1.0,
+            0.0,
+            Int[],
+            Float64[],
+            0,
+            dir,
+        )
+        row = split(last(readlines(joinpath(dir, "zvo_SRinfo.dat"))))
+        @test parse.(Float64, row[(end-2):end]) == [0, -1, 0]
+    end
+end
+
+include("lanczos2.jl")
+include("lanczos_sampling.jl")
+include("grand_canonical.jl")
+include("backflow.jl")
+include("sector.jl")
+include("stabilized_lanczos.jl")
+include("real_rbm.jl")
+
+@testset "mVMC 1.5.0 scalar interaction definitions" begin
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "hubbard_chain_real", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        base = replace(read(list, String), r"(?m)^ *CoulombIntra.*\n" => "")
+        parse_list() = MVMCExpertModeParsers.parse_expert_mode_files(list)
+        for (kind, field) in (
+            ("CoulombIntra", :coulomb_intra_terms),
+            ("CoulombInter", :coulomb_inter_terms),
+            ("Hund", :hund_terms),
+            ("Exchange", :exchange_terms),
+            ("PairHop", :pair_hop_terms),
+        )
+            filename = "test_$kind.def"
+            path = joinpath(input, filename)
+            write(list, base, "\n$(lowercase(kind)) $filename\n")
+            @test_throws filename parse_list()
+            header = "=====\nN$kind 1\n=====\n=====\n=====\n"
+            indices = kind == "CoulombIntra" ? "0" : "0 5"
+            valid = "$indices -1.25\n"
+            write(path, header, valid)
+            terms = getproperty(parse_list(), field)
+            @test length(terms) == (kind == "PairHop" ? 2 : 1)
+            @test all(t -> t.value == -1.25, terms)
+            if kind == "PairHop"
+                @test [(t.site1, t.site2) for t in terms] == [(0, 5), (5, 0)]
+            end
+            for rows in (
+                "", valid * valid, valid * "\n", "$indices\n", "$indices 1 2\n",
+                "$indices NaN\n", "$indices Inf\n", "$indices bad\n",
+                replace(valid, "0" => "-1"),
+                kind == "CoulombIntra" ? "6 1\n" : "0 6 1\n",
+            )
+                write(path, header, rows)
+                @test_throws filename parse_list()
+            end
+        end
+    end
+end
+
+@testset "mVMC 1.5.0 complex RBM with real orbitals" begin
+    ref = joinpath(@__DIR__, "reference")
+    for cal in 0:1
+        mktempdir() do dir
+            input = joinpath(dir, "inputs")
+            cp(joinpath(ref, "general_rbm_cmp", "inputs"), input)
+            orbital = joinpath(input, "orbitalidx.def")
+            write(orbital, replace(read(orbital, String), r"ComplexType\s+1" => "ComplexType 0"))
+            params = joinpath(input, "modpara.def")
+            write(params, replace(
+                read(params, String),
+                r"NSROptItrStep +\d+" => "NSROptItrStep 3",
+                r"NSROptItrSmp +\d+" => "NSROptItrSmp 1",
+                r"NVMCCalMode +\d+" => "NVMCCalMode $cal",
+            ))
+            list = joinpath(input, "namelist.def")
+            data = MVMCExpertModeParsers.parse_expert_mode_files(list)
+            @test !any(t -> t.is_complex, data.orbital_terms)
+            @test MVMCOptimizers.get_all_complex_flag(data)
+            MVMCExpertModeParsers.init_parameter!(data; rng=MersenneTwister(12395))
+            @test any(t -> !isreal(t.value), data.general_rbm_phys_hidden_terms)
+            # Preserve all RBM phases and zero only the trailing Slater imaginary parts.
+            initial = joinpath(input, "initial.def")
+            triplets = reshape(String.(split(read(initial, String))), 3, :)
+            norb = MVMCExpertModeParsers.count_orbital_parameters(data)
+            triplets[2, (end-norb+1):end] .= "0"
+            write(initial, join(vec(triplets), " "), "\n")
+            output_dir = joinpath(dir, "native")
+            if cal == 0
+                run_para_opt_from_namelist(list; mode=:cmp, initial_def=initial, nsteps=3, output_dir)
+            else
+                run_phys_cal_from_namelist(list; mode=:cmp, opt_para=initial, output_dir)
+            end
+            external = haskey(ENV, "MVMC_150_BIN")
+            external && run_mvmc_150(list; opt_para=initial)
+            numbers(path) = parse.(Float64, split(read(path, String)))
+            for table in (cal == 0 ? ("out", "opt") : ("out", "cisajs", "cisajscktalt"))
+                oracle = numbers(joinpath(ref, "mvmc150", "rbm", "mixed_$(cal)_$table.dat"))
+                c = table == "opt" ? "zqp_opt.dat" : "zvo_$(table)_001.dat"
+                native = cal == 1 ? c : replace(c, "_001" => "")
+                @test numbers(joinpath(output_dir, native)) ≈ oracle atol=1e-8 rtol=0
+                if external
+                    @test numbers(joinpath(input, "output", c)) ≈ oracle atol=1e-8 rtol=0
+                end
+            end
+        end
+    end
+end

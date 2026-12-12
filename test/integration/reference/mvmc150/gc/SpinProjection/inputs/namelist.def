@@ -1,0 +1,14 @@
+         ModPara  modpara.def
+         LocSpin  locspn.def
+      Gutzwiller  gutzwilleridx.def
+         Jastrow  jastrowidx.def
+OrbitalAntiParallel  orbitalidx.def
+        TransSym  qptransidx.def
+           Trans  trans.def
+    CoulombIntra  coulombintra.def
+    CoulombInter  coulombinter.def
+        OneBodyG  greenone.def
+        TwoBodyG  greentwo.def
+          NBodyG  nbodyg.def
+   AnomalousTerm  anomalousterm.def
+      AnomalousG  anomalousg.def

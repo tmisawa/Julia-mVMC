@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Added
+
+- CPU sample reweighting for ordinary fixed-number runs. Real RBM
+  sampling now includes the RBM ratio in hop and exchange decisions.
+- Stabilized Power-Lanczos with separate coefficient and final chains,
+  block statistics and effective sample counts. First-step runs also support
+  grand-canonical number histograms or an independent real operator.
+- Antiparallel t-J and doublon-only measurements and direct SR. Kondo
+  initialization retries local-spin configurations when the remaining
+  sites cannot hold the itinerant electrons.
+- Fixed-number BackFlow with signed bonds, compact group input, direct SR,
+  Green functions and first-step Power-Lanczos.
+- Grand-canonical measurements and direct SR optimization for complex pairing,
+  including anomalous operators, particle moments and spin projection.
+- Support split Lanczos measurements, real first-step guided sampling and
+  automatic projection component repair with per-rank drift summaries.
+- Native second-step Power-Lanczos for spin-conserving electronic and pure
+  spin models. Both steps now report support diagnostics and stop on failed
+  or inconclusive checks unless `NLanczosSupportMode=1` is set.
+- [Partial C mVMC 1.5.0 compatibility](docs/mvmc-1.5.0.md) with CPU N-body
+  operators, weighted spin proposals, OutputDir and explicit external execution.
+- [CPU benchmark against C and Rust](benchmark/results/mvmc150.md) with
+  numerical checks. Reuse duplicate SR rows within a step on small systems
+  and reduce temporary storage and complex division work.
+
+### Fixed
+
+- Preserve imaginary parts in single-sample restart triplets. Report empty
+  SR-CG updates in SRinfo. Validate operator tables and Kondo electron counts.
+
 ### Changed
 
 - Accelerated the CPU L=128 half-filled Hubbard path toward the Rust-port

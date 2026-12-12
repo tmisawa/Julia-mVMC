@@ -11,7 +11,7 @@ using MVMCExpertModeParsers:
 Shared core for the optimized-parameter file layout used by both
 `read_initial_def!` (warn+false on problems) and `read_opt_para_file!`
 (error on problems). Parses mVMC's `zqp_opt.dat` / `initial.def` record
-(`NSROptItrSmp > 1` layout):
+(C 1.5.0 triplet layout):
 
 - 6 leading floats (energy diagnostics) skipped;
 - `NProj` triples `(real, imag, gradient)` for the projection block:
@@ -19,6 +19,7 @@ Shared core for the optimized-parameter file layout used by both
 - `NRBM` triples for RBM parameters, section order matching C:
   Charge/Spin/General PhysLayer, Charge/Spin/General HiddenLayer, then
   Charge/Spin/General PhysHidden;
+- BackFlow triples after the RBM block when present.
 - `NSlater` triples for orbital parameters, scattered into `orbital_terms`
   via each term's `idx`;
 - `NOptTrans` triples for `OptTrans` when `opttrans.def` is active.
@@ -28,73 +29,66 @@ the float-count check below fails loud rather than mis-attributing.
 
 Validate-before-commit: on any problem returns `(false, 0, reason)` and
 leaves `data` untouched. On success commits and returns
-`(true, n_proj + n_rbm + n_slater + n_opt_trans, "")`. Non-numeric tokens are reported as a stable
+`(true, n_proj + n_rbm + length(data.bf_params) + n_slater + n_opt_trans, "")`. Non-numeric tokens are reported as a stable
 reason (not a raw `ArgumentError`) so strict callers can test for them.
 """
-@inline _initial_param_section_width(terms) =
-    isempty(terms) ? 0 : maximum(t.idx for t in terms) + 1
-
-function _set_indexed_terms_from_values!(terms, section_values::Vector{ComplexF64})
-    isempty(terms) && return nothing
-    @inbounds for term in terms
-        if 0 <= term.idx < length(section_values)
-            term.value = section_values[term.idx+1]
-        end
-    end
-    return nothing
-end
-
 function _load_para_triples!(data::ExpertModeData, text::AbstractString)
     n_rbm = count_rbm_parameters(data)
-
-    tokens = split(strip(text))
-    values = Vector{Float64}(undef, length(tokens))
-    for (i, tok) in enumerate(tokens)
-        v = tryparse(Float64, tok)
-        v === nothing && return (false, 0, "non-numeric token '$(tok)' at field $i")
-        # A reference-gate parameter file must carry finite values; `tryparse`
-        # accepts "NaN"/"Inf", so reject them here rather than feeding a poisoned
-        # parameter into the deterministic comparison.
-        isfinite(v) || return (false, 0, "non-finite token '$(tok)' at field $i")
-        values[i] = v
-    end
 
     layout = projection_layout(data)
     n_proj = layout.n_proj
     n_slater = count_orbital_parameters(data)
     n_opt_trans = count_opt_trans_parameters(data)
+    n_para = n_proj + n_rbm + length(data.bf_params) + n_slater + n_opt_trans
+    expected_floats = 6 + 3 * n_para
 
-    expected_floats = 6 + 3 * (n_proj + n_rbm + n_slater + n_opt_trans)
-    if length(values) < expected_floats
-        return (
-            false,
-            0,
-            "too short: got $(length(values)) floats, expected $expected_floats " *
-            "(6 + 3*(NProj=$n_proj + NRBM=$n_rbm + NSlater=$n_slater + NOptTrans=$n_opt_trans))",
-        )
-    end
-    # Trailing floats beyond the expected count indicate an OptTrans block only
-    # when OptTrans is not active; otherwise they are malformed file tail.
-    # Compare floats, not triples, so 1-2 stray tokens cannot round to zero
-    # remaining triples and slip through.
-    extra_floats = length(values) - expected_floats
-    if extra_floats > 0
-        n_extra_triples, rem = divrem(extra_floats, 3)
-        reason = if n_opt_trans == 0 && rem == 0
-            "OptTrans-style block of $n_extra_triples triples but OptTrans is not active"
-        else
-            rem == 0 ?
-            "$extra_floats trailing floats (file likely malformed)" :
-            "$extra_floats trailing floats (not a whole number of triples; file likely malformed)"
+    # Like C ReadInitParameter, allow one record to span lines, and use the
+    # final complete record of a history. Validate every record before
+    # applying the last one, so a broken history leaves data untouched.
+    values = Vector{Float64}(undef, expected_floats)
+    field = 0
+    complete = false
+    for (row, line) in enumerate(eachsplit(text, '\n'))
+        occursin('\0', line) && return (false, 0, "expected a text restart record at line $row")
+        tokens = split(line)
+        extra = field + length(tokens) - expected_floats
+        if extra > 0
+            reason = n_opt_trans == 0 && extra % 3 == 0 ?
+                "OptTrans-style block of $(extra ÷ 3) triples but OptTrans is not active" :
+                "$extra trailing floats after a complete restart record"
+            return (false, 0, "$reason at line $row")
         end
-        return (false, 0, reason)
+        for tok in tokens
+            field += 1
+            v = tryparse(Float64, tok)
+            v === nothing && return (false, 0, "non-numeric token '$tok' at line $row field $field")
+            if field > 6 && field % 3 != 0
+                isfinite(v) || return (false, 0, "non-finite token '$tok' at line $row field $field")
+                if field % 3 == 2 && !iszero(v)
+                    idx = (field - 8) ÷ 3
+                    if idx < layout.n_gutzwiller + layout.n_jastrow
+                        name = idx < layout.n_gutzwiller ? "Gutzwiller[$idx]" :
+                            "Jastrow[$(idx-layout.n_gutzwiller)]"
+                        return (false, 0, "$name requires a zero imaginary part at line $row")
+                    end
+                end
+            end
+            values[field] = v
+        end
+        if field == expected_floats
+            complete = true
+            field = 0
+        end
+    end
+    if field != 0 || !complete
+        return (false, 0, "too short: got $field floats, expected $expected_floats in restart record")
     end
 
     # ── Commit phase: validation passed, now mutate `data`. ──────────────
     dense = ComplexF64[ComplexF64(values[i], values[i+1]) for i in 7:3:expected_floats]
     unpack_parameters!(data, dense)
 
-    return (true, n_proj + n_rbm + n_slater + n_opt_trans, "")
+    return (true, n_para, "")
 end
 
 """
@@ -113,14 +107,16 @@ the parser-side sync wrap) and *before* `read_input_parameters!` overlays
 any `In*.def` files, matching C's order in `vmcmain.c:264-272`
 (`InitParameter` → `ReadInitParameter` → `ReadInputParameters`).
 
-Layout (whitespace-separated, all on a single record):
+Layout of each whitespace-separated record. Wrapped records are accepted
+and the last complete record is applied after the whole file is validated.
 1. 6 leading floats are skipped (energy diagnostics written by C).
 2. NProj triples `(real, imag, gradient)` for the projection block
    (`Gutzwiller | Jastrow | SpinJastrow(0) | DH2 | DH4`).
 3. NRBM triples for RBM (only when FlagRBM > 0).
-4. NSlater triples for orbital parameters; values are scattered into
+4. BackFlow triples (when present).
+5. NSlater triples for orbital parameters; values are scattered into
    `data.orbital_terms` via each term's `idx`.
-5. NOptTrans triples for OptTrans (`FlagOptTrans > 0`).
+6. NOptTrans triples for OptTrans (`FlagOptTrans > 0`).
 
 Returns `true` on success, `false` on a recoverable problem (missing file,
 file too short for the parameter count, or malformed trailing data).
@@ -151,16 +147,16 @@ as [`read_initial_def!`](@ref) (see [`_load_para_triples!`](@ref)), but built fo
 a deterministic gate rather than an optional warm-start overlay:
 
 - **Fails hard** (`error`) instead of `@warn`+`false` on a missing file, a
-  non-numeric or non-finite (`NaN`/`Inf`) token, a too-short or trailing-garbage
-  record.
-- **Returns the number of parameters consumed** (`n_proj + n_rbm + n_slater + n_opt_trans`) so the
+  non-numeric token, a non-finite parameter, or a malformed record. As in C,
+  skipped energy and uncertainty fields may contain `NaN` or `Inf`.
+- **Returns the number of parameters consumed** (`n_proj + n_rbm + length(data.bf_params) + n_slater + n_opt_trans`) so the
   caller can assert the fixed parameters were actually applied; errors if zero.
 - Does **not** perturb (the C test driver's `random.uniform` perturbation is
   external), so a committed unperturbed `zqp_opt.dat` loads verbatim.
 
-Scope is the `NSROptItrSmp > 1` layout for projection + RBM + Slater models,
+Scope is the C 1.5.0 triplet layout for projection + RBM + BackFlow + Slater models,
 with optional OptTrans tail when `opttrans.def` is active; the
-`NSROptItrSmp == 1` "pairs" layout is rejected.
+legacy C 1.4.0 `NSROptItrSmp == 1` "pairs" layout is rejected.
 """
 function read_opt_para_file!(data::ExpertModeData, opt_para_path::AbstractString)::Int
     isfile(opt_para_path) ||

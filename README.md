@@ -2,16 +2,19 @@
 
 Julia port of the [mVMC](https://github.com/issp-center-dev/mVMC) (many-variable Variational Monte Carlo) solver for quantum lattice models.
 
-## Status (v0.5.0)
+## Status
+
+[Partial C mVMC 1.5.0 support](docs/mvmc-1.5.0.md) includes native CPU grand-canonical measurements and optimization, N-body operators, weighted spin updates and second-step Power-Lanczos. See the [CPU and MPI comparisons with C and Rust](benchmark/results/mvmc150.md).
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | VMCParaOpt (parameter optimization) | ✅ Verified | Strict first-10-step C-reference checks, C ctest-equivalent gates for supported standard fixtures, and `NSRCG = 1` first-step tolerance gates for serial and `mpiexec -n 2`; see `test/integration/` and `test/mpi/`. |
-| VMCPhysCal (physical quantities) | ✅ Verified for supported paths | C-referenced one-body, direct two-body, and factored/product two-body Green-function output for supported fixtures. `NSplitSize > 1` is supported for sz-conserved normal-Green runs (`NLanczosMode = 0`) and smoke-tested under MPI. |
+| VMCPhysCal (physical quantities) | ✅ Verified for supported paths | C-referenced one-body, direct two-body, and factored/product two-body Green-function output for supported fixtures. `NSplitSize > 1` is supported for sz-conserved normal-Green and Lanczos runs and smoke-tested under MPI. |
 | Shared-memory threading | 🚧 Experimental | Conservative inner-loop opt-ins only; sample-level `VMCMainCal` threading is intentionally disabled for C-parity. |
-| Lanczos | ✅ Verified for supported PhysCal paths | `VMCPhysCal` supports C-referenced `NLanczosMode = 1/2` output on the sz-conserved `NSplitSize = 1` path. Lanczos with `NSplitSize > 1`, FSZ/general-orbital Lanczos, and ParaOpt Lanczos remain unsupported. |
-| BackFlow | ❌ Not supported | Planned for a future release. |
-| MPI parallelization | 🧪 Partially verified / smoke-tested | `VMCParaOpt` supports direct SR (`NSRCG = 0`) with `NSplitSize >= 1` for `NQPFull = 1` and for sz-conserved standard-projection `NQPFull > 1` when `NQPOptTrans = 1` (`NSPGaussLeg > 1` and/or `NMPTrans > 1`), plus standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`; rank0 output/readback, comm0 reductions, `NSplitSize/NStore`, and standard-projection self-consistency paths are smoke-tested under `mpiexec -n 2/-n 4`. `VMCPhysCal` supports `NSplitSize > 1` for sz-conserved normal-Green runs (`NLanczosMode = 0`). `VMCPhysCal` split with Lanczos, FSZ/general-orbital PhysCal split, SR-CG with `NSplitSize > 1`, FSZ standard-projection `NQPFull > 1` (`NSPGaussLeg > 1` or `abs(NMPTrans) > 1`), OptTrans-derived QP sectors (`NQPOptTrans > 1` or active `OptTrans`) with `NSplitSize > 1`, and `RescaleSmat != 0` without `NSRCG = 1` are still rejected. |
+| Lanczos | ✅ Verified for supported PhysCal paths | Native CPU `NLanczosMode = 1/2` on spin-conserving inputs. Set `NLanczosMode = 1` and `NLanczosStep = 2` for quadratic Power-Lanczos on supported electron and spin models. Use `NLanczosEstimatorMode = 1` for stabilized Power-Lanczos. The default classic support test requires at least 32 valid samples. |
+| Projected sectors | Native CPU | t-J and doublon-only measurements and direct SR on paths 4, 5 and 6 with antiparallel pairing. |
+| BackFlow | Native CPU | Signed bonds, compact or full groups, measurements, direct SR and first-step Power-Lanczos. |
+| MPI parallelization | 🧪 Partially verified / smoke-tested | `VMCParaOpt` supports direct SR (`NSRCG = 0`) with `NSplitSize >= 1` for `NQPFull = 1` and for sz-conserved standard-projection `NQPFull > 1` when `NQPOptTrans = 1` (`NSPGaussLeg > 1` and/or `NMPTrans > 1`), plus standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`; rank0 output/readback, comm0 reductions, `NSplitSize/NStore`, and standard-projection self-consistency paths are smoke-tested under `mpiexec -n 2/-n 4`. `VMCPhysCal` supports `NSplitSize > 1` for sz-conserved normal-Green and Lanczos runs. FSZ/general-orbital PhysCal split, SR-CG with `NSplitSize > 1`, FSZ standard-projection `NQPFull > 1` (`NSPGaussLeg > 1` or `abs(NMPTrans) > 1`), OptTrans-derived QP sectors (`NQPOptTrans > 1` or active `OptTrans`) with `NSplitSize > 1`, and `RescaleSmat != 0` without `NSRCG = 1` are still rejected. |
 
 ## Installation
 
@@ -93,7 +96,7 @@ See [CITATION.cff](CITATION.cff). Plain-text:
 
 The [PfaPack.jl](https://github.com/tmisawa/PfaPack.jl) and [SFMT.jl](https://github.com/tmisawa/SFMT.jl) Julia wrappers used here as submodules were primarily authored by **Satoshi Terasaki** ([AtelierArith](https://atelier-arith.jp/)). Their original placement inside Julia-mVMC as `MVMCPfaPack.jl/` and `SFMT19937.jl/` predates the initial v0.1 release; they were extracted to standalone repositories under non-GPL open-source licenses (BSD-3-Clause for SFMT; BSD-3-Clause + MPL-2.0 for PfaPack) with Terasaki's consent.
 
-The mVMC C reference implementation is developed at ISSP, University of Tokyo: <https://github.com/issp-center-dev/mVMC>. Julia-mVMC follows C mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`) as its C reference; see [docs/src/en/compatibility.md](docs/src/en/compatibility.md#c-reference-version) for the adopted 1.4.0 contracts and kept deviations.
+The mVMC C reference implementation is developed at ISSP, University of Tokyo: <https://github.com/issp-center-dev/mVMC>. Julia-mVMC retains the 1.4.0 regression fixtures alongside [1.5.0 reference cases](test/integration/reference/mvmc150/README.md). See [compatibility](docs/src/en/compatibility.md#c-reference-version).
 
 ## Contributing
 

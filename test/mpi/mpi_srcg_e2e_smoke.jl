@@ -23,6 +23,8 @@ function parse_zvo_row(path)
     return row
 end
 
+include(joinpath(@__DIR__, "..", "restart_triplets.jl"))
+
 function parse_complex_pairs(path)
     vals = parse.(Float64, split(read(path, String)))
     @test iseven(length(vals))
@@ -53,7 +55,7 @@ try
 
         # NSROptItrSmp=1: E/E², then unique Para (two projection, 12 orbital).
         c_pairs = parse_complex_pairs(joinpath(refdir, "zqp_opt_mpi2_1step.dat"))
-        julia_pairs = parse_complex_pairs(joinpath(outdir, "zqp_opt.dat"))
+        julia_pairs = read_restart_triplets(joinpath(outdir, "zqp_opt.dat"))
         @test length(c_pairs) == 2 + 14
         @test length(julia_pairs) == length(c_pairs)
         if length(julia_pairs) == length(c_pairs) == 16

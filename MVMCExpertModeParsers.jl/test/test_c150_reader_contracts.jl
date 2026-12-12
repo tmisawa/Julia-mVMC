@@ -1,0 +1,108 @@
+using Test
+using MVMCExpertModeParsers
+
+@testset "C 1.5 ModPara and electron counts" begin
+    parse_options = MVMCExpertModeParsers.parse_modpara_content
+    for row in ("NMPTrans 0", "NMPTrans -2147483648", "NMPTrans 2147483648",
+                "NMPTrans 1.0", "NMPTrans 1 # comment", "NMPTrans 1 extra",
+                "NMPTrans 0x1", "NSRCG 3", "NSRCG -1", "NSRCG bad", "Nsite",
+                "RndSeed =", "NSplitSize 0", "NSplitSize 2\nNSRCG 1")
+        @test !parse_options(row).success
+    end
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        para = joinpath(dir, "modpara.def")
+        write(list, "ModPara modpara.def\n")
+        for row in ("Ne 0", "Ne -1", "Ne 4", "Ncond 0", "Ncond 8",
+                    "NLocalSpin 2\nNcond 4", "NLocalSpin 3\nNcond 1",
+                    "NLocalSpin 2\nNe 3")
+            write(para, "Nsite 3\n$row\n")
+            @test_throws ErrorException parse_expert_mode_files(list)
+        end
+        for row in ("Ne 2", "Nelectron 2", "NLocalSpin 2\nNcond 2", "NlocalSpin 1\nNcond 3")
+            write(para, "Nsite 3\n$row\n")
+            @test parse_expert_mode_files(list).modpara.nelec == 2
+        end
+    end
+end
+
+@testset "C 1.5 projection coefficient and permutation validation" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        para = joinpath(dir, "modpara.def")
+        qp = joinpath(dir, "qp.def")
+        opt = joinpath(dir, "opt.def")
+        set_mode(n) = write(para, "Nsite 2\nNe 1\nNMPTrans $n\n")
+        set_mode(-1)
+        write(list, "ModPara modpara.def\nOptTrans opt.def\nTransSym qp.def\n")
+        normal = "===\nNQPTrans 2\n===\n===\n===\n1 0.75\n0 0.25\n" *
+                 "1 0 0 1\n1 1 1 1\n0 1 0 -1\n0 0 1 1\n"
+        write(qp, normal)
+        write(opt, replace(normal, "NQPTrans" => "NQPOptTrans"))
+        data = parse_expert_mode_files(list)
+        @test data.qp_trans == data.qp_opt_trans == [[1, 0], [0, 1]]
+        @test data.qp_trans_inv == [[1, 0], [0, 1]]
+        @test data.qp_trans_sgn == data.qp_opt_trans_sgn == [[1, -1], [1, 1]]
+        @test data.para_qp_trans == data.opt_trans == [0.25, 0.75]
+        for n in (-3, 3)
+            set_mode(n)
+            @test_throws ErrorException parse_expert_mode_files(list)
+        end
+        set_mode(-1)
+        for (path, header) in ((qp, "NQPTrans"), (opt, "NQPOptTrans"))
+            valid = read(path, String)
+            for (from, to) in (
+                (header, lowercase(header)), ("$header 2", "$header 0"),
+                ("$header 2", "$header 2 extra"), ("$header 2", "$header 2147483648"),
+                ("1 0.75", "0 0.75"), ("1 0.75", "1 Inf"), ("1 0.75", "2 1"),
+                ("1 0.75", "1 1 0 extra"), ("0 0 1 1", "0 0 1"),
+                ("0 0 1 1", "0 0 1 0"), ("0 0 1 1", "0 0 1 1 1"),
+                ("0 0 1 1", "0 0 0 1"), ("0 0 1 1", "0 1 1 1"),
+                ("0 0 1 1", "0 0 2 1"), ("0 0 1 1", "0 -1 1 1"),
+                ("0 0 1 1", "2 0 1 1"), ("0 0 1 1\n", ""),
+                ("0 0 1 1", "0 0 1 1\n0 0 1 1"),
+            )
+                write(path, replace(valid, from => to))
+                @test_throws ErrorException parse_expert_mode_files(list)
+            end
+            write(path, valid)
+        end
+        set_mode(1)
+        for path in (qp, opt)
+            write(path, replace(read(path, String), "0 1 0 -1" => "0 1 0"))
+        end
+        @test parse_expert_mode_files(list).qp_trans_sgn == [[1, 1], [1, 1]]
+        write(opt, replace(read(opt, String), "1 0.75" => "1 0.75 0"))
+        @test_throws ErrorException parse_expert_mode_files(list)
+        rm(qp)
+        write(list, "ModPara modpara.def\nTransSym qp.def\n")
+        @test_throws ErrorException parse_expert_mode_files(list)
+    end
+end
+
+@testset "C 1.5 antiperiodic OrbitalGeneral" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        file = joinpath(dir, "orbital.def")
+        write(list, "ModPara modpara.def\nOrbitalGeneral orbital.def\nTransSym qp.def\n")
+        write(joinpath(dir, "modpara.def"), "Nsite 2\nNe 1\nNMPTrans -1\n")
+        write(joinpath(dir, "qp.def"), "===\nNQPTrans 1\n===\n===\n===\n0 1\n0 0 0 1\n0 1 1 1\n")
+        header = "===\nNOrbitalIdx 2\nComplexType 1\n===\n===\n"
+        rows = "0 0 1 0 0 -1\n0 0 0 1 1 1\n0 0 1 1 1 1\n1 0 0 1 0 1\n1 0 1 1 1 1\n0 1 1 1 0 1\n"
+        flags = "1 0\n0 1\n"
+        write(file, header, rows, flags, "  \n\n")
+        @test length(parse_expert_mode_files(list).orbital_terms) == 6
+        for row in ("0 0 1 0 0", "0 0 1 0 0 -1 1", "0 0 1 0 0 0", "0 0 1 0 0 1.0",
+                    "0 0 1 0 2 1", "1 0 0 0 0 1", "0 0 0 0 0 1", "0 0 0 1 0 1")
+            write(file, header, replace(rows, "0 0 1 0 0 -1" => row), flags)
+            @test_throws ErrorException parse_expert_mode_files(list)
+        end
+        for bad in ("1 0\n1 1", "0 0\n1 2", "0 0\n1 1 1", "0 0", "0 0\n1 1\n1 1")
+            write(file, header, rows, bad)
+            @test_throws ErrorException parse_expert_mode_files(list)
+        end
+        flattened = join(("$i $j 0 1\n" for i in 0:3 for j in (i+1):3))
+        write(file, header, flattened, flags)
+        @test_throws ErrorException parse_expert_mode_files(list)
+    end
+end

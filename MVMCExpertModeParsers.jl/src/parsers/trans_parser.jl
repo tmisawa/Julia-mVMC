@@ -43,7 +43,7 @@ function parse_trans_content(content::String)::ParseResult{Vector{TransferTerm}}
         end
 
         tokens = split(clean_line_str)
-        if length(tokens) < 3
+        if tryparse(Int, tokens[1]) === nothing
             continue
         end
 
@@ -77,10 +77,10 @@ function parse_transfer_term(
     tokens::AbstractVector{<:AbstractString},
     context::ParsingContext,
 )::Union{TransferTerm,Nothing}
-    if length(tokens) < 6
+    if length(tokens) != 6
         push!(
-            context.warnings,
-            "Insufficient tokens for transfer term (need 6: site1 spin1 site2 spin2 real imag)",
+            context.errors,
+            "Invalid number of tokens for transfer term (need 6: site1 spin1 site2 spin2 real imag)",
         )
         return nothing
     end
@@ -111,8 +111,8 @@ function parse_transfer_term(
     end
 
     # Parse complex value (real and imaginary parts)
-    real_val = safe_parse_float(tokens[5], 0.0)
-    imag_val = safe_parse_float(tokens[6], 0.0)
+    real_val = parse(Float64, tokens[5])
+    imag_val = parse(Float64, tokens[6])
     value = ComplexF64(real_val, imag_val)
 
     return TransferTerm(site1, spin1, site2, spin2, value)

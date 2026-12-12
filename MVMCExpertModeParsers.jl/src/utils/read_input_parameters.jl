@@ -129,6 +129,12 @@ function parse_indexed_input_parameter_file_strict(
     return params
 end
 
+function _read_overlay(path, label, count, strict)
+    strict || return parse_input_parameter_file(path)
+    values = parse_indexed_input_parameter_file_strict(path, count, count, label)
+    return Dict(i - 1 => values[i] for i in eachindex(values))
+end
+
 function _rbm_section_nparam(terms)::Int
     if isempty(terms)
         return 0
@@ -163,7 +169,7 @@ count_opt_trans_parameters(data::ExpertModeData)::Int = length(data.opt_trans)
 function count_variational_parameters(data::ExpertModeData)::Int
     n_rbm = count_rbm_parameters(data)
     return projection_layout(data).n_proj +
-           n_rbm +
+           n_rbm + length(data.bf_params) +
            count_orbital_parameters(data) +
            count_opt_trans_parameters(data)
 end
@@ -250,7 +256,7 @@ order; calling out of sequence is undefined.
 Files are optional: missing `In*.def` entries (or files referenced by
 `namelist.def` but absent on disk) are silently skipped.
 """
-function read_input_parameters!(data::ExpertModeData, namelist_path::String)
+function read_input_parameters!(data::ExpertModeData, namelist_path::String; strict = false)
     gather_retained_parameters!(data)
     base_dir = dirname(abspath(namelist_path))
 
@@ -261,10 +267,13 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String)
     # Process InGutzwiller.def
     for (file_type, file_path) in file_list
         params = nothing
+        if strict && startswith(file_type, "In") && file_type != "InterAll"
+            isfile(joinpath(base_dir, file_path)) || error("Missing $file_type file $file_path")
+        end
         if file_type == "InGutzwiller"
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
-                params = parse_input_parameter_file(full_path)
+                params = _read_overlay(full_path, file_type, projection_layout(data).n_gutzwiller, strict)
                 # Update Gutzwiller terms
                 # C uses 0-based indexing, Julia uses 1-based
                 for (idx_c, value) in params
@@ -277,7 +286,7 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String)
         elseif file_type == "InJastrow"
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
-                params = parse_input_parameter_file(full_path)
+                params = _read_overlay(full_path, file_type, projection_layout(data).n_jastrow, strict)
                 # Update Jastrow terms
                 # C uses 0-based indexing, Julia uses 1-based
                 for (idx_c, value) in params
@@ -320,7 +329,7 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String)
         elseif file_type == "InOrbital" || file_type == "InOrbitalAntiParallel"
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
-                params = parse_input_parameter_file(full_path)
+                params = _read_overlay(full_path, file_type, _orbital_parallel_offset(data), strict)
                 _set_orbital_terms_from_params!(data, params)
             end
         elseif file_type == "InOrbitalParallel"
@@ -347,7 +356,7 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String)
         elseif file_type == "InOrbitalGeneral"
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
-                params = parse_input_parameter_file(full_path)
+                params = _read_overlay(full_path, file_type, count_orbital_parameters(data), strict)
                 _set_orbital_terms_from_params!(data, params)
             end
         elseif file_type == "InOptTrans"
@@ -488,7 +497,7 @@ function set_orbital_opt_flags!(data::ExpertModeData, opt_flags::Dict{Int,Int}; 
     n_proj = projection_layout(data).n_proj
     n_rbm = count_rbm_parameters(data)
     flag_rbm = n_rbm > 0 ? 1 : 0
-    fidx_offset = n_proj + flag_rbm * n_rbm
+    fidx_offset = n_proj + flag_rbm * n_rbm + length(data.bf_params)
 
     # Get complex flag for orbital parameters
     # readdef.c normalizes the AP/P orbital header sum independently of
@@ -498,7 +507,7 @@ function set_orbital_opt_flags!(data::ExpertModeData, opt_flags::Dict{Int,Int}; 
     # Initialize or resize optimization_flags
     n_para =
         n_proj +
-        flag_rbm * n_rbm +
+        flag_rbm * n_rbm + length(data.bf_params) +
         count_orbital_parameters(data) +
         count_opt_trans_parameters(data)
     n_para_full = 2 * n_para  # Always 2*NPara (real and imaginary)
@@ -529,10 +538,10 @@ function set_opt_trans_opt_flags!(data::ExpertModeData)
     n_proj = projection_layout(data).n_proj
     n_rbm = count_rbm_parameters(data)
     n_orbital = count_orbital_parameters(data)
-    n_para = n_proj + n_rbm + n_orbital + n_opt_trans
+    n_para = n_proj + n_rbm + length(data.bf_params) + n_orbital + n_opt_trans
     ensure_optimization_flags_size!(data, 2 * n_para)
 
-    fidx_offset = n_proj + n_rbm + n_orbital
+    fidx_offset = n_proj + n_rbm + length(data.bf_params) + n_orbital
     for i = 0:(n_opt_trans-1)
         real_idx = 2 * (fidx_offset + i) + 1
         imag_idx = real_idx + 1
@@ -562,7 +571,7 @@ function set_rbm_opt_flags!(
     flag_rbm = n_rbm > 0 ? 1 : 0
     n_para =
         n_proj +
-        flag_rbm * n_rbm +
+        flag_rbm * n_rbm + length(data.bf_params) +
         count_orbital_parameters(data) +
         count_opt_trans_parameters(data)
     ensure_optimization_flags_size!(data, 2 * n_para)
@@ -588,6 +597,7 @@ function _get_all_complex_flag_local(data::ExpertModeData)::Bool
         any(t -> t.is_complex, data.jastrow_terms) ||
         data.doublon_holon_2site_complex ||
         data.doublon_holon_4site_complex ||
-        any(t -> t.is_complex, data.orbital_terms)
+        any(t -> t.is_complex, data.orbital_terms) ||
+        has_complex_rbm(data)
     )
 end

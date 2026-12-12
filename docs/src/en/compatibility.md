@@ -43,7 +43,16 @@ where applicable. Normal CI does not require a local C-mVMC build.
 
 ## C reference version
 
-The C authority is mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
+C mVMC 1.5.0 (`fbe4d1da`) is partially supported. Native CPU additions include
+NBodyG including spin flips with general orbitals, complex NBodyInterAll without Lanczos, InUpdateWeight,
+OutputDir, single-sample restart triplets and the Power-Lanczos support test.
+Second-step Power-Lanczos uses `NLanczosMode=1` and `NLanczosStep=2` on
+supported electron or pure spin models. Grand-canonical measurements and direct SR
+optimization support complex general and antiparallel pairing. BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
+Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator. For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
+`MVMC_150_BIN` pointing to the external 1.5.0 executable.
+
+The previous regression baseline is mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
 BLIS `a32257ee`, PFAPACK `ebaa11b7`, the same pins as 1.3.0). C-native fixtures
 were re-verified or regenerated against it; see
 `test/integration/reference/README.md` and the fixture READMEs under
@@ -64,7 +73,7 @@ were re-verified or regenerated against it; see
   class for `(i,j)` and `(j,i)`.
 - The real two-electron Pfaffian update reads the old b-site (`rbOld`); the
   PhysCal timer report has the `addPhysTwist [54]` line.
-- `reweight 1` is rejected (reweighting is not ported).
+- Ordinary fixed-number CPU calculations support `reweight 1`.
 
 With the default CG tolerance some ordinary inputs reach the iteration limit or
 the absolute `1e-20` guards and therefore abort by default under 1.4.0; set
@@ -74,7 +83,7 @@ Kept deviations: a real-parameter RBM keeps the correct RBM factor (C 1.4.0
 rejects RBM with real parameters, Julia-mVMC#59); OptTrans flags and real-mode
 OptTrans derivative slots (#94, #55); an SR-CG step with no active parameter is a
 no-op (C 1.4.0 aborts and reads `r[0]` out of bounds). New 1.4.0 features
-(reweighting, twist, spin Jastrow, t-J, `NExUpdatePath = 6`, backflow) are not
+(twist, spin Jastrow) are not
 ported. The GPU path is unchanged: it supports direct SR only.
 
 ## Floating-point tolerances
@@ -105,6 +114,5 @@ C-compatible policy is conservative:
 - `NSplitSize > 1` with SR-CG;
 - `reweight = 1` (C 1.4.0 reweighting);
 - FSZ/general-orbital PhysCal split;
-- PhysCal Lanczos split;
 - FSZ/general-orbital Lanczos;
 - OptTrans-derived QP sectors with split.

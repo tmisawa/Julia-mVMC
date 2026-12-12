@@ -11,6 +11,8 @@ Drive `vmc_para_opt!` for `nsteps` SR steps using the C-mVMC-format
 This is the entry point used by `examples/*.jl` and the workspace-level
 integration tests in `test/integration/runtests.jl`.
 
+Set `binary_output=true` for C 1.5.0 binary parameter records (`-b`).
+
 # Arguments
 
 - `namelist_path::AbstractString`: path to `namelist.def`. All other `.def`
@@ -31,7 +33,8 @@ integration tests in `test/integration/runtests.jl`.
   execution mode (complex flag, generalised orbital, etc.) is determined
   from the parsed `.def` files; this argument is validated for the
   documented set but otherwise not passed downstream.
-- `output_dir::AbstractString = tempname()`: directory that receives
+- `output_dir=nothing` uses ModPara `OutputDir` or a fresh temporary directory.
+  An explicit path overrides the directory that receives
   `zvo_out.dat`, `zqp_opt.dat`, etc. Created if absent.
 - `seed::Union{Integer,Nothing} = nothing`: SFMT19937 seed. `nothing` means
   resolve `modpara.def`'s `RndSeed` with the C-parity rule (`resolve_rnd_seed`,
@@ -47,7 +50,9 @@ integration tests in `test/integration/runtests.jl`.
 
 # Returns
 
-A `NamedTuple` with the following fields:
+A `NamedTuple` with the following fields. On an SR solver failure all ranks
+return a nonzero status, empty readback vectors and a NaN final energy.
+The partial output files are left available for diagnosis.
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -63,7 +68,8 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
                                     nsteps::Integer,
                                     mode::Symbol,
                                     nsmp::Union{Integer,Nothing} = nothing,
-                                    output_dir::AbstractString = tempname(),
+                                    binary_output::Bool = false,
+                                    output_dir::Union{AbstractString,Nothing} = nothing,
                                     seed::Union{Integer,Nothing} = nothing,
                                     initial_def::Union{AbstractString,Symbol,Nothing} = :auto)
     mode in (:real, :cmp, :fsz) || throw(ArgumentError("mode must be :real, :cmp, or :fsz; got $mode"))
@@ -110,6 +116,10 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
     # 1. Parse expert-mode .def files (relative paths resolved from namelist_path).
     ctimer_start!(c_timer, 11)   # [11] ReadDefFile
     data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str)
+    data.modpara.binary_output = binary_output
+    if output_dir === nothing
+        output_dir = isempty(data.modpara.output_dir) ? tempname() : data.modpara.output_dir
+    end
     ctimer_stop!(c_timer, 11)
 
     # Validate combinations that can be rejected before MPI context creation.
@@ -184,6 +194,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # 5. Selective In*.def overlay (C's ReadInputParameters, vmcmain.c:268).
     read_input_parameters!(data, namelist_str)
+    validate_real_coefficients(data)
 
     # 6. Sync / rescale parameters before InitQPWeight, mirroring
     #    C's SyncModifiedParameter call at vmcmain.c:276. This shifts
@@ -229,8 +240,9 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # rank0 の write 完了を待ってから読み返す（spec §5-9、F11）。
     barrier(ctx)
-    if !is_output_rank(ctx)
-        # 非 rank0 は readback しない。minimal result を返す。
+    # SR can stop before nsteps. Do not mask its status with a readback
+    # error, or report a stale energy from a previous run.
+    if status != 0 || !is_output_rank(ctx)
         return (
             status = status,
             output_dir = abspath(output_dir),
