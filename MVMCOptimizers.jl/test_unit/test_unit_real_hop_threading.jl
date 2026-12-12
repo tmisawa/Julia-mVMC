@@ -4,7 +4,7 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
 @testset "Accepted real hops use private workers and retain the serial matrix operation" begin
     BLAS.set_num_threads(1)
     M = MVMCOptimizers
-    for n in (16, 128), qps in (1, 8)
+    for n in (16, 50, 128), qps in (1, 8)
         sites = n ÷ 2 + 1
         data = ExpertModeData()
         data.modpara = ModParaParameters(nsite=sites, nelec=n÷2)

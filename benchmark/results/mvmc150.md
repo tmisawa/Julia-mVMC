@@ -266,3 +266,40 @@ python3 benchmark/cpu_l128/compare_mpi.py /path/to/vmc.out /path/to/mvmc /path/t
 python3 benchmark/cpu_l128/compare_mpi.py /path/to/vmc.out /path/to/mvmc /path/to/mvmc-rs/benchmark/cpu_scaling_l128/inputs --ranks 4
 python3 benchmark/cpu_l128/compare_mpi.py /path/to/vmc.out /path/to/mvmc /path/to/mvmc-rs/benchmark/cpu_scaling_l128/inputs --ranks 4 --cold
 ```
+
+### MPI.jl の呼び出しコストを切り分ける
+
+MPI.jl と同じ MPI を使う `mpicc` と `mpiexec` を選び、Linux で以下を実行する。
+共有ライブラリにした C ループと Julia のループで同じプロセス、コミュニケータ、
+バッファを共有する。最初に両経路で総和を確認してからバッファをゼロで初期化し、
+実行順を交替させる。各バッチで最も遅いランクの所要時間を反復数で割り、
+11 バッチの中央値を µs で表示する。起動や MPI 初期化、バッチ前のバリアは含まない。
+
+```sh
+mpicc -O3 -shared -fPIC benchmark/cpu_l128/mpi_collectives.c -o /tmp/collectives.so
+mpiexec -n 4 julia -t1 --project=. benchmark/cpu_l128/mpi_collectives.jl /tmp/collectives.so
+```
+
+### CLI の起動から終了までの再測定
+
+同じ 128 サイト、4 ランクの条件で、各回とも全実装を mpiexec から起動した。
+初回を除いた中央値を秒で示す。Julia では通常のパッケージキャッシュと
+[専用システムイメージ](../sysimage/README.md) を比較した。
+イメージの構築はこの環境で約 3 分、サイズは 454 MiB。構築時間は表に含まない。
+
+| Julia の起動方法 | 計算 | 回数 | Julia | C | Rust |
+|---|---|---:|---:|---:|---:|
+| 専用イメージ | 最適化 5 ステップ | 5 | 1.750 | 2.872 | 2.104 |
+| 専用イメージ | 物理量測定 | 5 | 0.521 | 0.736 | 0.467 |
+| 専用イメージ | 最適化 20 ステップ | 3 | 5.259 | 9.528 | 7.579 |
+| 通常キャッシュ | 最適化 5 ステップ | 3 | 2.305 | 2.432 | 1.913 |
+| 通常キャッシュ | 物理量測定 | 3 | 1.234 | 0.686 | 0.426 |
+
+各行の C と Rust も同じ測定中に実行しているため、行間には測定時の負荷による変動がある。
+Julia と C の最大絶対差は最適化の出力 6 列で 4.90e-10 未満、
+物理量の出力および Green 関数で 7.28e-12 未満。
+専用イメージでの最適化は両実装を上回ったが、物理量測定を単発で行うと Rust が速い。
+
+再現するには上の `compare_mpi.py` の引数に `--ranks 4 --cli --reps 3` を指定する。
+専用イメージでは `--sysimage /tmp/mvmc.so` を追加し、5 ステップの比較は
+`--reps 5`、20 ステップの比較は `--steps 20 --reps 3` を指定する。

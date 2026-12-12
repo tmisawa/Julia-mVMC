@@ -16,6 +16,12 @@ Julia port of the [mVMC](https://github.com/issp-center-dev/mVMC) (many-variable
 | BackFlow | Native CPU | Signed bonds, compact or full groups, measurements, direct SR and first-step Power-Lanczos. |
 | MPI parallelization | 🧪 Partially verified / smoke-tested | `VMCParaOpt` supports direct SR (`NSRCG = 0`) with `NSplitSize >= 1` for `NQPFull = 1` and for sz-conserved standard-projection `NQPFull > 1` when `NQPOptTrans = 1` (`NSPGaussLeg > 1` and/or `NMPTrans > 1`), plus standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`; rank0 output/readback, comm0 reductions, `NSplitSize/NStore`, and standard-projection self-consistency paths are smoke-tested under `mpiexec -n 2/-n 4`. `VMCPhysCal` supports `NSplitSize > 1` for sz-conserved normal-Green and Lanczos runs. FSZ/general-orbital PhysCal split, SR-CG with `NSplitSize > 1`, FSZ standard-projection `NQPFull > 1` (`NSPGaussLeg > 1` or `abs(NMPTrans) > 1`), OptTrans-derived QP sectors (`NQPOptTrans > 1` or active `OptTrans`) with `NSplitSize > 1`, and `RescaleSmat != 0` without `NSRCG = 1` are still rejected. |
 
+The [command-line guide](docs/mvmc-1.5.0.md) covers Expert and MultiDef jobs,
+the external StdFace input generator, and the Julia greenr2k, ComplexUHF
+and respack2wan90 tools. For a prepared input directory, run
+`julia --project=. tool/vmc.jl -e namelist.def initial.def` from the workspace
+or use absolute paths for both the project and the script.
+
 ## Installation
 
 Requires **Julia 1.11+**, `gfortran`, `g++`, `make`, BLAS/LAPACK.
