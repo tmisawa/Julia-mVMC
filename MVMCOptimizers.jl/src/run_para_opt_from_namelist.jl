@@ -4,6 +4,9 @@
                                output_dir, seed=nothing,
                                initial_def=:auto)
 
+Set `opt_trans=true` to require the OptTrans definition (C CLI `-o`), or
+`false` to ignore it. By default the Julia API uses it when present.
+
 Drive `vmc_para_opt!` for `nsteps` SR steps using the C-mVMC-format
 `namelist.def` at `namelist_path`. Outputs are written under `output_dir`
 (default: a fresh `tempname()`). Returns a `NamedTuple` summarising the run.
@@ -69,6 +72,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
                                     mode::Symbol,
                                     nsmp::Union{Integer,Nothing} = nothing,
                                     binary_output::Bool = false,
+                                    opt_trans::Union{Nothing,Bool} = nothing,
                                     _group = nothing,
                                     output_dir::Union{AbstractString,Nothing} = nothing,
                                     seed::Union{Integer,Nothing} = nothing,
@@ -116,7 +120,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # 1. Parse expert-mode .def files (relative paths resolved from namelist_path).
     ctimer_start!(c_timer, 11)   # [11] ReadDefFile
-    data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str)
+    data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str; opt_trans)
     data.modpara.binary_output = binary_output
     if output_dir === nothing
         output_dir = isempty(data.modpara.output_dir) ? tempname() : data.modpara.output_dir

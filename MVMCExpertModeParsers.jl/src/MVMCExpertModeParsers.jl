@@ -81,7 +81,7 @@ function _is_required_if_present_file_type(file_type::String)::Bool
 end
 
 """
-    parse_expert_mode_files(namelist_path::String) -> ExpertModeData
+    parse_expert_mode_files(namelist_path::String; opt_trans=nothing) -> ExpertModeData
 
 Parse all Expert Mode files referenced by a `namelist.def` file. The
 base directory for relative `.def` paths is derived from
@@ -89,6 +89,8 @@ base directory for relative `.def` paths is derived from
 
 # Arguments
 - `namelist_path`: Path to the `namelist.def` file (relative or absolute).
+- `opt_trans`: Require (`true`) or ignore (`false`) the OptTrans definition.
+  By default, use it when present.
 
 # Returns
 - `ExpertModeData`: Complete Expert Mode data structure.
@@ -98,13 +100,16 @@ base directory for relative `.def` paths is derived from
 data = parse_expert_mode_files("inputs/namelist.def")
 ```
 """
-function parse_expert_mode_files(namelist_path::String)::ExpertModeData
+function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing,Bool}=nothing)::ExpertModeData
     base_dir = dirname(abspath(namelist_path))
 
     data = ExpertModeData()
     file_list = parse_namelist_content(read_def_file(namelist_path))
     # Canonicalize names before the follow-up pass over orbital flags.
     file_list = [(get(_operator_keys, lowercase(k), k), path) for (k, path) in file_list]
+    if opt_trans === true && !any(pair -> first(pair) == "OptTrans", file_list)
+        error("OptTrans mode requires an OptTrans definition in the namelist")
+    end
     # OrbitalParallel is built on top of the parsed anti-parallel block.
     order_error = _orbital_file_order_error(file_list)
     order_error === nothing || error(order_error)
@@ -141,6 +146,9 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
             @warn "File not found: $full_path"
             continue
         end
+        # C opens listed files but only reads the optional projection
+        # table when the CLI was given -o.
+        opt_trans === false && file_type == "OptTrans" && continue
         try
             parse_file_by_type!(data, file_type, full_path)
         catch e

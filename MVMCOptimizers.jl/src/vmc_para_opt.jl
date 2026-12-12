@@ -351,7 +351,7 @@ function vmc_para_opt!(
         info = Int(bcast_scalar(ctx, info))
         if info != 0
             is_output_rank(ctx) &&
-                @error "Stochastic optimization error: info=$info at step=$step"
+                @error "StcOpt info=$info step=$step"
             ctimer_stop!(timer, 2)
             return info
         end

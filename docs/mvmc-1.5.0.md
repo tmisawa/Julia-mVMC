@@ -57,7 +57,9 @@ MPI.jl と同じ MPI の `mpiexec` を使う。最後の例では空白区切り
 Standard モードは `julia --project=. tool/vmc.jl -s StdFace.def` で実行できる。
 入力生成に上流 1.5.0 の `vmcdry.out` を使い、生成後の求解は Julia が行う。
 実行ファイルは PATH または `MVMC_150_DRY_BIN` で指定する。
-`-o` は Julia で既定の OptTrans 読込を有効にしたままにする。
+CLI で `OptTrans` の射影重みを使うには C 版と同様に `-o` を指定する。
+省略時は定義があっても無効になる。Julia API は既定で定義があれば使用し、
+`opt_trans=false` で無効にできる。
 `-F N` には正の整数を指定する。Julia では毎ステップ出力ファイルを閉じる。
 
 ## 補助プログラム

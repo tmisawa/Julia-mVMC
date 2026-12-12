@@ -2,6 +2,9 @@
     run_phys_cal_from_namelist(namelist_path; opt_para, mode, seed=nothing,
                                output_dir=nothing) -> NamedTuple
 
+Set `opt_trans=true` to require the OptTrans definition (C CLI `-o`), or
+`false` to ignore it. By default the Julia API uses it when present.
+
 Drive `vmc_phys_cal!` (VMCPhysCal mode) from a C-mVMC `namelist.def`, loading a
 committed *fixed* optimized-parameter file (`zqp_opt.dat`) so the Green-function
 output is deterministic and decoupled from optimization. This is the entry point
@@ -70,6 +73,7 @@ function run_phys_cal_from_namelist(
     mode::Symbol,
     seed::Union{Integer,Nothing} = nothing,
     binary_output::Bool = false,
+    opt_trans::Union{Nothing,Bool} = nothing,
     _group = nothing,
     output_dir::Union{AbstractString,Nothing} = nothing,
 )
@@ -97,7 +101,7 @@ function run_phys_cal_from_namelist(
 
     # 1. Parse expert-mode .def files (relative paths resolved from namelist_path).
     ctimer_start!(c_timer, 11)  # [11] ReadDefFile
-    data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str)
+    data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str; opt_trans)
     data.modpara.binary_output = binary_output
     if output_dir === nothing
         output_dir = isempty(data.modpara.output_dir) ? tempname() : data.modpara.output_dir
