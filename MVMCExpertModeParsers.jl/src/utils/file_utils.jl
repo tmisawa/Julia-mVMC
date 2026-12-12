@@ -134,31 +134,33 @@ function safe_parse_int(str::AbstractString, default::Int = 0)::Int
     end
 end
 
+# ReadBuffIntCmpFlg consumes the second field of header line 3, regardless
+# of the label's spelling. Older files use a separator line and default to real.
+function _index_complex_flag(lines)
+    length(lines) >= 3 || return false
+    fields = split_def_line(lines[3])
+    return length(fields) >= 2 && safe_parse_int(fields[2], 0) != 0
+end
+
 """
     parse_namelist_content(content::String) -> Vector{Tuple{String, String}}
 
-Parse namelist content and extract file types and file names.
-Returns a vector of tuples (file_type, file_name).
+Return ordered (canonical keyword, unchanged filename) pairs. Like C
+CheckWords, match keywords case-insensitively and reject duplicate entries.
 """
 function parse_namelist_content(content::String)::Vector{Tuple{String,String}}
     files = Tuple{String,String}[]
-    lines = split(content, '\n')
-
-    for line in lines
-        clean_line_str = clean_line(line)
-        if isempty(clean_line_str)
-            continue
-        end
-
-        tokens = split_def_line(clean_line_str)
-        if length(tokens) >= 2
-            # Format: "Type filename.def"
-            file_type = tokens[1]
-            file_name = tokens[2]
-            push!(files, (file_type, file_name))
-        end
+    seen = Set{String}()
+    for (row, line) in enumerate(eachsplit(content, '\n'))
+        tokens = split_def_line(line)
+        isempty(tokens) && continue
+        length(tokens) >= 2 || error("namelist.def:$row missing filename for $(tokens[1])")
+        file_type = get(_namelist_keys, lowercase(tokens[1]), nothing)
+        isnothing(file_type) && error("namelist.def:$row unknown keyword $(tokens[1])")
+        file_type in seen && error("namelist.def:$row Duplicate $file_type")
+        push!(seen, file_type)
+        push!(files, (file_type, tokens[2]))
     end
-
     return files
 end
 

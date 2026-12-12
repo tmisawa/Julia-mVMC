@@ -76,24 +76,17 @@ function parse_jastrow_content_extended(content::String)::JastrowParseResult
     if length(lines) > 1
         header_line = clean_line(lines[2])
         tokens = split_def_line(header_line)
-        if length(tokens) >= 2 && tokens[1] == "NJastrowIdx"
-            n_jastrow_idx = safe_parse_int(tokens[2], 0)
+        if !isempty(tokens) && lowercase(tokens[1]) == "njastrowidx"
+            n_jastrow_idx = length(tokens) >= 2 ? safe_parse_int(tokens[2], 0) : 0
+            if !(1 <= n_jastrow_idx <= min(length(lines), typemax(Cint)))
+                push!(context.errors, "Invalid NJastrowIdx count in header")
+                n_jastrow_idx = 0
+            end
             has_header = true
         end
     end
 
-    # Read ComplexType from header (line 3: "ComplexType flag")
-    # This corresponds to C implementation's iComplexFlgJastrow
-    complex_type = 0
-    if has_header && length(lines) > 2
-        complex_type_line = clean_line(lines[3])
-        tokens = split_def_line(complex_type_line)
-        if length(tokens) >= 2 && tokens[1] == "ComplexType"
-            complex_type = safe_parse_int(tokens[2], 0)
-        end
-    end
-    # Convert to boolean: 0 = false (real), != 0 = true (complex)
-    is_complex_flag = (complex_type != 0)
+    is_complex_flag = has_header && _index_complex_flag(lines)
 
     # Check if this looks like jastrowidx.def format (has header)
     if length(lines) > IGNORE_LINES_IN_DEF && has_header
@@ -400,17 +393,11 @@ function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int; spin = fal
     lines = split(content, '\n')
     length(lines) >= 5 || return nothing
     header = split(clean_line(lines[2]))
-    (length(header) >= 2 && startswith(header[1], spin ? "NSpinJastrowIdx" : "NJastrowIdx")) || return nothing
+    (length(header) >= 2 && lowercase(header[1]) == (spin ? "nspinjastrowidx" : "njastrowidx")) || return nothing
     n_jastrow_idx = safe_parse_int(header[2], -1)
-    n_jastrow_idx >= 0 || return nothing
-    is_complex_flag = false
-    if length(lines) >= 3
-        ct = split(clean_line(lines[3]))
-        if length(ct) == 2 && ct[1] == "ComplexType"
-            is_complex_flag = safe_parse_int(ct[2], 0) != 0
-        end
-    end
-    expected = spin && n_jastrow_idx == 0 ? 0 : nsite * (nsite - 1)
+    1 <= n_jastrow_idx <= min(length(lines), typemax(Cint)) || return nothing
+    is_complex_flag = _index_complex_flag(lines)
+    expected = nsite * (nsite - 1)
     table = fill(-1, nsite, nsite)
     directed = fill(false, nsite, nsite)
     terms = Vector{JastrowTerm}(undef, spin ? 0 : expected)
