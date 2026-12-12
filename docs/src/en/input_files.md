@@ -39,7 +39,7 @@ be converted with C-mVMC's `vmcdry.out` workflow when needed.
 | `orbitalidxgen.def` (`OrbitalGeneral`) | FSZ/generalized orbital indexing | Supported |
 | `orbitalidxpara.def` (`OrbitalParallel`) | parallel-orbital block | Supported |
 | `qptransidx.def` (`TransSym`) | quantum-number projection symmetry | Supported |
-| `opttrans.def` (`OptTrans`) | OptTrans mapping and weights | Supported for `NSplitSize = 1`; split restrictions apply |
+| `opttrans.def` (`OptTrans`) | OptTrans mapping and weights | MPI splitting supported for spin-conserving direct SR and normal Green measurements |
 | `initial.def` | initial variational parameters, including RBM triples | Auto-detected when present |
 
 ## Measurement files

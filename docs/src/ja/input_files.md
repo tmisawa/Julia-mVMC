@@ -40,7 +40,7 @@ file に変換して利用します。
 | `orbitalidxgen.def` (`OrbitalGeneral`) | FSZ/generalized orbital indexing | Supported |
 | `orbitalidxpara.def` (`OrbitalParallel`) | parallel-orbital block | Supported |
 | `qptransidx.def` (`TransSym`) | quantum-number projection symmetry | Supported |
-| `opttrans.def` (`OptTrans`) | OptTrans mapping and weights | `NSplitSize = 1` で supported。split restriction あり。 |
+| `opttrans.def` (`OptTrans`) | OptTrans mapping and weights | スピン保存系の直接法 SR と通常測定では MPI 分割も可能。 |
 | `initial.def` | initial variational parameters, RBM triples | 存在すれば auto-detect |
 
 ## Measurement files

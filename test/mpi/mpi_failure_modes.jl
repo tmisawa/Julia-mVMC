@@ -6,7 +6,7 @@
 #   rescale_direct - RescaleSmat without NSRCG = 1 (C 1.4.0 abort) must be
 #                    rejected before MPI.Init().
 #   nsplit_srcg - NSplitSize > 1 with SR-CG must be rejected before MPI.Init().
-#   nsplit_opttrans - NSplitSize > 1 with OptTrans must be rejected before MPI.Init().
+#   nsplit_opttrans - NSplitSize > 1 with FSZ OptTrans must be rejected before MPI.Init().
 #   nsplit_fsz_projection - FSZ spin projection must be rejected before MPI.Init().
 using MVMCOptimizers
 using MVMCExpertModeParsers
@@ -62,6 +62,8 @@ end
 function run_nsplit_opttrans_rejection()
     data = MVMCExpertModeParsers.parse_expert_mode_files(fixture)
     data.modpara.nsplit_size = 2
+    data.i_flg_orbital_general = 1
+    data.modpara.nsp_gauss_leg = 1
     data.n_qp_opt_trans = 2
     data.opt_trans = ComplexF64[1.0 + 0.0im, 0.5 + 0.0im]
     data.qp_opt_trans = [[0], [0]]

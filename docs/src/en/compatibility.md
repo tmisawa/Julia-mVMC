@@ -105,11 +105,8 @@ C-compatible policy is conservative:
 - selected inner-loop threading is opt-in through `JULIA_MVMC_INNER_THREADS=1`;
 - PfaPack QP-level threading remains a debug/benchmark triage mode.
 
-## Not supported in v0.5.0
+## MPI restrictions
 
-- BackFlow;
 - `NSplitSize > 1` with SR-CG;
-- `reweight = 1` (C 1.4.0 reweighting);
-- FSZ/general-orbital PhysCal split;
-- FSZ/general-orbital Lanczos;
-- OptTrans-derived QP sectors with split.
+- FSZ splitting with spin projection or Lanczos;
+- splitting multiple OptTrans sectors in FSZ or Lanczos calculations.
