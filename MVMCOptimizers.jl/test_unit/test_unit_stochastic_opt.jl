@@ -373,7 +373,7 @@ end
     @test data.orbital_terms[1].value ≈ 9.5 + 0.0im atol = 1e-14
 end
 
-function _one_parameter_cg_case(; ho = 1.0, kwargs...)
+function _one_parameter_sr_case(; ho = 1.0, kwargs...)
     data = ExpertModeData()
     data.modpara = ModParaParameters(;
         nsite = 1, nelec = 1, nvmc_sample = 2, n_orbital_idx = 1, nsrcg = 1,
@@ -391,9 +391,42 @@ function _one_parameter_cg_case(; ho = 1.0, kwargs...)
     return data, state
 end
 
+@testset "Direct SR diagnostics for active, fixed and cut systems" begin
+    mktempdir() do dir
+        data, state = _one_parameter_sr_case(nsrcg=0, c_data_file_head="chain")
+        data.optimization_flags = [true, false]
+        path = joinpath(dir, "chain_SRinfo.dat")
+        write(path, "stale diagnostics\n")
+        @test MVMCOptimizers.stochastic_opt!(data, state; output_dir=dir, first_step=true) == 0
+        @test readlines(path) == [
+            "#Npara Msize optCut diagCut sDiagMax  sDiagMin    absRmax       imax",
+            "    1     1     1     0  2.00000e+00  0.00000e+00 -5.00000e-01     0",
+        ]
+        updated = data.orbital_terms[1].value
+        @test updated ≈ 9.5
+        data.optimization_flags .= false
+        @test MVMCOptimizers.stochastic_opt!(data, state; output_dir=dir) == 0
+        data.optimization_flags[1] = true
+        data.modpara.dsr_opt_red_cut = 2.0
+        @test MVMCOptimizers.stochastic_opt!(data, state; output_dir=dir) == 0
+        @test data.orbital_terms[1].value == updated
+        @test readlines(path)[3:end] == [
+            "    1     0     2     0  2.00000e+00  0.00000e+00  0.00000e+00    -1",
+            "    1     0     1     1  2.00000e+00  0.00000e+00  0.00000e+00    -1",
+        ]
+
+        # A failed factorization leaves the RHS intact, as in C DPOSV.
+        data.modpara.dsr_opt_red_cut = 0.0
+        fill!(state.sr_opt.sr_opt_oo_real, 0)
+        @test MVMCOptimizers.stochastic_opt!(data, state; output_dir=dir) != 0
+        @test data.orbital_terms[1].value == updated
+        @test split(last(readlines(path)))[7:8] == ["-1.00000e+00", "0"]
+    end
+end
+
 @testset "unit/stochastic_opt: C 1.4.0 SR-CG status, SRinfo row and abort policy" begin
     # S = 2, g = -1: one CG step reaches r = 0, so C returns status 1.
-    data, state = _one_parameter_cg_case()
+    data, state = _one_parameter_sr_case()
     mktempdir() do dir
         @test MVMCOptimizers.stochastic_opt_cg!(
             data, state, MVMCOptimizers.CTIMER_DISABLED,
@@ -407,7 +440,7 @@ end
     @test data.orbital_terms[1].value ≈ 9.5 + 0.0im atol = 1e-14
 
     # A non-finite gradient gives delta = Inf: status -(0+1) before any update.
-    data, state = _one_parameter_cg_case(ho = Inf)
+    data, state = _one_parameter_sr_case(ho = Inf)
     err = try
         redirect_stderr(devnull) do
             MVMCOptimizers.stochastic_opt_cg!(data, state)
@@ -419,7 +452,7 @@ end
     @test err isa ErrorException && err.msg == "error: SR-CG fallback is disabled. Abort."
     @test data.orbital_terms[1].value == 10.0 + 0.0im
 
-    data, state = _one_parameter_cg_case(ho = Inf, nsrcg_abort_on_fail = 0)
+    data, state = _one_parameter_sr_case(ho = Inf, nsrcg_abort_on_fail = 0)
     mktempdir() do dir
         info = redirect_stderr(devnull) do
             MVMCOptimizers.stochastic_opt_cg!(
@@ -433,7 +466,7 @@ end
 
     # Fallback to the DiagScale CG reports the first solver's status, then aborts
     # because the alternative fails as well.
-    data, state = _one_parameter_cg_case(ho = Inf, nsrcg_fallback = 1)
+    data, state = _one_parameter_sr_case(ho = Inf, nsrcg_fallback = 1)
     err = try
         redirect_stderr(devnull) do
             MVMCOptimizers.stochastic_opt_cg!(data, state)
@@ -447,7 +480,7 @@ end
                      "(max_iter=1). Abort."
 
     # C 1.5.0 skips the solve and writes an empty-update row.
-    data, state = _one_parameter_cg_case()
+    data, state = _one_parameter_sr_case()
     data.optimization_flags = fill(false, 2)
     mktempdir() do dir
         @test (@test_logs (:warn,) MVMCOptimizers.stochastic_opt_cg!(

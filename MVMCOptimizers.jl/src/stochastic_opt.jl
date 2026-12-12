@@ -442,7 +442,13 @@ Solves S*x = g where:
 # Returns
 - `info::Int`: 0 = success, non-zero = error
 """
-function stochastic_opt!(data::ExpertModeData, state::VMCOptimizationState, c_timer::CTimer = CTIMER_DISABLED)::Int
+function stochastic_opt!(
+    data::ExpertModeData,
+    state::VMCOptimizationState,
+    c_timer::CTimer = CTIMER_DISABLED;
+    output_dir::Union{String,Nothing} = nothing,
+    first_step::Bool = false,
+)::Int
     # Get parameters
     n_para = _parameter_count_breakdown(data).n_para
     sr_opt_size = state.sr_opt.sr_opt_size
@@ -548,9 +554,11 @@ function stochastic_opt!(data::ExpertModeData, state::VMCOptimizationState, c_ti
     n_smat = length(smat_to_para_idx)
     ctimer_stop!(c_timer, 50)
 
-    # If no parameters to optimize, return success
+    # An empty system has no update. Never pass a zero leading dimension to DPOSV.
     if n_smat == 0
         @warn "No parameters to optimize (all fixed or cut)"
+        _write_srinfo!(data, n_para, 0, opt_num, cut_num, s_diag_max, s_diag_min,
+                       smat_to_para_idx, Float64[], nothing, output_dir, first_step)
         return 0
     end
 
@@ -589,6 +597,11 @@ function stochastic_opt!(data::ExpertModeData, state::VMCOptimizationState, c_ti
     # [52] postprocess: finite check + parameter update
     ctimer_start!(c_timer, 52)
 
+    # As in stcopt.c, report the signed largest-magnitude component and its
+    # original zero-based index, even when factorization failed.
+    _write_srinfo!(data, n_para, n_smat, opt_num, cut_num, s_diag_max, s_diag_min,
+                   smat_to_para_idx, g, nothing, output_dir, first_step)
+
     # Phase 5: Check for inf/nan
     if info == 0
         for si = 1:n_smat
@@ -626,7 +639,7 @@ function xdot(p::Vector{Float64}, q::Vector{Float64})::Float64
     return z
 end
 
-function _write_cg_srinfo!(
+function _write_srinfo!(
     data::ExpertModeData,
     n_para::Int,
     n_smat::Int,
@@ -636,8 +649,9 @@ function _write_cg_srinfo!(
     s_diag_min::Float64,
     smat_to_para_idx::Vector{Int},
     x::Vector{Float64},
-    info::Int,
+    cg_info::Union{Int,Nothing},
     output_dir::Union{String,Nothing},
+    first_step::Bool,
 )
     output_dir === nothing && return nothing
 
@@ -646,7 +660,7 @@ function _write_cg_srinfo!(
         data_file_head = "zvo"
     end
     srinfo_file = _output_path(data_file_head * "_SRinfo.dat", output_dir)
-    write_header = !isfile(srinfo_file) || filesize(srinfo_file) == 0
+    write_header = first_step || !isfile(srinfo_file) || filesize(srinfo_file) == 0
 
     simax = 1
     rmax = n_smat == 0 ? 0.0 : x[1]
@@ -659,23 +673,14 @@ function _write_cg_srinfo!(
 
     open(srinfo_file, write_header ? "w" : "a") do f
         if write_header
-            # C 1.4.0 initfile.c:47-54: SR-CG runs (NSRCG != 0) add the " info" title.
-            println(f, "#Npara Msize optCut diagCut sDiagMax  sDiagMin    absRmax       imax info")
+            suffix = isnothing(cg_info) ? "" : " info"
+            println(f, "#Npara Msize optCut diagCut sDiagMax  sDiagMin    absRmax       imax", suffix)
         end
-        @printf(
-            f,
-            # C 1.4.0 stcopt_cg_impl.c:285 (1.3.0 wrote "%5d, %d").
-            "%5d %5d %5d %5d % .5e % .5e % .5e %5d %d\n",
-            n_para,  # C prints the global NPara (not OFFSET*NPara)
-            n_smat,
-            opt_num,
-            cut_num,
-            s_diag_max,
-            s_diag_min,
-            rmax,
-            n_smat == 0 ? -1 : smat_to_para_idx[simax],
-            info,
-        )
+        @printf(f, "%5d %5d %5d %5d % .5e % .5e % .5e %5d",
+                n_para, n_smat, opt_num, cut_num, s_diag_max, s_diag_min, rmax,
+                n_smat == 0 ? -1 : smat_to_para_idx[simax])
+        isnothing(cg_info) || print(f, ' ', cg_info)
+        println(f)
     end
     return nothing
 end
@@ -1153,7 +1158,8 @@ function stochastic_opt_cg!(
     state::VMCOptimizationState,
     c_timer::CTimer = CTIMER_DISABLED,
     ctx::ParallelContext = serial_context(),
-    output_dir::Union{String,Nothing} = nothing,
+    output_dir::Union{String,Nothing} = nothing;
+    first_step::Bool = false,
 )::Int
     # NOTE: CG-solver SR internals ([50]-[58]) are not broken down yet; the
     # total CG time is captured by [5] StochasticOpt at the vmc_para_opt! level.
@@ -1252,8 +1258,8 @@ function stochastic_opt_cg!(
     if n_smat == 0
         if root
             @warn "StochasticOptCG: No parameters to optimize (all fixed or cut)" maxlog = 1
-            _write_cg_srinfo!(data, n_para, 0, opt_num, cut_num, s_diag_max, s_diag_min,
-                              smat_to_para_idx, Float64[], 0, output_dir)
+            _write_srinfo!(data, n_para, 0, opt_num, cut_num, s_diag_max, s_diag_min,
+                              smat_to_para_idx, Float64[], 0, output_dir, first_step)
         end
         return 0
     end
@@ -1350,7 +1356,7 @@ function stochastic_opt_cg!(
     end
 
     if root
-        _write_cg_srinfo!(
+        _write_srinfo!(
             data,
             n_para,
             n_smat,
@@ -1362,6 +1368,7 @@ function stochastic_opt_cg!(
             ws.x,
             info,
             output_dir,
+            first_step,
         )
     end
 

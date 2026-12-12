@@ -336,10 +336,11 @@ function vmc_para_opt!(
         # [5] StochasticOpt: SR solver (C vmcmain.c StochasticOptDiag/CG path)
         ctimer_start!(timer, 5)
         # 8. Stochastic optimization
+        sr_dir = is_output_rank(ctx) ? something(output_dir, "") : nothing
         if n_sr_cg != 0
-            info = stochastic_opt_cg!(data, state, timer, ctx, output_dir)
+            info = stochastic_opt_cg!(data, state, timer, ctx, sr_dir; first_step=step == 0)
         else
-            info = stochastic_opt!(data, state, timer)
+            info = stochastic_opt!(data, state, timer; output_dir=sr_dir, first_step=step == 0)
         end
         ctimer_stop!(timer, 5)
 

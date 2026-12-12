@@ -147,7 +147,7 @@ end
 @testset "mVMC 1.5.0 SR-CG with no active parameter" begin
     mktempdir() do dir
         data = MVMCExpertModeParsers.ExpertModeData()
-        MVMCOptimizers._write_cg_srinfo!(
+        MVMCOptimizers._write_srinfo!(
             data,
             2,
             0,
@@ -159,6 +159,7 @@ end
             Float64[],
             0,
             dir,
+            true,
         )
         row = split(last(readlines(joinpath(dir, "zvo_SRinfo.dat"))))
         @test parse.(Float64, row[(end-2):end]) == [0, -1, 0]
