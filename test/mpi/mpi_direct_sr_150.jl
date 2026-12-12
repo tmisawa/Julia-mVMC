@@ -24,7 +24,12 @@ function compare_split_sr(model, mode, samples, rank)
             nsteps=2, mode, output_dir)
         @test result.status == 0
         @test length(result.zvo_first_n) == (rank == 0 ? 2 : 0)
+        srinfo = joinpath(output_dir, "zvo_SRinfo.dat")
+        @test isfile(srinfo) == (rank == 0)
         rank == 0 || return
+        rows = readlines(srinfo)
+        @test length(rows) == 3
+        @test all(row -> length(split(row)) == 8, rows)
 
         numbers(path) = parse.(Float64, split(read(path, String)))
         for (table, file) in (("out", "zvo_out.dat"), ("var", "zvo_var.dat"), ("opt", "zqp_opt.dat"))

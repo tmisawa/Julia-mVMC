@@ -62,6 +62,15 @@ CLI で `OptTrans` の射影重みを使うには C 版と同様に `-o` を指�
 `opt_trans=false` で無効にできる。
 `-F N` には正の整数を指定する。Julia では毎ステップ出力ファイルを閉じる。
 
+## SR の診断出力
+
+最適化では各 MPI グループのランク 0 が `<CDataFileHead>_SRinfo.dat` に
+各ステップの診断値を記録する。直接法は 8 列、SR-CG は末尾に `info` を加えた 9 列。
+`absRmax` は絶対値が最大の成分の符号付きの値、`imax` は削減前の 0 始まりの添字。
+全成分が固定または対角成分のしきい値で除外されると、いずれの解法でも更新をスキップし、
+更新量 0、添字 -1 を記録する。C 版の直接法がこの場合に失敗する問題は
+[Issue #110](https://github.com/tmisawa/Julia-mVMC/issues/110) に記載した。
+
 ## 補助プログラム
 
 - ComplexUHF は入力ディレクトリから `julia --project=/path/to/Julia-mVMC /path/to/Julia-mVMC/tool/uhf.jl namelist.def` で実行する。
