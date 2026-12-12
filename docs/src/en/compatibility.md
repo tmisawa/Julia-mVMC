@@ -108,5 +108,4 @@ C-compatible policy is conservative:
 ## MPI restrictions
 
 - `NSplitSize > 1` with SR-CG;
-- FSZ splitting with spin projection or Lanczos;
-- splitting multiple OptTrans sectors in FSZ or Lanczos calculations.
+- FSZ Lanczos with spin projection or OptTrans.

@@ -95,49 +95,73 @@ function compare_split_fsz(real_mode, rank)
 end
 
 # C v1.5.0 OptTrans_HubbardChain with a nonzero second translation weight.
-# Real: only two sectors for four ranks. Complex: sectors cross spin projections.
-function compare_split_opttrans(complex_mode, rank)
+# The real cases leave two ranks empty. The complex cases combine OptTrans
+# with spin projection or three signed translations on four ranks.
+function compare_split_opttrans(complex_mode, rank; fsz=false)
     mktempdir() do dir
         input = joinpath(dir, "inputs")
-        cp(joinpath(@__DIR__, "..", "integration", "reference", "hubbard_chain_real", "inputs"), input)
+        model = fsz ? "hubbard_chain_fsz" : "hubbard_chain_real"
+        cp(joinpath(@__DIR__, "..", "integration", "reference", model, "inputs"), input)
         list = joinpath(input, "namelist.def")
         open(io -> println(io, "\nOptTrans qpopttrans.def"), list, "a")
         para = joinpath(input, "modpara.def")
         text = read(para, String)
-        for (key, value) in (("NMPTrans", 1), ("NSplitSize", 4), ("NSPGaussLeg", complex_mode ? 8 : 1),
-                             ("NSROptItrStep", 3), ("NSROptItrSmp", 1), ("DSROptRedCut", 1e-3),
-                             ("DSROptStepDt", 0.03), ("NVMCSample", 31))
+        nmp = fsz && complex_mode ? 3 : 1
+        settings = [("NSplitSize", 4), ("NSROptItrStep", 3), ("NSROptItrSmp", 1),
+                    ("NVMCSample", 31), ("NMPTrans", fsz ? -nmp : nmp),
+                    ("NStore", Int(!(fsz && complex_mode)))]
+        if !fsz
+            push!(settings, ("NSPGaussLeg", complex_mode ? 8 : 1))
+            text = replace(text, r"DSROptRedCut +\S+" => "DSROptRedCut 1e-3",
+                           r"DSROptStepDt +\S+" => "DSROptStepDt 0.03")
+        end
+        for (key, value) in settings
             text = replace(text, Regex("(?m)^$key[ \\t]+\\S+") => "$key $value")
         end
         write(para, text)
-        orbital = joinpath(input, "orbitalidx.def")
-        write(orbital, replace(read(orbital, String), r"(?m)^ComplexType\s+\d+" =>
-                              "ComplexType $(Int(complex_mode))"))
-        for (file, key, count) in (("qptransidx.def", "NQPTrans", 1),
+        for file in (fsz ? ("orbitalidx.def", "orbitalidxpara.def") : ("orbitalidx.def",))
+            orbital = joinpath(input, file)
+            write(orbital, replace(read(orbital, String), r"(?m)^ComplexType\s+\d+" =>
+                                  "ComplexType $(Int(complex_mode))"))
+        end
+        for (file, key, count) in (("qptransidx.def", "NQPTrans", nmp),
                                    ("qpopttrans.def", "NQPOptTrans", 2))
             open(joinpath(input, file), "w") do io
                 println(io, "====\n$key $count\n====\n====\n====\n0 1.0")
                 count == 2 && println(io, "1 0.35")
+                count == 3 && println(io, "1 0.4\n2 0.1")
                 for q in 0:count-1, site in 0:5
-                    println(io, "$q $site $(mod(site+q, 6)) 1")
+                    phase = count == 3 && site+q >= 6 ? -1 : 1
+                    println(io, "$q $site $(mod(site+q, 6)) $phase")
                 end
             end
         end
         output_dir = joinpath(dir, "out")
-        mode = complex_mode ? :cmp : :real
+        mode = fsz ? :fsz : (complex_mode ? :cmp : :real)
+        # C v1.5.0 energies, updated second translation weight and restart energy.
+        expected, weight, energy = if fsz && complex_mode
+            ([6.590630352674381, 5.774483503868763, 4.895811287990066],
+             0.35441322683686666, 4.687240319372022 - 0.05598072380056151im)
+        elseif fsz
+            ([4.824280205607898, 5.508394200480105, 4.300378418089016],
+             0.3360983228990091, 4.511817720822753)
+        elseif complex_mode
+            ([8.09671263103661, 5.806275910458194, 3.444617799528489],
+             0.37707891732764487, 0.9085775519419831 + 0.24370784923466451im)
+        else
+            ([7.226734987257881, 3.921536601736008, -0.22378683230804683],
+             0.3657864835648336, 1.8674772351973559)
+        end
         opt = run_para_opt_from_namelist(list; nsteps=3, mode, initial_def=:none, output_dir, opt_trans=true)
         @test opt.status == 0
         initial = joinpath(output_dir, "zqp_opt.dat")
         checkpoint = MPI.bcast(rank == 0 ? read(initial) : nothing, 0, MPI.COMM_WORLD)
         if rank == 0
             energies = [parse(Float64, first(split(row))) for row in readlines(joinpath(output_dir, "zvo_out.dat"))]
-            expected = complex_mode ?
-                [8.09671263103661, 5.806275910458194, 3.444617799528489] :
-                [7.226734987257881, 3.921536601736008, -0.22378683230804683]
             @test energies ≈ expected atol=1e-8
             values = parse.(Float64, split(String(checkpoint)))
-            @test length(values) == 69
-            @test values[end-2] ≈ (complex_mode ? 0.37707891732764487 : 0.3657864835648336) atol=1e-8
+            @test length(values) == (fsz ? 273 : 69)
+            @test values[end-2] ≈ weight atol=1e-8
         else
             write(initial, checkpoint)
         end
@@ -146,8 +170,51 @@ function compare_split_opttrans(complex_mode, rank)
         @test phys.status == 0
         if rank == 0
             values = parse.(Float64, split(read(joinpath(output_dir, "zvo_out_001.dat"), String)))
-            @test values[1] ≈ (complex_mode ? 0.9085775519419831 : 1.8674772351973559) atol=1e-8
-            @test values[2] ≈ (complex_mode ? 0.24370784923466451 : 0.0) atol=1e-8
+            @test complex(values[1], values[2]) ≈ energy atol=1e-8
+        end
+        if !fsz && !complex_mode
+            write(para, replace(read(para, String), r"(?m)^NLanczosMode\s+0" =>
+                                "NLanczosMode 2\nNLanczosSupportMode 1"))
+            ls = run_phys_cal_from_namelist(list; opt_para=initial, mode, output_dir, opt_trans=true)
+            @test ls.status == 0
+            if rank == 0
+                row = read(joinpath(output_dir, "zvo_ls_out_001.dat"), String)
+                @test parse.(Float64, split(row)) ≈
+                      [-3.4397130511722973, 0.9095255697195634, -0.11461501959908223] atol=1e-8
+            end
+        end
+    end
+end
+
+# C v1.5.0, Hubbard chain with spin-flip hopping. Check repeated bins,
+# empty rank slices and the support statistics of two independent chains.
+function compare_split_fsz_lanczos(rank, split_size, samples, energies)
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "..", "integration", "reference", "hubbard_chain_fsz", "inputs"), input)
+        para = joinpath(input, "modpara.def")
+        text = read(para, String)
+        for (key, value) in (("NLanczosMode", 1), ("NVMCCalMode", 1), ("NSplitSize", split_size),
+                             ("NVMCSample", samples), ("NDataQtySmp", length(energies)))
+            text = replace(text, Regex("(?m)^$key[ \\t]+\\S+") => "$key $value")
+        end
+        write(para, text * "\nNLanczosSupportMode 1\n")
+        output_dir = joinpath(dir, "native")
+        result = run_phys_cal_from_namelist(joinpath(input, "namelist.def");
+            mode=:fsz, opt_para=joinpath(input, "initial.def"), output_dir)
+        @test result.status == 0
+        rank == 0 || return
+        for (bin, expected) in enumerate(energies)
+            suffix = lpad(string(bin), 3, '0') * ".dat"
+            energy = read(joinpath(output_dir, "zvo_ls_out_" * suffix), String)
+            @test parse(Float64, first(split(energy))) ≈ expected atol=1e-8
+            support = last(readlines(joinpath(output_dir, "zvo_ls_support_" * suffix)))
+            fields = parse.(Float64, split(support))
+            @test fields[1] == samples * (4 ÷ split_size)
+            if split_size == 2
+                @test fields[2] == 16
+                @test fields[12] ≈ 0.1613790354784061 atol=1e-8
+            end
         end
     end
 end
@@ -156,9 +223,16 @@ MPI.Init()
 try
     rank = MPI.Comm_rank(MPI.COMM_WORLD)
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
+    @testset "FSZ split Lanczos" begin
+        compare_split_fsz_lanczos(rank, 4, 31, [-3.989670398289592, -3.967935518508868])
+        compare_split_fsz_lanczos(rank, 4, 2, [-4.592756456640235])
+        compare_split_fsz_lanczos(rank, 2, 101, [-3.993012826199995])
+    end
     @testset "OptTrans split SR and restart" begin
         compare_split_opttrans(false, rank)
         compare_split_opttrans(true, rank)
+        compare_split_opttrans(false, rank; fsz=true)
+        compare_split_opttrans(true, rank; fsz=true)
     end
     @testset "FSZ split with an empty projection slice" begin
         compare_split_fsz(true, rank)

@@ -26,10 +26,10 @@
 
 - **MPI parallelisation** — physical measurement supports multi-rank execution
   through MPI.jl-compatible launchers. `NSplitSize > 1` is supported for
-  sz-conserved normal-Green PhysCal runs (`NLanczosMode = 0`), including
-  multiple OptTrans sectors. FSZ supports translation splitting with
-  `NSPGaussLeg = 1` and a single OptTrans sector. Multiple OptTrans sectors
-  with Lanczos require `NSplitSize = 1`.
+  spin-conserving and FSZ Green measurements with multiple OptTrans sectors.
+  Spin-conserving Lanczos can also split OptTrans sectors. For FSZ first-step
+  Lanczos, each MPI group shares a single sample sequence and splits the
+  measurement work. That mode requires OptTrans off.
   The CI MPI smoke gate covers rank0 Green output, reduce-to-root paths, and
   the same-chain-count `NSplitSize = 1` vs `NSplitSize = 2` self-consistency
   path, but it is not a site performance benchmark.
@@ -50,9 +50,7 @@ For published physics results, the recommended path in this release is:
    can be run via
    [`run_phys_cal_from_namelist`](../../MVMCOptimizers.jl/src/run_phys_cal_from_namelist.jl).
    `NLanczosMode = 1/2` also writes Full-Lanczos files on the sz-conserved
-   `NSplitSize = 1` path with C-reference gates. Still fall back to C-mVMC for
-   Backflow, FSZ/general-orbital Lanczos, or Lanczos PhysCal runs that need
-   `NSplitSize > 1`.
+   `NSplitSize = 1` path with C-reference gates. MPI coverage is described above.
 
 The output formats of `zqp_opt.dat` are byte-compatible (same column
 layout), so the hand-off requires no conversion script.

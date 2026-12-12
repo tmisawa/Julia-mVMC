@@ -226,14 +226,6 @@ end
     @test isempty(readdir(outdir))
 end
 
-@testset "v0.5 failure mode: NSplitSize > 1 with FSZ OptTrans rejects before MPI.Init" begin
-    outdir = mktempdir()
-    out = read(`$(mpiexec()) -n 2 $(Base.julia_cmd()) --project=$project $failure_worker nsplit_opttrans $outdir`,
-               String)
-    @test count("failure-mode worker: nsplit_opttrans expected rejection ok", out) == 2
-    @test isempty(readdir(outdir))
-end
-
 @testset "v0.5 failure mode: NSplitSize > 1 with FSZ spin projection rejects before MPI.Init" begin
     outdir = mktempdir()
     out = read(`$(mpiexec()) -n 2 $(Base.julia_cmd()) --project=$project $failure_worker nsplit_fsz_projection $outdir`,

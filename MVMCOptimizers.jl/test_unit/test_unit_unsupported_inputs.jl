@@ -86,7 +86,7 @@ end
               nothing
     end
 
-    @testset "NSplitSize > 1 supports OptTrans in spin-conserving direct SR" begin
+    @testset "NSplitSize > 1 supports OptTrans in direct SR and FSZ" begin
         data = ExpertModeData()
         data.modpara.nsplit_size = 2
         data.modpara.nsp_gauss_leg = 1
@@ -97,12 +97,8 @@ end
         @test MVMCOptimizers.validate_supported_para_opt_data(data) === nothing
 
         data.i_flg_orbital_general = 1
-        threw, msg = capture_error_message(
-            () -> MVMCOptimizers.validate_supported_para_opt_data(data),
-        )
-        @test threw
-        @test occursin("NSplitSize > 1 with NQPOptTrans > 1", msg)
-        @test occursin("OptTrans", msg)
+        @test MVMCOptimizers.validate_supported_para_opt_data(data) === nothing
+        @test MVMCOptimizers.validate_supported_phys_cal_data(data) === nothing
     end
 
     @testset "NSplitSize > 1 supports OptTrans in spin-conserving Green measurements" begin
@@ -124,14 +120,10 @@ end
         data.qp_opt_trans = [[0], [0]]
         @test MVMCOptimizers.validate_supported_phys_cal_data(data) === nothing
 
-        data.modpara.lanczos_mode = 1
-        threw, msg = capture_error_message(
-            () -> MVMCOptimizers.validate_supported_phys_cal_data(data),
-        )
-        @test threw
-        @test occursin("NSplitSize > 1 with NQPOptTrans > 1", msg)
-        @test occursin("PhysCal", msg)
-        @test occursin("OptTrans", msg)
+        for mode in (1, 2)
+            data.modpara.lanczos_mode = mode
+            @test MVMCOptimizers.validate_supported_phys_cal_data(data) === nothing
+        end
     end
 
     @testset "NSplitSize > 1 rejects unsupported PhysCal split scopes" begin
@@ -214,7 +206,15 @@ end
         @test occursin("NSplitSize > 1 with SR-CG", msg)
 
         phys_data = ExpertModeData()
+        phys_data.modpara.vmc_calc_mode = 1
         phys_data.modpara.nsplit_size = 3
+        for cg in (1, 2)
+            phys_data.modpara.nsrcg = cg
+            threw, msg = capture_error_message(() -> vmc_phys_cal!(phys_data))
+            @test threw
+            @test occursin("NSplitSize > 1 with SR-CG", msg)
+        end
+        phys_data.modpara.nsrcg = 0
         phys_data.modpara.nsp_gauss_leg = 2
         phys_data.i_flg_orbital_general = 1
         threw, msg = capture_error_message(() -> vmc_phys_cal!(phys_data))

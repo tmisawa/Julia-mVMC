@@ -34,16 +34,15 @@ support されています。gate は次を比較します。
 
 ## MPI PhysCal
 
-スピン保存系の通常測定では、複数の OptTrans を含む射影成分も分割できます。
-`NSplitSize > 1` は sz-conserved normal-Green run (`NLanczosMode = 0`) で
-support されています。MPI smoke gate は rank0 Green output、reduce-to-root path、
+スピン保存系と一般軌道の通常測定、スピン保存系の Lanczos では複数の OptTrans を
+含む射影成分も分割できる。一般軌道の第 1 ステップの Lanczos では、各グループが
+同じ連鎖のサンプルを分担して測定する。MPI smoke gate は rank0 Green output、reduce-to-root path、
 同じ chain count での `NSplitSize = 1` と `NSplitSize = 2` の self-consistency を確認します。
 
 ## 制限
 
 次の組み合わせには対応していません。
 
-- FSZ での MPI 分割とスピン射影または Lanczos の併用。
-- 複数の OptTrans を使う FSZ または Lanczos の MPI 分割。
+- 一般軌道の Lanczos とスピン射影または OptTrans の併用。
 
 未対応の組合せは、静かに output を出すのではなく error になります。
