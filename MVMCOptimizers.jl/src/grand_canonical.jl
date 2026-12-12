@@ -143,7 +143,7 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
         end
         if n == 0
             amplitude += weights[q]
-        elseif _ordinary_zsktf2_c_order!(matrix, cache.pivots) == 0
+        elseif _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix)
             amplitude += weights[q]*utu2pfa(n, matrix, n, cache.pivots)
         end
     end

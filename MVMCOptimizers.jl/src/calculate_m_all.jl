@@ -20,6 +20,21 @@ include("ordinary_real_inverse.jl")
 include("ordinary_complex_inverse.jl")
 include("ordinary_complex_factor.jl")
 
+# mVMC 1.5.0 matrix.c (#188). Full factorization also tests the links
+# *between* 2x2 pairs. A zero link need not make the matrix singular.
+# INFO reports only the first zero, so check every pivot used by utu2pfa.
+@inline function _full_skew_usable(info, A)
+    info == 0 && return true
+    info < 0 && return false
+    n = size(A, 1)
+    n > 0 && iseven(n) && size(A, 2) == n || return false
+    @inbounds for i in 1:2:n-1
+        pivot = A[i, i+1]
+        isfinite(pivot) && !iszero(pivot) || return false
+    end
+    return true
+end
+
 """
     calculate_m_all_child_fcmp!(
         ele_idx::Vector{Int},
@@ -102,25 +117,19 @@ function calculate_m_all_child_fcmp!(
         @error "SlaterElm is too short for selected sites" max_linear length(slater_elm)
         return 2
     end
-    max_abs2 = 0.0
     @inbounds for msi in 1:n_size
         offset = Int(iwork[msi]) * n_site2
         for msj in 1:n_size
             value = -slater_elm[offset+Int(iwork[msj])+1]
             inv_m[msj,msi] = value
-            max_abs2 = max(max_abs2, abs2(value))
         end
     end
 
-    max_abs2 < 1e-14 ^ 2 && return 2
-
     # LTL decomposition (upper triangular)
-    # M_ZSKTRF("U", "P", &n, invM, &lda, iwork, bufM, &nsq, &info)
+    # M_ZSKTRF("U", "N", &n, invM, &lda, iwork, bufM, &nsq, &info)
     # Ordinary C upper/normal factor: IZAMAX, native quotient and ZSKR2 order.
     info = _ordinary_zsktf2_c_order!(inv_m, iwork)
-    if info != 0
-        return info
-    end
+    _full_skew_usable(info, inv_m) || return info
 
     # Calculate Pfaffian using utu2pfa from LTL-decomposed matrix
     # This avoids copying the original matrix and is more efficient
@@ -128,11 +137,11 @@ function calculate_m_all_child_fcmp!(
     pfaff = utu2pfa(n_size, inv_m, n_size, iwork)
 
     # Check if Pfaffian is finite
-    if !isfinite(real(pfaff)) || !isfinite(imag(pfaff))
+    if !(info == 0 ? isfinite(real(pfaff) + imag(pfaff)) : isfinite(pfaff))
         return 1  # Error: non-finite Pfaffian
     end
 
-    pf_m[] = pfaff
+    info == 0 && (pf_m[] = pfaff)
 
     # Calculate inverse matrix using utu2inv! on the LTL-decomposed matrix
     # C++: utu2inv(n, invM, lda, iPiv, vT, bufM, lda)
@@ -153,6 +162,10 @@ function calculate_m_all_child_fcmp!(
     # 4. To match C's behavior, we need to apply the sign flip here
     # Use rmul! for efficient BLAS-based scaling
     rmul!(inv_m, -1.0)
+    if info > 0
+        all(isfinite, inv_m) || return 1
+        pf_m[] = pfaff
+    end
 
     # Debug: Print first few elements of inv_m after M_ZSCAL
     # Disabled for now as it causes issues with output
@@ -526,9 +539,7 @@ function calculate_m_all_child_real!(
     # M_DSKTRF("U", "N", &n, invM, &lda, iwork, bufM, &nsq, &info)
     # Private scalar DSKTF2 preserves the C rank-2 operation order.
     info = _ordinary_dsktf2_c_order!(inv_m, iwork)
-    if info != 0
-        return info
-    end
+    _full_skew_usable(info, inv_m) || return info
 
     # Calculate Pfaffian using utu2pfa from LTL-decomposed matrix
     pfaff = utu2pfa(n_size, inv_m, n_size, iwork)
@@ -538,7 +549,7 @@ function calculate_m_all_child_real!(
         return 1  # Error: non-finite Pfaffian
     end
 
-    pf_m[] = pfaff
+    info == 0 && (pf_m[] = pfaff)
 
     # Calculate inverse matrix using utu2inv! on the LTL-decomposed matrix
     _ordinary_utu2inv_real_c_order!(n_size, inv_m, n_size, iwork, v_t, m_work, n_size)
@@ -547,6 +558,10 @@ function calculate_m_all_child_real!(
     # InvM -> InvM' = -InvM
     # Use rmul! for efficient BLAS-based scaling
     rmul!(inv_m, -1.0)
+    if info > 0
+        all(isfinite, inv_m) || return 1
+        pf_m[] = pfaff
+    end
 
     return 0
 end

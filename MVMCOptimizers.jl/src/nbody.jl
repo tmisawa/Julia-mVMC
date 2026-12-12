@@ -131,7 +131,7 @@ function _full_pfaffians!(pf::Vector{T}, mat, slater, piv, idx, sites, full_indi
             end
         end
         # A singular projection component contributes zero to the sum.
-        pf[q] = factor!(mat, piv) == 0 ? utu2pfa(n, mat, n, piv) : zero(T)
+        pf[q] = _full_skew_usable(factor!(mat, piv), mat) ? utu2pfa(n, mat, n, piv) : zero(T)
     end
     return pf
 end
