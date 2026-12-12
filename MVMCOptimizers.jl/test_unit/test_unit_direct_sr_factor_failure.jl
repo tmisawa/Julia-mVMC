@@ -87,7 +87,7 @@ end
         cp(fixture, input)
         modpara = joinpath(input, "modpara.def")
         write(modpara, replace(read(modpara, String), r"DSROptStaDel +\S+" => "DSROptStaDel -2.0"))
-        result = @test_logs (:error, r"Stochastic optimization error: info=1 at step=0") min_level=Base.CoreLogging.Error run_para_opt_from_namelist(
+        result = @test_logs (:error, r"StcOpt info=1 step=0") min_level=Base.CoreLogging.Error run_para_opt_from_namelist(
             joinpath(input, "namelist.def"); mode=:real, nsteps=2, nsmp=1,
             output_dir=joinpath(dir, "out"),
         )

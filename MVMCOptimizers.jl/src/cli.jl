@@ -11,7 +11,7 @@ Usage: vmc.jl [-b] [-o] [-F interval] [-e | -m N dirs | -s] input [initial.def]
   -e   read an Expert namelist (default)
   -s   generate the namelist with vmcdry.out, then run the Julia solver
   -m   divide MPI ranks among N directories
-  -o   use OptTrans weights specified by the namelist (enabled by default)
+  -o   use OptTrans weights specified by the namelist
   -b   write binary parameter records
   -F   maximum steps between flushes (Julia closes the files every step)
   -v, --version   print compatibility version and source revision"""
@@ -19,6 +19,7 @@ Usage: vmc.jl [-b] [-o] [-F interval] [-e | -m N dirs | -s] input [initial.def]
 function options(args)
     count = nothing
     binary = false
+    opt_trans = false
     standard = false
     i = 1
     while i <= length(args) && startswith(args[i], "-")
@@ -37,7 +38,7 @@ function options(args)
             i <= length(args) && parse(Cint, args[i]; base=10) >= 1 ||
                 error("Expected -F with a positive interval")
         elseif option == "-o"
-            # OptTrans is activated by its definition in Julia.
+            opt_trans = true
         elseif option == "-b"
             binary = true
         elseif option == "--"
@@ -60,7 +61,7 @@ function options(args)
         MPI.Barrier(MPI.COMM_WORLD)
         list = "namelist.def"
     end
-    return (; count, binary, dirs=isnothing(count) ? nothing : args[i],
+    return (; count, binary, opt_trans, dirs=isnothing(count) ? nothing : args[i],
             list, initial=get(args,first_input+1,nothing))
 end
 
@@ -101,7 +102,7 @@ function run_job(opt, group)
     output_dir = isempty(p.output_dir) ? "output" : p.output_dir
     mode = any(x -> first(x) in ("OrbitalGeneral", "OrbitalParallel"), files) ? :fsz : :real
     # Solver dispatch uses the flags read from the orbital and RBM definitions.
-    args = (; mode, output_dir, binary_output=opt.binary, _group=group)
+    args = (; mode, output_dir, binary_output=opt.binary, opt_trans=opt.opt_trans, _group=group)
     root = MPI.Comm_rank(isnothing(group) ? MPI.COMM_WORLD : group) == 0
     if root && mode != :fsz && any(x -> first(x) == "BF", files)
         println("BackFlow non-FSZ path: Julia canonical sampling")
@@ -111,17 +112,19 @@ function run_job(opt, group)
     elseif p.vmc_calc_mode == 0
         job = run_para_opt_from_namelist(opt.list; nsteps=p.nsr_opt_itr_step,
                                          initial_def=opt.initial, args...)
-        if root && iszero(job.status)
+        if root
             for table in (opt.binary ? ("out",) : ("out", "var"))
                 prefix = joinpath(output_dir, p.c_data_file_head * "_" * table)
                 suffix = @sprintf("_%03d.dat", p.n_data_idx_start)
+                # A failed SR solve can still have pre-update measurements.
+                !iszero(job.status) && !isfile(prefix * ".dat") && continue
                 mv(prefix * ".dat", prefix * suffix; force=true)
             end
         end
     else
         error("Expected NVMCCalMode 0 or 1")
     end
-    iszero(job.status) || error("Solver failed with status $(job.status)")
+    return job.status
 end
 
 function main(args)
@@ -140,11 +143,14 @@ function main(args)
         return
     end
     MPI.Init()
-    try
+    world_rank = MPI.Comm_rank(MPI.COMM_WORLD)
+    failed = try
         opt = options(args)
         group = isnothing(opt.count) ? nothing : split_jobs(opt.count, opt.dirs)
-        run_job(opt, group)
-        MPI.Barrier(MPI.COMM_WORLD)
+        status = run_job(opt, group)
+        # A solver status is collective within the group. Let the other
+        # MultiDef groups finish and write their own checkpoints (#216).
+        MPI.Allreduce(Int(!iszero(status)), max, MPI.COMM_WORLD)
     catch err
         println(stderr, "Rank ", MPI.Comm_rank(MPI.COMM_WORLD), " in ", pwd(), ": ",
                 sprint(showerror, err))
@@ -153,6 +159,9 @@ function main(args)
         MPI.Abort(MPI.COMM_WORLD, 1)
     end
     MPI.Finalize()
+    # As in vmcmain.c, a single nonzero exit avoids Open MPI launcher hangs.
+    world_rank == 0 && !iszero(failed) && exit(1)
+    return nothing
 end
 
 # The command accepts Julia strings and optional file names. Cache both
@@ -160,7 +169,7 @@ end
 if ccall(:jl_generating_output, Cint, ()) != 0
     precompile(main, (Vector{String},))
     for initial in (String, Nothing)
-        args = NamedTuple{(:count,:binary,:dirs,:list,:initial),Tuple{Nothing,Bool,Nothing,String,initial}}
+        args = NamedTuple{(:count,:binary,:opt_trans,:dirs,:list,:initial),Tuple{Nothing,Bool,Bool,Nothing,String,initial}}
         precompile(run_job, (args, Nothing))
     end
 end

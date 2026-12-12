@@ -40,3 +40,46 @@ using Test
         end
     end
 end
+
+@testset "MultiDef waits for successful groups after SR failure (mVMC #216)" begin
+    root = normpath(joinpath(@__DIR__, "..", ".."))
+    cli = joinpath(root, "tool", "vmc.jl")
+    mktempdir() do dir
+        source = joinpath(root, "test", "integration", "reference",
+                          "hubbard_chain_real", "inputs")
+        for name in ("good", "bad")
+            cp(source, joinpath(dir, name))
+            params = joinpath(dir, name, "modpara.def")
+            text = replace(read(params, String),
+                           r"NSROptItrStep +\d+" => "NSROptItrStep 4",
+                           r"NSROptItrSmp +\d+" => "NSROptItrSmp 1")
+            if name == "bad"
+                # The negative shift makes the first Cholesky pivot negative.
+                text = replace(text, r"DSROptStaDel +\S+" => "DSROptStaDel -2.0")
+            end
+            write(params, text)
+        end
+        previous = joinpath(dir, "bad", "output", "zqp_opt.dat")
+        mkpath(dirname(previous))
+        write(previous, "previous checkpoint")
+        write(joinpath(dir, "dirs"), "good\nbad\n")
+        # World rank zero runs the good group. After MPI finalization only
+        # that process should return the failure from the other group.
+        worker = joinpath(dir, "worker.jl")
+        write(worker, """
+            atexit(code -> write("rank-status", string(code)))
+            include($(repr(cli)))
+            """)
+        cmd = `$(mpiexec()) -n 2 $(Base.julia_cmd()) -t1 --project=$root $worker -m 2 dirs namelist.def`
+        errors = joinpath(dir, "errors")
+        @test !success(pipeline(Cmd(cmd; dir); stdout=devnull, stderr=errors))
+        @test occursin("StcOpt info=1 step=0", read(errors, String))
+        @test read(joinpath(dir, "good", "rank-status"), String) == "1"
+        @test read(joinpath(dir, "bad", "rank-status"), String) == "0"
+        @test read(previous, String) == "previous checkpoint"
+        @test isfile(joinpath(dir, "good", "output", "zqp_opt.dat"))
+        for (name, count) in (("good", 4), ("bad", 1))
+            @test countlines(joinpath(dir, name, "output", "zvo_out_001.dat")) == count
+        end
+    end
+end
