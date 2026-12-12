@@ -147,31 +147,13 @@ are treated as C-compatible.
 
 ## Not supported in this release
 
-- **BackFlow** correlation factor (`vmc_bf_*` entry points raise an error
-  in this release; inputs that activate Back Flow are not supported).
-- **OptTrans-derived QP splitting** (`NSplitSize > 1` with
-  `NQPOptTrans > 1` or active `OptTrans` raises an unsupported-feature error).
-  Direct-SR `VMCParaOpt` sample splitting is supported for `NSplitSize >= 1`
-  when `NQPFull = 1` and for sz-conserved standard-projection `NQPFull > 1`
-  when `NQPOptTrans = 1` (`NSPGaussLeg > 1` and/or `NMPTrans > 1`). FSZ
-  standard-projection `NQPFull > 1` (`NSPGaussLeg > 1` or
-  `abs(NMPTrans) > 1`)
-  remains unsupported.
-- **PhysCal split outside normal sz-conserved Green** — `VMCPhysCal` supports
-  `NSplitSize > 1` for sz-conserved normal-Green runs (`NLanczosMode = 0`).
-  FSZ/general-orbital PhysCal split, PhysCal Lanczos split, and
-  OptTrans-derived QP sectors with split remain unsupported.
-- **C 1.4.0 reweighting** (`reweight = 1` raises an unsupported-feature error).
-  SR-CG (`NSRCG = 1`, DiagScale `NSRCG = 2`, `RescaleSmat`, `NSRCGFallback`,
-  `NSRCGAbortOnFail`) follows C mVMC 1.4.0 and is supported for serial and MPI `NSplitSize = 1` runs, but
-  remains unsupported with `NSplitSize > 1`.
-- **Full Lanczos split and FSZ/general-orbital Lanczos** — `VMCPhysCal`
-  supports `NLanczosMode = 1/2` output on the sz-conserved `NSplitSize = 1`
-  path. Lanczos with `NSplitSize > 1`, FSZ/general-orbital Lanczos, and
-  ParaOpt Lanczos (`NLanczosMode > 0`) remain unsupported. The implementation
-  uses conservative full-overlap recomputation for intermediate Lanczos
-  configurations, so it is a correctness-oriented path rather than a
-  performance-equivalent port of C's Pfaffian update kernels.
+- **MPI splitting restrictions** — multiple OptTrans sectors support
+  spin-conserving direct SR and normal Green measurements. Use
+  `NSplitSize = 1` for multiple OptTrans sectors with FSZ or Lanczos.
+  FSZ splitting requires `NSPGaussLeg = 1` and `NLanczosMode = 0`.
+- **SR-CG** requires `NSplitSize = 1`.
+- **Lanczos** measurements require `NVMCCalMode = 1`. FSZ supports
+  first-step energy measurements with transfer and diagonal terms only.
 - **`InterAllTerm` full spin metadata** — when `interall.def` omits
   per-term spin info, defaults are substituted (see
   `src/vmc_main_cal.jl`).

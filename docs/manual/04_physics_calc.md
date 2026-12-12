@@ -24,17 +24,12 @@
 
 ## Known limitations
 
-- **Backflow correlation factor** — the `vmc_bf_*` entry points raise
-  an error in this release. Inputs that activate Back Flow (`n_proj_bf > 0`, i.e.
-  any `BackFlow*` keyword in `namelist.def`) are not supported; remove
-  those keywords or fall back to the C reference at
-  <https://github.com/issp-center-dev/mVMC>.
 - **MPI parallelisation** — physical measurement supports multi-rank execution
   through MPI.jl-compatible launchers. `NSplitSize > 1` is supported for
   sz-conserved normal-Green PhysCal runs (`NLanczosMode = 0`), including
-  standard-projection `NQPFull > 1` when `NQPOptTrans = 1`. FSZ/general-orbital
-  PhysCal split, PhysCal Lanczos split, and OptTrans-derived QP sectors with
-  split remain rejected at runtime.
+  multiple OptTrans sectors. FSZ supports translation splitting with
+  `NSPGaussLeg = 1` and a single OptTrans sector. Multiple OptTrans sectors
+  with Lanczos require `NSplitSize = 1`.
   The CI MPI smoke gate covers rank0 Green output, reduce-to-root paths, and
   the same-chain-count `NSplitSize = 1` vs `NSplitSize = 2` self-consistency
   path, but it is not a site performance benchmark.

@@ -99,11 +99,8 @@ policy は conservative です。
 - selected inner-loop threading は `JULIA_MVMC_INNER_THREADS=1` で opt-in。
 - PfaPack QP-level threading は debug / benchmark triage mode のまま。
 
-## v0.5.0 で未対応のもの
+## MPI の制限
 
-- BackFlow;
 - `NSplitSize > 1` with SR-CG;
-- `reweight = 1` (C 1.4.0 reweighting);
-- FSZ/general-orbital PhysCal split;
-- FSZ/general-orbital Lanczos;
-- OptTrans-derived QP sector with split.
+- FSZ での MPI 分割とスピン射影または Lanczos の併用。
+- 複数の OptTrans を使う FSZ または Lanczos の MPI 分割。

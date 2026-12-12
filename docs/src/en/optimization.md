@@ -48,11 +48,10 @@ A broader C ctest-equivalent gate covers supported standard fixtures and
 
 ## MPI scope
 
-v0.5.0 supports sample-parallel MPI for:
+Sample-parallel MPI supports:
 
 - direct SR (`NSRCG = 0`) with `NSplitSize >= 1` and `NQPFull = 1`;
-- direct SR with sz-conserved standard projection `NQPFull > 1` when
-  `NQPOptTrans = 1`;
+- spin-conserving direct SR with multiple projections, including OptTrans;
 - standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`.
 
 Smoke gates cover rank0-only output, comm0 reductions, direct-SR
@@ -65,9 +64,7 @@ The following combinations are intentionally rejected in this release:
 
 - `NSplitSize > 1` with SR-CG;
 - `RescaleSmat != 0` without `NSRCG = 1`, and SR-CG with `DSROptStepDt < 0` (C 1.4.0);
-- `reweight = 1`;
-- `NSplitSize > 1` with OptTrans-derived QP sectors;
-- FSZ standard projection with `NQPFull > 1`.
+- FSZ with `NSplitSize > 1` and spin projection or multiple OptTrans sectors.
 
 These rejections avoid silently mixing unsupported stochastic or MPI semantics
 with C-compatible paths.

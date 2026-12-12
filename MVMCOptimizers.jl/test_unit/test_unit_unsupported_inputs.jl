@@ -86,7 +86,7 @@ end
               nothing
     end
 
-    @testset "NSplitSize > 1 rejects OptTrans-derived NQPFull > 1" begin
+    @testset "NSplitSize > 1 supports OptTrans in spin-conserving direct SR" begin
         data = ExpertModeData()
         data.modpara.nsplit_size = 2
         data.modpara.nsp_gauss_leg = 1
@@ -94,7 +94,9 @@ end
         data.n_qp_opt_trans = 2
         data.opt_trans = ComplexF64[1.0 + 0.0im, 0.5 + 0.0im]
         data.qp_opt_trans = [[0], [0]]
+        @test MVMCOptimizers.validate_supported_para_opt_data(data) === nothing
 
+        data.i_flg_orbital_general = 1
         threw, msg = capture_error_message(
             () -> MVMCOptimizers.validate_supported_para_opt_data(data),
         )
@@ -103,7 +105,7 @@ end
         @test occursin("OptTrans", msg)
     end
 
-    @testset "NSplitSize > 1 rejects OptTrans-derived PhysCal split" begin
+    @testset "NSplitSize > 1 supports OptTrans in spin-conserving Green measurements" begin
         trivial = ExpertModeData()
         trivial.modpara.nsplit_size = 2
         trivial.modpara.lanczos_mode = 0
@@ -120,7 +122,9 @@ end
         data.n_qp_opt_trans = 2
         data.opt_trans = ComplexF64[1.0 + 0.0im, 0.5 + 0.0im]
         data.qp_opt_trans = [[0], [0]]
+        @test MVMCOptimizers.validate_supported_phys_cal_data(data) === nothing
 
+        data.modpara.lanczos_mode = 1
         threw, msg = capture_error_message(
             () -> MVMCOptimizers.validate_supported_phys_cal_data(data),
         )
