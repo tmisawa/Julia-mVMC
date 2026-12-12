@@ -242,6 +242,11 @@ end
     @test isempty(readdir(outdir))
 end
 
+@testset "mVMC 1.5.0 direct SR with stored derivatives and split chains" begin
+    script = joinpath(@__DIR__, "mpi_direct_sr_150.jl")
+    @test success(`$(mpiexec()) -n 4 $(Base.julia_cmd()) --project=$project $script`)
+end
+
 @testset "v0.5 NSplitSize/NStore direct-SR self-consistency" begin
     cases = (
         (fixture = "hubbard_chain_real", mode = "real"),
@@ -402,3 +407,4 @@ end
     script = joinpath(@__DIR__, "mpi_lanczos2_smoke.jl")
     @test success(`$(mpiexec()) -n 2 $(Base.julia_cmd()) --project=$project $script`)
 end
+include("test_multidef.jl")

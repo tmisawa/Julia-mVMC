@@ -46,6 +46,7 @@ function init_parameter!(data::ExpertModeData; rng::AbstractRNG = SFMT19937RNG()
     for term in data.jastrow_terms
         term.value = ComplexF64(0.0)
     end
+    fill!(data.spinjastrow_params, 0)
     fill!(data.doublon_holon_2site_params, 0.0 + 0.0im)
     fill!(data.doublon_holon_4site_params, 0.0 + 0.0im)
 
@@ -84,8 +85,8 @@ function init_parameter!(data::ExpertModeData; rng::AbstractRNG = SFMT19937RNG()
             data.spin_rbm_phys_hidden_terms,
             data.general_rbm_phys_hidden_terms,
         )
-        rbm_section_sizes = [_rbm_section_nparam(terms) for terms in rbm_sections]
-        n_rbm = sum(rbm_section_sizes)
+        widths = rbm_section_sizes(data)
+        n_rbm = sum(widths)
         rbm_values = fill(ComplexF64(0.0), n_rbm)
 
         if !all_complex_flag
@@ -135,7 +136,7 @@ function init_parameter!(data::ExpertModeData; rng::AbstractRNG = SFMT19937RNG()
 
         # Scatter RBM values by (section_offset + local idx), matching C RBM layout.
         section_offset = 0
-        for (name, terms, n_section) in zip(RETAINED_RBM_FAMILIES, rbm_sections, rbm_section_sizes)
+        for (name, terms, n_section) in zip(RETAINED_RBM_FAMILIES, rbm_sections, widths)
             copyto!(retained_family!(data, name, n_section), 1, rbm_values, section_offset + 1, n_section)
             for term in terms
                 local_idx = term.idx

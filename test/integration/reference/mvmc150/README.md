@@ -117,3 +117,13 @@ initial.def. The transfer table includes on-site spin flips.
 
 The `rbm/mixed_*` tables use complex GeneralRBM parameters with real
 orbitals. The transformation and C comparison are in `mvmc150.jl`.
+
+The `twist/` tables are C 1.5.0 `zvo_twist_001.dat` results for 100 samples
+with two interleaved, spin-dependent twists. `test/integration/twist.jl`
+constructs the inputs from the real, complex, fixed- and variable-spin FSZ Hubbard chains and the
+grand-canonical APBC chain. Set `MVMC_150_BIN` to rerun C for comparison.
+
+The `spinjastrow/` files contain C 1.5.0 results for the Hubbard and
+Heisenberg inputs generated in `test/integration/spinjastrow.jl`.
+The test also compares the averaged projection parameters and their
+separate parameter file when `MVMC_150_BIN` is set.

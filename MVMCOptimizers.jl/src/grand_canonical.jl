@@ -435,6 +435,7 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
         )
         phys.phys_cis_ajs_ckt_alt_dc[k] += w*gc_green(cache, mask, amplitude, ops)
     end
+    accumulate_twist!(phys.phys_twist, d.twist, mask, w)
     for (k, t) in enumerate(d.nbody_g)
         phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, t)
     end

@@ -79,7 +79,7 @@ BLIS `a32257ee`, PFAPACK `ebaa11b7` は 1.3.0 と同じ pin) です。C-native f
 維持している deviation: real parameter の RBM は正しい RBM factor を保ちます
 (C 1.4.0 は reject、Julia-mVMC#59)。OptTrans flag と real mode の OptTrans derivative slot
 (#94, #55)。active parameter のない SR-CG step は no-op です (C 1.4.0 は abort し `r[0]` を
-範囲外で読みます)。1.4.0 の新機能 (twist, spin Jastrow) は未移植です。GPU path は変更なし (direct SR のみ)。
+範囲外で読みます)。CPU 版では Twist と SpinJastrow を使用できます。GPU path は変更なし (direct SR のみ)。
 
 ## Floating-point tolerances
 
@@ -102,7 +102,6 @@ policy は conservative です。
 ## v0.5.0 で未対応のもの
 
 - BackFlow;
-- spin Jastrow;
 - `NSplitSize > 1` with SR-CG;
 - `reweight = 1` (C 1.4.0 reweighting);
 - FSZ/general-orbital PhysCal split;

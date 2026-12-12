@@ -40,6 +40,8 @@ function validate_cuda_data(data)
     CPU.validate_supported_modpara(data.modpara)
     data.i_flg_orbital_general == 0 || throw(ArgumentError("CUDA requires sz-conserved orbitals"))
     !CPU.get_all_complex_flag(data) || throw(ArgumentError("CUDA runner requires real parameters"))
+    isempty(data.spinjastrow_params) || throw(ArgumentError("CUDA SpinJastrow is not supported"))
+    isempty(data.twist) || throw(ArgumentError("CUDA Twist is not supported"))
     !CPU.has_rbm_terms(data) || throw(ArgumentError("CUDA RBM is not supported"))
     isempty(data.doublon_holon_2site_params) && isempty(data.doublon_holon_4site_params) ||
         throw(ArgumentError("CUDA doublon-holon projection is not supported"))

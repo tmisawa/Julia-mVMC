@@ -262,3 +262,19 @@ end
         end
     end
 end
+
+@testset "Custom mVMC data and parameter file heads" begin
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "hubbard_chain_real", "inputs"), input)
+        para = joinpath(input, "modpara.def")
+        text = replace(read(para, String), "zvo" => "density", "zqp" => "restart")
+        output = joinpath(dir, "nested", "results")
+        write(para, text, "\nOutputDir $output\n")
+        result = run_para_opt_from_namelist(joinpath(input, "namelist.def"); mode=:real, nsteps=1, nsmp=1)
+        @test result.status == 0
+        @test result.zvo_first_n == strip.(readlines(joinpath(output, "density_out.dat")))
+        @test isfile(joinpath(output, "restart_opt.dat"))
+        @test !isfile(joinpath(output, "zvo_out.dat"))
+    end
+end

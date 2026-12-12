@@ -60,10 +60,10 @@ file に変換して利用します。
 対応 overlay には `InGutzwiller.def`, `InJastrow.def`, `InDH2.def`,
 `InDH4.def`, `InOrbital*.def`, `InOptTrans.def`, RBM layer overlay が含まれます。
 
-## 認識するが未実装の file
+## SpinJastrow と Twist
 
-`spinjastrow.def` は parser が認識しますが、sampling / optimization pipeline では
-未実装です。有効化された入力は reject されます。
+CPU 版では実数の `SpinJastrow` と初期値指定の `InSpinJastrow` を使用できます。
+ツイスト演算子の期待値を測るには `Lattice` と `Twist` を指定します。
 
 ## RNG seed rule
 

@@ -18,12 +18,10 @@ end
 
 function declared_parameter_families(data::ExpertModeData)
     layout = projection_layout(data)
-    rbm = map(RETAINED_RBM_FAMILIES) do name
-        terms = getfield(data, name)
-        name => (isempty(terms) ? 0 : maximum(t.idx for t in terms) + 1)
-    end
+    rbm = map(Pair, RETAINED_RBM_FAMILIES, rbm_section_sizes(data))
     return (
         :gutzwiller => layout.n_gutzwiller, :jastrow => layout.n_jastrow,
+        :spinjastrow => layout.n_spinjastrow,
         :dh2 => 6 * layout.n_dh2, :dh4 => 10 * layout.n_dh4,
         rbm..., :backflow => length(data.bf_params), :slater => count_orbital_parameters(data),
         :opttrans => count_opt_trans_parameters(data),
@@ -118,6 +116,7 @@ function gather_retained_parameters!(data::ExpertModeData)
         else
             source=name==:gutzwiller ? data.gutzwiller_terms :
                 name==:jastrow ? data.jastrow_terms :
+                name==:spinjastrow ? data.spinjastrow_params :
                 name==:dh2 ? data.doublon_holon_2site_params :
                 name==:dh4 ? data.doublon_holon_4site_params :
                 name==:backflow ? data.bf_params : data.opt_trans
@@ -139,6 +138,7 @@ function scatter_retained_parameters!(data::ExpertModeData)
         else
             target=name==:gutzwiller ? data.gutzwiller_terms :
                 name==:jastrow ? data.jastrow_terms :
+                name==:spinjastrow ? data.spinjastrow_params :
                 name==:dh2 ? data.doublon_holon_2site_params :
                 name==:dh4 ? data.doublon_holon_4site_params :
                 name==:backflow ? data.bf_params : data.opt_trans
@@ -153,6 +153,7 @@ function scatter_retained_parameters!(data::ExpertModeData)
 end
 
 const RETAINED_INPUT_FAMILIES = Dict(
+    "InSpinJastrow" => :spinjastrow,
     "InGutzwiller" => :gutzwiller, "InJastrow" => :jastrow,
     "InOrbital" => :slater, "InOrbitalAntiParallel" => :slater,
     "InOrbitalGeneral" => :slater,

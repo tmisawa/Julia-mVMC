@@ -782,3 +782,70 @@ end
     test_parse_opttrans_def()
     test_read_input_parameters_dh_overlays()
 end
+
+@testset "mVMC 1.5.0 RBM input counts and restart overlays" begin
+    M = MVMCExpertModeParsers
+    # Two tied parameters represented by three mappings. The restart
+    # supplies nonzero values before each indexed file is applied.
+    families = (
+        ("InChargeRBM_PhysLayer", :charge_rbm_phys_layer_terms, M.ChargeRBMPhysLayerTerm, (0,)),
+        ("InSpinRBM_PhysLayer", :spin_rbm_phys_layer_terms, M.SpinRBMPhysLayerTerm, (0,)),
+        ("InGeneralRBM_PhysLayer", :general_rbm_phys_layer_terms, M.GeneralRBMPhysLayerTerm, (0, 0)),
+        ("InChargeRBM_HiddenLayer", :charge_rbm_hidden_layer_terms, M.ChargeRBMHiddenLayerTerm, (0,)),
+        ("InSpinRBM_HiddenLayer", :spin_rbm_hidden_layer_terms, M.SpinRBMHiddenLayerTerm, (0,)),
+        ("InGeneralRBM_HiddenLayer", :general_rbm_hidden_layer_terms, M.GeneralRBMHiddenLayerTerm, (0,)),
+        ("InChargeRBM_PhysHidden", :charge_rbm_phys_hidden_terms, M.ChargeRBMPhysHiddenTerm, (0, 0)),
+        ("InSpinRBM_PhysHidden", :spin_rbm_phys_hidden_terms, M.SpinRBMPhysHiddenTerm, (0, 0)),
+        ("InGeneralRBM_PhysHidden", :general_rbm_phys_hidden_terms, M.GeneralRBMPhysHiddenTerm, (0, 0, 0)),
+    )
+    mktempdir() do dir
+        file = joinpath(dir, "overlay.def")
+        list = joinpath(dir, "namelist.def")
+        header(n) = "=====\nNParameter $n\n=====\n=====\n=====\n"
+        for (keyword, name, ctor, sites) in families
+            data = ExpertModeData()
+            terms = [ctor(sites..., 7.0 + 1im, true, idx) for idx in (0, 1, 0)]
+            setfield!(data, name, terms)
+            write(list, "$keyword overlay.def\n")
+            for (count, rows, reason) in (
+                (1, "0 1 0\n", "header count mismatch"),
+                (3, "0 1 0\n1 2 0\n2 3 0\n", "header count mismatch"),
+                (2, "0 1 0\n", "row count mismatch"),
+                (2, "0 1 0\n0 2 0\n", "duplicated index"),
+                (2, "0 1 0\n2 2 0\n", "out of range"),
+            )
+                write(file, header(count), rows)
+                @test_throws reason read_input_parameters!(data, list; strict=true)
+                @test all(t -> t.value == 7.0 + 1im, terms)
+            end
+            write(file, header(2), "1 0 0\n0 0.5 -0.25\n")
+            read_input_parameters!(data, list; strict=true)
+            @test [t.value for t in terms] == [0.5 - 0.25im, 0, 0.5 - 0.25im]
+            @test data.retained_parameters[name] == [0.5 - 0.25im, 0]
+        end
+    end
+end
+
+@testset "Unused trailing RBM parameters keep their restart slots" begin
+    M = MVMCExpertModeParsers
+    mktempdir() do dir
+        name = "GeneralRBM_PhysLayer"
+        model = joinpath(dir, "model.def")
+        write(model, "=====\nNRBM_PhysLayerIdx 2\nComplexType 1\n=====\n=====\n",
+              "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 1\n1 1\n")
+        data = ExpertModeData()
+        M.parse_file_by_type!(data, name, model)
+        M.apply_rbm_opt_flags_from_files!(data, [(name, "model.def")], dir)
+        @test M.count_rbm_parameters(data) == 2
+        @test all(data.optimization_flags[1:4])
+        list = joinpath(dir, "namelist.def")
+        write(list, "In$name overlay.def\n")
+        file = joinpath(dir, "overlay.def")
+        write(file, "=====\nNParameter 1\n=====\n=====\n=====\n0 1 0\n")
+        @test_throws "header count mismatch" read_input_parameters!(data, list; strict=true)
+        write(file, "=====\nNParameter 2\n=====\n=====\n=====\n0 1 0\n1 5 2\n")
+        read_input_parameters!(data, list; strict=true)
+        @test all(t -> t.value == 1, data.general_rbm_phys_layer_terms)
+        @test data.retained_parameters[:general_rbm_phys_layer_terms] == [1, 5 + 2im]
+    end
+end

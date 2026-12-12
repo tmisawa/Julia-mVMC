@@ -282,11 +282,17 @@ function validate_real_coefficients(data)
                 throw(ArgumentError("Real RBM does not support NExUpdatePath=2"))
         end
     end
+    all(isreal, data.spinjastrow_params) ||
+        throw(ArgumentError("SpinJastrow requires real parameters"))
     for (name, terms) in (("Gutzwiller", data.gutzwiller_terms), ("Jastrow", data.jastrow_terms))
         any(t -> t.is_complex || !isreal(t.value), terms) &&
             throw(ArgumentError("$name requires real parameters and ComplexType 0"))
     end
-    if !get_all_complex_flag(data)
+    # General-orbital BackFlow uses a complex local energy even with real
+    # parameters. Its Lanczos estimator still requires a real Hamiltonian.
+    complex_energy = !isempty(data.bf_params) && data.i_flg_orbital_general != 0 &&
+                     data.modpara.lanczos_mode == 0
+    if !get_all_complex_flag(data) && !complex_energy
         for (name, terms) in (("Trans", data.transfer_terms), ("InterAll", data.inter_all_terms))
             row = findfirst(t -> !isreal(t.value), terms)
             isnothing(row) || throw(ArgumentError("$name row $row has a complex coefficient for a real wave function"))

@@ -76,6 +76,12 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
         end
     end
 
+    # C appends a slash, the head, up to 64 suffix bytes and a terminating NUL.
+    dir = isempty(params.output_dir) ? "output" : params.output_dir
+    if ncodeunits(dir) + 1 + max(ncodeunits(params.c_data_file_head),
+                                  ncodeunits(params.c_para_file_head)) > D_FILENAME_MAX - 65
+        push!(context.errors, "OutputDir and file head exceed the 191-byte prefix limit")
+    end
     if params.nsplit_size > 1 && params.nsrcg != 0
         push!(context.errors, "NSplitSize > 1 with SR-CG requires NSRCG = 0")
     end
@@ -151,7 +157,7 @@ function parse_modpara_parameter!(
     elseif name == "NSROptItrSmp"
         params.nsr_opt_itr_smp = safe_parse_int(value, DEFAULT_NSR_OPT_ITR_SMP)
     elseif name == "NSROptFixSmp"
-        params.nsr_opt_fix_smp = safe_parse_int(value, 0)
+        params.nsr_opt_fix_smp = safe_parse_int(value, 1)
     elseif name == "NVMCWarmUp"
         params.nvmc_warmup = safe_parse_int(value, DEFAULT_NVMC_WARMUP)
     elseif key in ("nvmcinterval", "nvmcsample")
@@ -184,25 +190,25 @@ function parse_modpara_parameter!(
         params.nsplit_size >= 1 || error("NSplitSize must be positive")
 
         # Quantum projection
-    elseif name == "NSPGaussLeg"
-        params.nsp_gauss_leg = safe_parse_int(value, DEFAULT_NSP_GAUSS_LEG)
-    elseif name == "NSPStot"
-        params.nsp_stot = safe_parse_int(value, DEFAULT_NSP_STOT)
+    elseif key == "nspgaussleg"
+        params.nsp_gauss_leg = parse(Cint, value; base=10)
+    elseif key == "nspstot"
+        params.nsp_stot = parse(Cint, value; base=10)
     elseif key == "nmptrans"
         params.nmp_trans = parse(Cint, value; base = 10)
         1 <= abs(params.nmp_trans) <= typemax(Cint) ||
             error("NMPTrans must be nonzero with magnitude in C int range")
-    elseif name == "2Sz"
-        params.two_sz = safe_parse_int(value, DEFAULT_TWO_SZ)
+    elseif key == "2sz"
+        params.two_sz = parse(Cint, value; base=10)
 
         # Data output
     elseif name == "NDataIdxStart"
         params.n_data_idx_start = safe_parse_int(value, DEFAULT_N_DATA_IDX_START)
     elseif name == "NDataQtySmp"
         params.n_data_qty_smp = safe_parse_int(value, DEFAULT_N_DATA_QTY_SMP)
-    elseif name == "CDataFileHead"
+    elseif key == "cdatafilehead"
         params.c_data_file_head = value
-    elseif name == "CParaFileHead"
+    elseif key == "cparafilehead"
         params.c_para_file_head = value
 
         # File control

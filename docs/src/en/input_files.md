@@ -60,10 +60,10 @@ parameter, the overlay wins.
 Supported overlays include `InGutzwiller.def`, `InJastrow.def`, `InDH2.def`,
 `InDH4.def`, `InOrbital*.def`, `InOptTrans.def`, and RBM layer overlays.
 
-## Recognized but not implemented
+## SpinJastrow and Twist
 
-`spinjastrow.def` is recognized by the parser but not implemented in the
-sampling and optimization pipeline. Inputs that activate it are rejected.
+The CPU solver supports real `SpinJastrow` parameters and the `InSpinJastrow` overlay.
+Use `Lattice` together with `Twist` to measure the twist expectation value.
 
 ## RNG seed rule
 
