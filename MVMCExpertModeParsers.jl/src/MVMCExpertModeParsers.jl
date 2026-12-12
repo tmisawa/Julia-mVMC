@@ -45,6 +45,7 @@ include("parsers/exchange_parser.jl")
 include("parsers/pairhop_parser.jl")
 include("parsers/interall_parser.jl")
 include("parsers/operators.jl")
+include("parsers/twist.jl")
 include("parsers/backflow.jl")
 include("parsers/gutzwiller_parser.jl")
 include("parsers/jastrow_parser.jl")
@@ -62,9 +63,10 @@ export init_qp_weight!
 export update_qp_weight!
 
 const _operator_keys = Dict(lowercase(name) => name for name in (
+    "SpinJastrow", "InSpinJastrow",
     "TransSym", "OptTrans", "OrbitalGeneral", "ModPara", "InUpdateWeight", "Trans", "InterAll", "OneBodyG", "TwoBodyG",
     "TwoBodyGEx", "NBodyG", "NBodyInterAll", "AnomalousG", "AnomalousTerm",
-    "CoulombIntra", "CoulombInter", "Hund", "Exchange", "PairHop",
+    "CoulombIntra", "CoulombInter", "Hund", "Exchange", "PairHop", "Lattice", "Twist",
 ))
 
 function _is_required_if_present_file_type(file_type::String)::Bool
@@ -76,10 +78,6 @@ function _is_required_if_present_file_type(file_type::String)::Bool
         file_type == "DoublonHolon2Site" ||
         file_type == "DoublonHolon4Site"
     )
-end
-
-function _is_unsupported_projection_file_type(file_type::String)::Bool
-    return file_type == "SpinJastrow"
 end
 
 """
@@ -112,9 +110,11 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
     order_error === nothing || error(order_error)
 
     # Read ModPara first for site validation. Preserve orbital block order.
-    sort!(file_list; by = pair -> lowercase(first(pair)) != "modpara")
+    # Lattice is needed to precompute the phases, even when Twist is listed first.
+    sort!(file_list; by = pair -> first(pair) == "ModPara" ? 0 : first(pair) == "Lattice" ? 1 : 2)
     ls_files = Set{String}()
     bf_files = Dict{String,String}()
+    spin_file = nothing
     for (name, file_path) in file_list
         key = lowercase(name)
         if key in ("bf","bfrange")
@@ -130,8 +130,10 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
         end
         file_type = name
         full_path = joinpath(base_dir, file_path)
-        if _is_unsupported_projection_file_type(file_type)
-            error("$file_type inputs are not supported yet; SpinJastrow must hard-fail because projection layout would otherwise be wrong")
+        if file_type == "SpinJastrow"
+            isnothing(spin_file) || error("Duplicate SpinJastrow")
+            spin_file = full_path
+            continue
         end
         if !validate_file_exists(full_path)
             _is_required_if_present_file_type(file_type) &&
@@ -158,6 +160,7 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
     bf_flags = isempty(bf_files) ? Int[] :
         read_backflow(bf_files["bfrange"],bf_files["bf"],data)
     # Apply flags after resolving all projection-family offsets.
+    isnothing(spin_file) || read_spinjastrow!(data, spin_file)
     set_dh_opt_flags!(data)
     apply_rbm_opt_flags_from_files!(data, file_list, base_dir)
     apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
@@ -168,6 +171,8 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
 
     if data.modpara.grand_canonical
         p = data.modpara
+        p.nsp_gauss_leg > 1 && !isempty(data.spinjastrow_params) &&
+            error("GC spin projection does not support SpinJastrow")
         -1 <= p.gc_init_nelec <= 2p.nsite || error("NGCInitNelec outside physical range")
         p.nlocspin == 0 && p.nex_update_path == 0 && p.nsrcg == 0 ||
             error("Grand canonical sampling requires itinerant electrons, NExUpdatePath=0 and direct SR")
@@ -194,6 +199,13 @@ function parse_expert_mode_files(namelist_path::String)::ExpertModeData
         end
         if (!isempty(data.orbital_terms) || p.nmp_trans != 0) && isempty(data.qp_trans)
             error("TransSym with NQPTrans > 0 is required")
+        end
+    end
+    if !isempty(data.twist)
+        isempty(data.bf_params) || error("BackFlow does not support Twist")
+        if data.modpara.stabilized_lanczos ||
+           (data.i_flg_orbital_general != 0 && data.modpara.lanczos_mode > 0)
+            error("Twist is unavailable in stabilized or general-orbital Lanczos runs")
         end
     end
     read_input_parameters!(data, namelist_path; strict = true)
@@ -331,70 +343,30 @@ function apply_rbm_opt_flags_from_files!(
     end
     isempty(rbm_files) && return
 
-    rbm_opt = Dict{String, Tuple{Dict{Int, Int}, Bool}}()
-    for (file_type, full_path) in rbm_files
-        content = read_def_file(full_path)
-        if file_type == "ChargeRBM_PhysLayer"
-            r = parse_charge_rbm_phys_layer_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "SpinRBM_PhysLayer"
-            r = parse_spin_rbm_phys_layer_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "GeneralRBM_PhysLayer"
-            r = parse_general_rbm_phys_layer_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "ChargeRBM_HiddenLayer"
-            r = parse_charge_rbm_hidden_layer_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "SpinRBM_HiddenLayer"
-            r = parse_spin_rbm_hidden_layer_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "GeneralRBM_HiddenLayer"
-            r = parse_general_rbm_hidden_layer_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "ChargeRBM_PhysHidden"
-            r = parse_charge_rbm_phys_hidden_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "SpinRBM_PhysHidden"
-            r = parse_spin_rbm_phys_hidden_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        elseif file_type == "GeneralRBM_PhysHidden"
-            r = parse_general_rbm_phys_hidden_content_extended(content)
-            rbm_opt[file_type] = (r.opt_flags, r.is_complex_flag)
-        end
-    end
-
-    n_proj = projection_layout(data).n_proj
-    n_charge_phys = _rbm_section_nparam(data.charge_rbm_phys_layer_terms)
-    n_spin_phys = _rbm_section_nparam(data.spin_rbm_phys_layer_terms)
-    n_general_phys = _rbm_section_nparam(data.general_rbm_phys_layer_terms)
-    n_charge_hidden = _rbm_section_nparam(data.charge_rbm_hidden_layer_terms)
-    n_spin_hidden = _rbm_section_nparam(data.spin_rbm_hidden_layer_terms)
-    n_general_hidden = _rbm_section_nparam(data.general_rbm_hidden_layer_terms)
-    n_charge_physhidden = _rbm_section_nparam(data.charge_rbm_phys_hidden_terms)
-    n_spin_physhidden = _rbm_section_nparam(data.spin_rbm_phys_hidden_terms)
-    n_general_physhidden = _rbm_section_nparam(data.general_rbm_phys_hidden_terms)
-
-    phys_offset = n_proj
-    hidden_offset = n_proj + n_charge_phys + n_spin_phys + n_general_phys
-    physhidden_offset = hidden_offset + n_charge_hidden + n_spin_hidden + n_general_hidden
-
+    # Keep this order aligned with RETAINED_RBM_FAMILIES and the C restart vector.
     sections = (
-        ("ChargeRBM_PhysLayer", phys_offset, n_charge_phys),
-        ("SpinRBM_PhysLayer", phys_offset + n_charge_phys, n_spin_phys),
-        ("GeneralRBM_PhysLayer", phys_offset + n_charge_phys + n_spin_phys, n_general_phys),
-        ("ChargeRBM_HiddenLayer", hidden_offset, n_charge_hidden),
-        ("SpinRBM_HiddenLayer", hidden_offset + n_charge_hidden, n_spin_hidden),
-        ("GeneralRBM_HiddenLayer", hidden_offset + n_charge_hidden + n_spin_hidden, n_general_hidden),
-        ("ChargeRBM_PhysHidden", physhidden_offset, n_charge_physhidden),
-        ("SpinRBM_PhysHidden", physhidden_offset + n_charge_physhidden, n_spin_physhidden),
-        ("GeneralRBM_PhysHidden", physhidden_offset + n_charge_physhidden + n_spin_physhidden, n_general_physhidden),
+        ("ChargeRBM_PhysLayer", parse_charge_rbm_phys_layer_content_extended),
+        ("SpinRBM_PhysLayer", parse_spin_rbm_phys_layer_content_extended),
+        ("GeneralRBM_PhysLayer", parse_general_rbm_phys_layer_content_extended),
+        ("ChargeRBM_HiddenLayer", parse_charge_rbm_hidden_layer_content_extended),
+        ("SpinRBM_HiddenLayer", parse_spin_rbm_hidden_layer_content_extended),
+        ("GeneralRBM_HiddenLayer", parse_general_rbm_hidden_layer_content_extended),
+        ("ChargeRBM_PhysHidden", parse_charge_rbm_phys_hidden_content_extended),
+        ("SpinRBM_PhysHidden", parse_spin_rbm_phys_hidden_content_extended),
+        ("GeneralRBM_PhysHidden", parse_general_rbm_phys_hidden_content_extended),
     )
-
-    for (section_name, offset, n_section) in sections
-        n_section == 0 && continue
-        opt_and_flag = get(rbm_opt, section_name, (Dict{Int, Int}(), false))
-        set_rbm_opt_flags!(data, opt_and_flag[1], offset; is_complex = opt_and_flag[2])
+    widths = rbm_section_sizes(data)
+    offset = projection_layout(data).n_proj
+    for (i, (file_type, parser)) in enumerate(sections)
+        if haskey(rbm_files, file_type)
+            r = parser(read_def_file(rbm_files[file_type]))
+            r.success || error("Error parsing $file_type: $(r.error_message)")
+            widths[i] <= r.n_rbm_idx || error("$file_type index exceeds header count")
+            widths = Base.setindex(widths, r.n_rbm_idx, i)
+            data.rbm_declared_widths = widths
+            set_rbm_opt_flags!(data, r.opt_flags, offset; is_complex = r.is_complex_flag)
+        end
+        offset += widths[i]
     end
 end
 
@@ -480,6 +452,10 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
         if result.success
             data.locspin_terms = result.data
         end
+    elseif file_type == "Lattice"
+        read_lattice!(data, file_path)
+    elseif file_type == "Twist"
+        read_twist!(data, file_path)
     elseif file_type == "InUpdateWeight"
         data.update_weights = read_update_weights(file_path)
     elseif file_type == "AnomalousTerm"

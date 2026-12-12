@@ -92,6 +92,12 @@ function log_proj_ratio_noalloc(
         z += real(data.jastrow_terms[i].value) * (proj_cnt_new[idx] - proj_cnt_old[idx])
     end
 
+    n_spin = min(layout.n_spinjastrow, min(n_new, n_old) - layout.spinjastrow_offset)
+    @inbounds for i = 1:n_spin
+        idx = layout.spinjastrow_offset + i
+        z += real(data.spinjastrow_params[i]) * (proj_cnt_new[idx] - proj_cnt_old[idx])
+    end
+
     n_dh2 = max(
         0,
         min(
@@ -136,7 +142,8 @@ end
 @inline function _calh1_direct_projection_supported(data::ExpertModeData)::Bool
     n_site = data.modpara.nsite
 
-    if !isempty(data.doublon_holon_2site_indices) ||
+    if !isempty(data.spinjastrow_params) ||
+       !isempty(data.doublon_holon_2site_indices) ||
        !isempty(data.doublon_holon_4site_indices) ||
        !isempty(data.doublon_holon_2site_params) ||
        !isempty(data.doublon_holon_4site_params)
@@ -3473,19 +3480,20 @@ function set_rbm_diff!(
     n_site = data.modpara.nsite
     n_site2 = 2 * n_site
 
-    n_charge_phys = _rbm_nidx(data.charge_rbm_phys_layer_terms)
-    n_spin_phys = _rbm_nidx(data.spin_rbm_phys_layer_terms)
-    n_general_phys = _rbm_nidx(data.general_rbm_phys_layer_terms)
+    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
+    n_charge_phys = widths[1]
+    n_spin_phys = widths[2]
+    n_general_phys = widths[3]
     n_phys = n_charge_phys + n_spin_phys + n_general_phys
 
-    n_charge_hidden = _rbm_nidx(data.charge_rbm_hidden_layer_terms)
-    n_spin_hidden = _rbm_nidx(data.spin_rbm_hidden_layer_terms)
-    n_general_hidden = _rbm_nidx(data.general_rbm_hidden_layer_terms)
+    n_charge_hidden = widths[4]
+    n_spin_hidden = widths[5]
+    n_general_hidden = widths[6]
     n_hidden = n_charge_hidden + n_spin_hidden + n_general_hidden
 
-    n_charge_ph = _rbm_nidx(data.charge_rbm_phys_hidden_terms)
-    n_spin_ph = _rbm_nidx(data.spin_rbm_phys_hidden_terms)
-    n_general_ph = _rbm_nidx(data.general_rbm_phys_hidden_terms)
+    n_charge_ph = widths[7]
+    n_spin_ph = widths[8]
+    n_general_ph = widths[9]
     n_ph = n_charge_ph + n_spin_ph + n_general_ph
 
     n_rbm = n_phys + n_hidden + n_ph

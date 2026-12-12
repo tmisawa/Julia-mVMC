@@ -29,6 +29,7 @@ function try_pair_spin_flip!(
     data,
     state,
     pf::Vector{T},
+    new_counts,
     old,
     first,
     stop,
@@ -50,19 +51,24 @@ function try_pair_spin_flip!(
     i, j = idx[a+1], idx[b+1]
     # Both sites remain singly occupied, so charge projection counts are unchanged.
     update_ele_config_fsz!(a, i, i, s, t, idx, cfg, num, spn, n)
+    spin = !isempty(data.spinjastrow_params)
+    spin && update_proj_cnt_fsz!(i, i, s, t, new_counts, ec.tmp_ele_proj_cnt, num, data)
     update_ele_config_fsz!(b, j, j, s, t, idx, cfg, num, spn, n)
+    spin && update_proj_cnt_fsz!(j, j, s, t, new_counts, new_counts, num, data)
     propose! =
         T === Float64 ? calculate_new_pf_m_two2_fsz_real! : calculate_new_pf_m_two_fsz!
     propose!(a, t, b, t, pf, idx, spn, first, stop, data, state)
     log_ip = T === Float64 ? calculate_log_ip_real : calculate_log_ip_fcmp
     candidate = log_ip(pf, first, stop, data; ctx, reduce = :comm1)
-    weight = exp(2 * real(candidate - old))
+    log_ratio = spin ? log_proj_ratio(new_counts, ec.tmp_ele_proj_cnt, data) : 0.0
+    weight = exp(2 * (log_ratio + real(candidate - old)))
     draw = rng_real2(rng)
     if isfinite(weight) && weight > draw
         # The exchange update assumes unchanged spin labels. Rebuild instead.
         rebuild! = T === Float64 ? calculate_m_all_fsz_real! : calculate_m_all_fsz!
         status = rebuild!(idx, spn, first, stop, data, state)
         _comm1_max_status(ctx, status) == 0 || error("PairSpinFlip factorization failed")
+        spin && copyto!(ec.tmp_ele_proj_cnt, new_counts)
         ec.counter[8] += 1
         return true, candidate
     end

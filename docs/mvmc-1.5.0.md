@@ -9,10 +9,10 @@
 |---|---|
 | Expert モードの N 体演算子 | 各因子を右から順に適用する。`NBodyG` は実数・複素数で測定し、`zvo_NBodyG_001.dat` などに出力する。`NBodyInterAll` は複素パラメータかつ `NLanczosMode=0` に対応。一般軌道ではスピンを変える因子も使用可能 |
 | `InUpdateWeight` | `NExUpdatePath=2` の Exchange、LocalSpinFlip、PairSpinFlip の相対重み。スピン反転は一般軌道で `2Sz=-1`、同時反転は全サイトに局在スピン 1/2 がある系に限定 |
-| 入出力と検査 | 演算子の行数・列数・添字・有限値、サンプル数、近藤系の総粒子数の偶奇を検査。`OutputDir` に対応。再開用の三つ組に虚部を保持。複素 Gutzwiller・Jastrow、実数波動関数での複素 Trans・InterAll を拒否 |
+| 入出力と検査 | 演算子の行数・列数・添字・有限値、サンプル数、近藤系の総粒子数の偶奇を検査。`OutputDir` に対応。再開用の三つ組に虚部を保持。複素 Gutzwiller・Jastrow、実数波動関数での複素 Trans・InterAll を拒否。複素局所エネルギーを使う一般軌道 BackFlow の `NLanczosMode=0` は例外 |
 | 近藤系の初期状態 | 残りの電子を置けないスピン配置を再抽選し、100 回失敗したら配置可能な範囲から局在スピン数を選ぶ |
 | t-J と二重占有のみの系 | 反平行ペアリングで `NExUpdatePath=4,5,6` の物理量測定と直接法 SR。電子数は経路 4 でサイト数未満、5 でサイト数以下。6 はペア数が 1 以上サイト数未満。第1ステップの Lanczos 測定にも対応。一般軌道、RBM、局在スピン、分割は対象外 |
-| SR | SR-CG の有効成分がゼロなら解法をスキップし、SRinfo に更新量 0、添字 -1 を記録。直接法の分割計算には既存の Julia 側の制約がある |
+| SR | SR-CG の有効成分がゼロなら解法をスキップし、SRinfo に更新量 0、添字 -1 を記録。直接法の `NSplitSize=2` と `NStore=1` の併用を 4 ランクで検証 |
 | グランドカノニカル | 複素数の一般軌道と反平行ペアリングで物理量測定と直接法 SR 最適化。異常項・異常相関、粒子数モーメント、運動量射影、反周期境界、反平行ペアリングの全スピン射影と 2 ペア同時更新に対応 |
 | グランドカノニカルの安定化推定 | 第1ステップで最終状態の粒子数分布とブロック統計も出力。最終連鎖の受理判定と局所エネルギーを有理数と MPFR で再評価 |
 | Power-Lanczos 第2ステップ | `NVMCCalMode=1`、`NLanczosMode=1`、`NLanczosStep=2` で実行。スピン保存の電子系の Transfer と対角項、または全サイトに局在スピン 1/2 がある系の Exchange と対角項。後者には `2Sz=0`、`NQPFull=1` が必要 |
@@ -23,14 +23,51 @@
 | Power-Lanczos の安定化推定 | 電子数固定の電子系と純スピン系で第1・第2ステップ。別演算子 `LsTrans` と `LsInterAll` は実数・電子数固定の第1ステップで使用可能 |
 | 実数 RBM | ホッピングと交換の受理判定に RBM 因子を反映。一般軌道では全 RBM、実数 RBM では Lanczos と更新経路 2 を拒否。10 サイトの GeneralRBM でエネルギー、Green 関数、SR 3 ステップと再開ファイルを比較 |
 | 再重み付け | 粒子数固定の通常計算で `reweight 1` に対応。グランドカノニカル、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
-| その他 | MPI の全組み合わせの同等性は未確認。`greenr2k` と ComplexUHF の変更は未移植 |
+| SpinJastrow | `SpinJastrow` と `InSpinJastrow` を読み、実数パラメータでスピン密度の積を指数に加える。SR と再開ファイルでは Jastrow の直後に置く。[テスト](../test/integration/spinjastrow.jl) |
+| Twist | `Lattice` と `Twist` を使った期待値測定。実部、虚部、絶対値、偏角を `zvo_twist_001.dat` などに出力する。[テスト](../test/integration/twist.jl) |
+| greenr2k | 一体相関、密度・スピン構造因子の Fourier 変換と標準誤差、FermiSurfer 向けデータの出力 |
+| その他 | MPI の全組み合わせの同等性は未確認。ComplexUHF の変更は未移植 |
 
 ## 1.4.0 の入力から移行する場合
 
 - `Trans` と `InterAll` は係数を実部・虚部の 2 列で書く。実係数でも最後の `0` が必要。
 - 1.4.0 で `NSROptItrSmp=1` として保存した旧形式の `zqp_opt.dat` は再開に必要な虚部を復元できない。同じ計算の `zvo_var.dat` の対応行を使う。
 - `NVMCSample` と `NVMCInterval` はいずれも正の整数、最適化では `1 <= NSROptItrSmp <= NSROptItrStep` とする。
-- 旧版の `greenr2k` を使って反周期・ツイスト境界で求めた密度・スピン構造因子は、上流の 1.5.0 版で再計算する。
+- 旧版の `greenr2k` を使って反周期・ツイスト境界で求めた密度・スピン構造因子は、下記の Julia 版または上流の 1.5.0 版で再計算する。
+
+## Expert モードのコマンドライン実行
+
+```sh
+julia --project=. tool/vmc.jl --version
+julia --project=. tool/vmc.jl -e namelist.def initial.def
+mpiexec -n 4 julia -t1 --project=. tool/vmc.jl -m 2 dirs namelist.def initial.def
+```
+
+MPI.jl と同じ MPI の `mpiexec` を使う。最後の例では空白区切りのディレクトリ一覧
+`dirs` の先頭 2 件に 2 ランクずつ割り当てる。割り切れない場合は先頭のグループから
+1 ランクずつ多く割り当てる。各グループは指定されたディレクトリに移動し、
+独立に `namelist.def` と初期値を読み込む。異なる計算で出力先を共有しないこと。
+グループ数は 1 以上ランク数以下、ディレクトリ名は 255 バイト以内とする。
+
+`NVMCCalMode` に従い最適化または物理量測定を実行する。`initial.def` の指定を
+省略した場合は乱数初期化と `In*.def` を使う。物理量測定の Julia API では
+`opt_para=nothing` がこの指定に対応する。CLI では `OutputDir` の省略時は
+`output` に出力する。`-b` はパラメータをバイナリ形式で保存する。
+Standard モードには下記の `run_mvmc_150` を使う。
+
+## greenr2k での後処理
+
+```sh
+julia --project=. tool/greenr2k.jl path/to/namelist.def path/to/geometry.dat
+```
+
+Julia API は `MVMCOptimizers.greenr2k(namelist, geometry_file; output_dir)`。
+定義ファイルと `OutputDir` の相対パスは namelist のあるディレクトリから解決する。
+Julia の物理量測定で別のディレクトリに出力した場合は `output_dir=result.output_dir` で指定する。
+一体相関には境界位相を掛け、電荷中性の密度・スピン構造因子には掛けない。
+複数サンプルの場合、平均と実部・虚部別の標準誤差を `zvo_corr.dat` に書く。
+`kpath.gp` は namelist と同じディレクトリに生成する。
+この境界位相の処理と、占有数から期待値を測定する `Twist` 演算子は独立している。
 
 ## 使い方
 
@@ -147,5 +184,5 @@ Power-Lanczos 第2ステップの動作を確認した。
 | 一般軌道の第1ステップ | 粒子数固定の `NLanczosMode=1` で対角項とスピン反転を含む Trans を使用可能。[テスト](../test/integration/fsz_lanczos.jl)。更新経路 0、局在スピンなし、スピン射影なし、再重み付けなし、分割なし。BackFlow でもこのモードは対角項と Trans に限定 |
 | Lanczos の異常終了 | 第1ステップの重なり行列が特異な場合と、実数係数の判別式が負になる場合には計算を停止する |
 | MPI | 直接法の独立連鎖で 2・4 ランクの最適化と物理量出力を比較。分割実行の対応範囲と計測条件は上記および性能記録を参照 |
-| 上流固有の変更 | C のビルド・ABI、コマンドライン引数、MultiDef、StdFace、ComplexUHF、greenr2k、respack2wan90、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
-| 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量、GPU。従来からの SpinJastrow とツイスト平均は未対応 |
+| 上流固有の変更 | C のビルド・ABI、StdFace、ComplexUHF、respack2wan90、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
+| 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量、GPU |

@@ -311,7 +311,41 @@ function make_proj_cnt!(proj_cnt::Vector{Int}, ele_num::Vector{Int}, data::Exper
         end
     end
 
+    if layout.n_spinjastrow > 0
+        offset = layout.spinjastrow_offset + 1
+        @inbounds for i in 1:n_site
+            mi = n0[i] - n1[i]
+            iszero(mi) && continue
+            for j in i+1:n_site
+                proj_cnt[offset+data.spinjastrow_idx[j,i]] += mi * (n0[j] - n1[j])
+            end
+        end
+    end
     _recompute_dh_counts!(proj_cnt, ele_num, data, layout)
+end
+
+# Occupations are post-move. For each untouched site k, the change is
+# Δmᵢ mₖ + Δmⱼ mₖ in the two respective classes, where m = n↑ - n↓.
+# The shared pair (i,j) needs one correction for the product of the changes.
+function _update_spin_counts!(counts, ele_num, data, layout, ri, rj, s, t)
+    i, j = ri + 1, rj + 1
+    di, dj = 2s - 1, 1 - 2t
+    n = data.modpara.nsite
+    offset = layout.spinjastrow_offset + 1
+    table = data.spinjastrow_idx
+    if i != j
+        mi = ele_num[i] - ele_num[n+i]
+        mj = ele_num[j] - ele_num[n+j]
+        counts[offset+table[i,j]] += di * mj + dj * mi - di * dj
+    end
+    @inbounds for k in 1:n
+        (k == i || k == j) && continue
+        mk = ele_num[k] - ele_num[n+k]
+        iszero(mk) && continue
+        counts[offset+table[k,i]] += di * mk
+        counts[offset+table[k,j]] += dj * mk
+    end
+    return nothing
 end
 
 """
@@ -344,6 +378,9 @@ function update_proj_cnt!(
     if proj_cnt_new !== proj_cnt_old
         copy!(proj_cnt_new, proj_cnt_old)
     end
+
+    layout.n_spinjastrow > 0 &&
+        _update_spin_counts!(proj_cnt_new, ele_num, data, layout, ri, rj, s, s)
 
     if ri == rj
         return
@@ -463,10 +500,6 @@ function has_rbm_terms(data::ExpertModeData)::Bool
            !isempty(data.general_rbm_phys_hidden_terms)
 end
 
-@inline function _rbm_nidx(terms)::Int
-    return isempty(terms) ? 0 : (maximum(t.idx for t in terms) + 1)
-end
-
 @inline function _rbm_nneuron(
     modpara_n::Int,
     hidden_terms,
@@ -490,9 +523,10 @@ function make_rbm_cnt(ele_num::Vector{Int}, data::ExpertModeData)::Vector{Comple
 
     n_site = data.modpara.nsite
 
-    n_charge_phys = _rbm_nidx(data.charge_rbm_phys_layer_terms)
-    n_spin_phys = _rbm_nidx(data.spin_rbm_phys_layer_terms)
-    n_general_phys = _rbm_nidx(data.general_rbm_phys_layer_terms)
+    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
+    n_charge_phys = widths[1]
+    n_spin_phys = widths[2]
+    n_general_phys = widths[3]
     n_phys = n_charge_phys + n_spin_phys + n_general_phys
 
     n_charge_neuron = _rbm_nneuron(
@@ -640,9 +674,10 @@ function update_rbm_cnt_hopping!(
     rsi = ri + s * n_site
     rsj = rj + s * n_site
 
-    n_charge_phys = _rbm_nidx(data.charge_rbm_phys_layer_terms)
-    n_spin_phys = _rbm_nidx(data.spin_rbm_phys_layer_terms)
-    n_general_phys = _rbm_nidx(data.general_rbm_phys_layer_terms)
+    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
+    n_charge_phys = widths[1]
+    n_spin_phys = widths[2]
+    n_general_phys = widths[3]
     n_phys = n_charge_phys + n_spin_phys + n_general_phys
 
     n_charge_neuron = _rbm_nneuron(
@@ -749,9 +784,10 @@ function log_rbm_ratio(
         return 0.0 + 0.0im
     end
 
-    n_charge_phys = _rbm_nidx(data.charge_rbm_phys_layer_terms)
-    n_spin_phys = _rbm_nidx(data.spin_rbm_phys_layer_terms)
-    n_general_phys = _rbm_nidx(data.general_rbm_phys_layer_terms)
+    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
+    n_charge_phys = widths[1]
+    n_spin_phys = widths[2]
+    n_general_phys = widths[3]
     n_phys = n_charge_phys + n_spin_phys + n_general_phys
 
     phys_params = zeros(ComplexF64, n_phys)
@@ -949,7 +985,7 @@ Equivalent to C's `LogProjRatio()`.
         local_idx = idx - layout.jastrow_offset
         return local_idx <= length(data.jastrow_terms) ? real(data.jastrow_terms[local_idx].value) : 0.0
     elseif idx <= layout.dh2_offset
-        return 0.0
+        return real(data.spinjastrow_params[idx-layout.spinjastrow_offset])
     elseif idx <= layout.dh4_offset
         local_idx = idx - layout.dh2_offset
         return local_idx <= length(data.doublon_holon_2site_params) ? real(data.doublon_holon_2site_params[local_idx]) : 0.0
@@ -4011,11 +4047,10 @@ function vmc_make_sample_fsz!(
             )
 
             if update_type == HOPPING
-                # Hopping update
-                state.electron_config.counter[1] += 1
-
-                # For FSZ with TwoSz == -1, allow spin flips (C: rand<0.5 => hopping)
-                if two_sz == -1 && rng_real2(rng) < 0.5
+                # A fixed 2Sz always hops with t=s, consuming no spin-flip draw.
+                hop = two_sz != -1 || rng_real2(rng) < 0.5
+                state.electron_config.counter[hop ? 1 : 5] += 1
+                if hop
                     # Standard hopping (spin conserved or FSZ hopping)
                     mi, ri, rj, s, t, reject_flag = make_candidate_hopping_fsz(
                         tmp_ele_idx,
@@ -4132,7 +4167,7 @@ function vmc_make_sample_fsz!(
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
-                    state.electron_config.counter[2] += 1
+                    state.electron_config.counter[hop ? 2 : 6] += 1
                 else
                     # Reject
                     revert_ele_config_fsz!(
@@ -4293,7 +4328,7 @@ function vmc_make_sample_fsz!(
 
             elseif update_type == PAIRSPINFLIP
                 accepted, log_ip_old = try_pair_spin_flip!(
-                    data, state, pf_m_new, log_ip_old, qp_start, qp_end, rng, ctx,
+                    data, state, pf_m_new, proj_cnt_new, log_ip_old, qp_start, qp_end, rng, ctx,
                 )
                 n_accept += accepted
             elseif update_type == LOCALSPINFLIP
@@ -4673,6 +4708,9 @@ function update_proj_cnt_fsz!(
     if proj_cnt_new !== proj_cnt_old
         copy!(proj_cnt_new, proj_cnt_old)
     end
+
+    layout.n_spinjastrow > 0 &&
+        _update_spin_counts!(proj_cnt_new, ele_num, data, layout, ri, rj, s, t)
 
     if ri == rj
         return
@@ -6935,7 +6973,7 @@ function vmc_make_sample_fsz_real!(
 
             elseif update_type == PAIRSPINFLIP
                 accepted, log_ip_old = try_pair_spin_flip!(
-                    data, state, pf_m_new_real, log_ip_old, qp_start, qp_end, rng, ctx,
+                    data, state, pf_m_new_real, proj_cnt_new, log_ip_old, qp_start, qp_end, rng, ctx,
                 )
                 n_accept += accepted
             elseif update_type == LOCALSPINFLIP

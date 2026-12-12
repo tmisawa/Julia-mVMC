@@ -155,6 +155,7 @@ function output_opt_data!(data::ExpertModeData, state::VMCOptimizationState;
     families = Tuple{String,String,Int,Int}[
         ("gutzwiller", "NGutzwillerIdx", layout.n_gutzwiller, layout.n_gutzwiller),
         ("jastrow", "NJastrowIdx", layout.n_jastrow, layout.n_jastrow),
+        ("spinjastrow", "NSpinJastrowIdx", layout.n_spinjastrow, layout.n_spinjastrow),
         ("doublonHolon2site", "NDoublonHolon2siteIdx", layout.n_dh2, 6 * layout.n_dh2),
         ("doublonHolon4site", "NDoublonHolon4siteIdx", layout.n_dh4, 10 * layout.n_dh4),
     ]
@@ -164,8 +165,7 @@ function output_opt_data!(data::ExpertModeData, state::VMCOptimizationState;
     headers = ("NChargeRBM_PhysLayerIdx", "NSpinRBM_PhysLayerIdx", "NGeneralRBM_PhysLayerIdx",
         "NChargeRBM_HiddenLayerIdx", "NSpinRBM_HiddenLayerIdx", "NGeneralRBM_HiddenLayerIdx",
         "NChargeRBM_PhysHiddenIdx", "NSpinRBM_PhysHiddenIdx", "NGeneralRBM_PhysHiddenIdx")
-    for (name, header, terms) in zip(names, headers, _rbm_parameter_sections(data))
-        width = _parameter_section_width(terms)
+    for (name, header, width) in zip(names, headers, MVMCExpertModeParsers.rbm_section_sizes(data))
         push!(families, (name, header, width, width))
     end
     nbf = length(data.bf_params)
@@ -490,6 +490,15 @@ function output_green_func!(data::ExpertModeData, state::VMCOptimizationState, i
                 )
             end
             println(f)  # Empty line at end (C format)
+        end
+    end
+
+    if !isempty(phys.phys_twist)
+        filename = _output_path(@sprintf("%s_twist_%03d.dat", data_file_head, ismp), output_dir)
+        open(filename, "w") do f
+            for val in phys.phys_twist
+                @printf(f, "%.18e  %.18e  %.18e  %.18e \n", real(val), imag(val), abs(val), angle(val))
+            end
         end
     end
 

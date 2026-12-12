@@ -208,3 +208,22 @@ end
     @test result.data[1].site2 == 1
     @test isempty(opt_flags)
 end
+
+@testset "mVMC 1.5 default sampling, spin projection and output prefixes" begin
+    defaults = parse_modpara_content("Nsite 4\n").data
+    @test defaults.nsr_opt_itr_smp == 100
+    @test defaults.nsr_opt_fix_smp == 1
+    @test defaults.nvmc_warmup == defaults.nvmc_sample == 10
+    @test defaults.nex_update_path == 0
+    @test defaults.dsr_opt_red_cut == 0.001
+    @test defaults.dsr_opt_sta_del == defaults.dsr_opt_step_dt == 0.02
+    for key in ("2Sz", "NSPStot", "NSPGaussLeg"), value in ("1.5", "2147483648", "NaN")
+        @test !parse_modpara_content("NGrandCanonical 1\n$key $value\n").success
+    end
+    for key in ("CDataFileHead", "CParaFileHead")
+        dir = "a"^186
+        @test parse_modpara_content("OutputDir $dir\n$key test\n").success
+        @test !parse_modpara_content("$key tests\nOutputDir $dir\n").success
+        @test !parse_modpara_content("OutputDir $dir\n$key 測定\n").success
+    end
+end

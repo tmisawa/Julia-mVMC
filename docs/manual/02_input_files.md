@@ -58,7 +58,7 @@ active is not reproducible bit-for-bit.
 
 | File | Status / reason |
 |------|--------|
-| `spinjastrow.def` (`SpinJastrow`) | Not implemented; parser hard-fails if the keyword is present because it would change projection offsets. |
+| `spinjastrow.def` (`SpinJastrow`) | Real spin-density correlations. Use InSpinJastrow to supply initial values. |
 
 > Note: the factored/product two-body Green (`TwoBodyGEx` / `greentwoex.def` →
 > `zvo_cisajscktaltex`) **is** supported for sz-conserved and FSZ/general-orbital

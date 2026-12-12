@@ -15,7 +15,7 @@ Shared core for the optimized-parameter file layout used by both
 
 - 6 leading floats (energy diagnostics) skipped;
 - `NProj` triples `(real, imag, gradient)` for the projection block:
-  Gutzwiller, Jastrow, SpinJastrow(0), DH2, then DH4;
+  Gutzwiller, Jastrow, SpinJastrow, DH2, then DH4;
 - `NRBM` triples for RBM parameters, section order matching C:
   Charge/Spin/General PhysLayer, Charge/Spin/General HiddenLayer, then
   Charge/Spin/General PhysHidden;
@@ -23,9 +23,6 @@ Shared core for the optimized-parameter file layout used by both
 - `NSlater` triples for orbital parameters, scattered into `orbital_terms`
   via each term's `idx`;
 - `NOptTrans` triples for `OptTrans` when `opttrans.def` is active.
-
-SpinJastrow is not parsed by the toolchain at all; if a future model adds it,
-the float-count check below fails loud rather than mis-attributing.
 
 Validate-before-commit: on any problem returns `(false, 0, reason)` and
 leaves `data` untouched. On success commits and returns
@@ -66,9 +63,10 @@ function _load_para_triples!(data::ExpertModeData, text::AbstractString)
                 isfinite(v) || return (false, 0, "non-finite token '$tok' at line $row field $field")
                 if field % 3 == 2 && !iszero(v)
                     idx = (field - 8) ÷ 3
-                    if idx < layout.n_gutzwiller + layout.n_jastrow
+                    if idx < layout.dh2_offset
                         name = idx < layout.n_gutzwiller ? "Gutzwiller[$idx]" :
-                            "Jastrow[$(idx-layout.n_gutzwiller)]"
+                            idx < layout.spinjastrow_offset ? "Jastrow[$(idx-layout.jastrow_offset)]" :
+                            "SpinJastrow[$(idx-layout.spinjastrow_offset)]"
                         return (false, 0, "$name requires a zero imaginary part at line $row")
                     end
                 end
@@ -111,7 +109,7 @@ Layout of each whitespace-separated record. Wrapped records are accepted
 and the last complete record is applied after the whole file is validated.
 1. 6 leading floats are skipped (energy diagnostics written by C).
 2. NProj triples `(real, imag, gradient)` for the projection block
-   (`Gutzwiller | Jastrow | SpinJastrow(0) | DH2 | DH4`).
+   (`Gutzwiller | Jastrow | SpinJastrow | DH2 | DH4`).
 3. NRBM triples for RBM (only when FlagRBM > 0).
 4. BackFlow triples (when present).
 5. NSlater triples for orbital parameters; values are scattered into

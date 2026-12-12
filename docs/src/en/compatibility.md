@@ -82,9 +82,7 @@ the absolute `1e-20` guards and therefore abort by default under 1.4.0; set
 Kept deviations: a real-parameter RBM keeps the correct RBM factor (C 1.4.0
 rejects RBM with real parameters, Julia-mVMC#59); OptTrans flags and real-mode
 OptTrans derivative slots (#94, #55); an SR-CG step with no active parameter is a
-no-op (C 1.4.0 aborts and reads `r[0]` out of bounds). New 1.4.0 features
-(twist, spin Jastrow) are not
-ported. The GPU path is unchanged: it supports direct SR only.
+no-op (C 1.4.0 aborts and reads `r[0]` out of bounds). The CPU solver supports Twist and SpinJastrow. The GPU path is unchanged: it supports direct SR only.
 
 ## Floating-point tolerances
 
@@ -110,7 +108,6 @@ C-compatible policy is conservative:
 ## Not supported in v0.5.0
 
 - BackFlow;
-- spin Jastrow;
 - `NSplitSize > 1` with SR-CG;
 - `reweight = 1` (C 1.4.0 reweighting);
 - FSZ/general-orbital PhysCal split;

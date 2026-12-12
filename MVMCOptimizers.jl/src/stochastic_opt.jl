@@ -39,9 +39,6 @@ function _rbm_parameter_sections(data::ExpertModeData)
     )
 end
 
-@inline _parameter_section_width(terms) =
-    isempty(terms) ? 0 : maximum(t.idx for t in terms) + 1
-
 function _parameter_count_breakdown(data::ExpertModeData)
     layout = MVMCExpertModeParsers.projection_layout(data)
     n_rbm = MVMCExpertModeParsers.count_rbm_parameters(data)
@@ -61,6 +58,7 @@ end
 @enum _ParameterKind begin
     _PARAM_GUTZWILLER
     _PARAM_JASTROW
+    _PARAM_SPINJASTROW
     _PARAM_DH2
     _PARAM_DH4
     _PARAM_RBM
@@ -89,6 +87,11 @@ function _foreach_parameter_location(f, data::ExpertModeData, counts)
         1 <= para_idx <= n_para &&
             f(para_idx, _ParameterLocation(_PARAM_JASTROW, 0, i))
     end
+    for i in eachindex(data.spinjastrow_params)
+        para_idx = layout.spinjastrow_offset + i
+        1 <= para_idx <= n_para &&
+            f(para_idx, _ParameterLocation(_PARAM_SPINJASTROW, 0, i))
+    end
     for i = 1:min(6 * layout.n_dh2, length(data.doublon_holon_2site_params))
         para_idx = layout.dh2_offset + i
         1 <= para_idx <= n_para &&
@@ -101,8 +104,9 @@ function _foreach_parameter_location(f, data::ExpertModeData, counts)
     end
 
     rbm_offset = counts.n_proj
+    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
     for (section_idx, terms) in enumerate(_rbm_parameter_sections(data))
-        n_section = _parameter_section_width(terms)
+        n_section = widths[section_idx]
         for term_idx in eachindex(terms)
             para_idx = rbm_offset + terms[term_idx].idx + 1
             1 <= para_idx <= n_para &&
@@ -143,6 +147,8 @@ function _foreach_parameter_location_at(f, data::ExpertModeData, counts, para_id
             local_idx = para_idx - layout.jastrow_offset
             1 <= local_idx <= length(data.jastrow_terms) &&
                 f(_ParameterLocation(_PARAM_JASTROW, 0, local_idx))
+        elseif para_idx <= layout.dh2_offset
+            f(_ParameterLocation(_PARAM_SPINJASTROW, 0, para_idx - layout.spinjastrow_offset))
         elseif layout.dh2_offset < para_idx <= layout.dh2_offset + 6 * layout.n_dh2
             local_idx = para_idx - layout.dh2_offset
             1 <= local_idx <= length(data.doublon_holon_2site_params) &&
@@ -156,8 +162,9 @@ function _foreach_parameter_location_at(f, data::ExpertModeData, counts, para_id
     elseif para_idx <= counts.n_proj + counts.n_rbm
         rbm_idx = para_idx - counts.n_proj - 1
         section_offset = 0
+        widths = MVMCExpertModeParsers.rbm_section_sizes(data)
         for (section_idx, terms) in enumerate(_rbm_parameter_sections(data))
-            n_section = _parameter_section_width(terms)
+            n_section = widths[section_idx]
             if rbm_idx < section_offset + n_section
                 local_idx = rbm_idx - section_offset
                 for term_idx in eachindex(terms)
@@ -194,6 +201,8 @@ function _parameter_location_value(data::ExpertModeData, loc::_ParameterLocation
         return ComplexF64(data.gutzwiller_terms[loc.item_idx].value)
     elseif loc.kind == _PARAM_JASTROW
         return ComplexF64(data.jastrow_terms[loc.item_idx].value)
+    elseif loc.kind == _PARAM_SPINJASTROW
+        return data.spinjastrow_params[loc.item_idx]
     elseif loc.kind == _PARAM_DH2
         return ComplexF64(data.doublon_holon_2site_params[loc.item_idx])
     elseif loc.kind == _PARAM_DH4
@@ -218,6 +227,8 @@ function _set_parameter_location_value!(
         data.gutzwiller_terms[loc.item_idx].value = value
     elseif loc.kind == _PARAM_JASTROW
         data.jastrow_terms[loc.item_idx].value = value
+    elseif loc.kind == _PARAM_SPINJASTROW
+        data.spinjastrow_params[loc.item_idx] = value
     elseif loc.kind == _PARAM_DH2
         data.doublon_holon_2site_params[loc.item_idx] = value
     elseif loc.kind == _PARAM_DH4

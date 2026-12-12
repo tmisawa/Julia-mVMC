@@ -69,6 +69,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
                                     mode::Symbol,
                                     nsmp::Union{Integer,Nothing} = nothing,
                                     binary_output::Bool = false,
+                                    _group = nothing,
                                     output_dir::Union{AbstractString,Nothing} = nothing,
                                     seed::Union{Integer,Nothing} = nothing,
                                     initial_def::Union{AbstractString,Symbol,Nothing} = :auto)
@@ -129,7 +130,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
     validate_supported_para_opt_data(data)
 
     # v0.4: MPI context は seed / init_parameter! より前に作る（spec §4.2, F3）。
-    ctx = build_parallel_context(data.modpara.nsplit_size)
+    ctx = build_parallel_context(data.modpara.nsplit_size, _group)
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
 
     effective_nsteps = Int(nsteps)
@@ -193,8 +194,10 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
     end
 
     # 5. Selective In*.def overlay (C's ReadInputParameters, vmcmain.c:268).
-    read_input_parameters!(data, namelist_str)
+    read_input_parameters!(data, namelist_str; strict = true)
     validate_real_coefficients(data)
+    # MultiDef must finish input checks in every group before any output.
+    isnothing(_group) || MPI.Barrier(MPI.COMM_WORLD)
 
     # 6. Sync / rescale parameters before InitQPWeight, mirroring
     #    C's SyncModifiedParameter call at vmcmain.c:276. This shifts
@@ -254,17 +257,17 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
         )
     end
 
-    # 5. Read back outputs for caller convenience. Julia writes zvo_out.dat
-    #    (not the C-style zvo_out_001.dat).
-    zvo_path = joinpath(output_dir, "zvo_out.dat")
+    # 5. Match output_data! even for a non-default CDataFileHead.
+    head = isempty(data.modpara.c_data_file_head) ? "zvo" : data.modpara.c_data_file_head
+    zvo_path = joinpath(output_dir, head * "_out.dat")
     zvo_lines = strip.(readlines(zvo_path))
     if length(zvo_lines) < effective_nsteps
-        throw(ArgumentError("expected at least $effective_nsteps zvo_out.dat rows, found $(length(zvo_lines)) at $zvo_path"))
+        throw(ArgumentError("expected at least $effective_nsteps output rows, found $(length(zvo_lines)) at $zvo_path"))
     end
     zvo_first_n = zvo_lines[1:effective_nsteps]
     zvo_rows = [parse.(Float64, split(line)) for line in zvo_first_n]
     if any(row -> length(row) < 2, zvo_rows)
-        throw(ArgumentError("zvo_out.dat must contain at least two columns for C ctest comparison: $zvo_path"))
+        throw(ArgumentError("The energy file must contain at least two columns for C ctest comparison: $zvo_path"))
     end
     ctest_start = effective_nsteps - effective_nsmp + 1
     ctest_rows = zvo_rows[ctest_start:effective_nsteps]

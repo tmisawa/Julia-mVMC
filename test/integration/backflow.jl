@@ -114,3 +114,52 @@ end
         end
     end
 end
+
+@testset "Real general-orbital BackFlow with complex hopping" begin
+    mktempdir() do dir
+        (; input, list, initial, mode) = prepare_backflow(dir, "fsz", 1)
+        for name in ("orbitalidx.def", "orbitalidxpara.def")
+            file = joinpath(input, name)
+            write(file, replace(read(file,String), r"ComplexType +1" => "ComplexType 0"))
+        end
+        params = String.(split(read(initial,String)))
+        params[8:3:end] .= "0"
+        write(initial, join(params," "), "\n")
+        file = joinpath(input,"trans.def")
+        rows = readlines(file)
+        for (i, y) in ((10,0.15), (11,-0.15))
+            fields = String.(split(rows[i]))
+            fields[end] = string(y)
+            rows[i] = join(fields," ")
+        end
+        write(file, join(rows,"\n"), "\n")
+        output_dir = joinpath(dir, "native")
+        run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+        numbers(path) = parse.(Float64, split(read(joinpath(path, "zvo_out_001.dat"), String)))
+        # C 1.5.0 reports a nonzero imaginary part of the sampled local energy.
+        expected = [-0.719557253439486, -0.00386505407999804, 6.037179748255985,
+                    10.659120871340674, -1.65625, 3.375]
+        @test numbers(output_dir) ≈ expected atol=1e-9
+        if haskey(ENV, "MVMC_150_BIN")
+            run_mvmc_150(list; opt_para=initial)
+            @test numbers(joinpath(input, "output")) ≈ expected atol=1e-9
+        end
+    end
+end
+
+@testset "Seeded PhysCal without an initial parameter file" begin
+    mktempdir() do dir
+        (; input, list, mode) = prepare_backflow(dir, "real", 1)
+        output_dir = joinpath(dir, "native")
+        result = run_phys_cal_from_namelist(list; mode, opt_para=nothing, output_dir)
+        @test result.status == 0
+        @test result.n_para_consumed == 0
+        numbers(path) = parse.(Float64, split(read(joinpath(path,"zvo_out_001.dat"), String)))
+        expected = [6.691949543745406, 0.0, 64.28300275511795, 0.435459155233529, 0.0, 0.0]
+        @test numbers(output_dir) ≈ expected atol=1e-9
+        if haskey(ENV, "MVMC_150_BIN")
+            run_mvmc_150(list)
+            @test numbers(joinpath(input, "output")) ≈ expected atol=1e-9
+        end
+    end
+end

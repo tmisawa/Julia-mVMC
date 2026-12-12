@@ -233,7 +233,7 @@ end
     end
 end
 
-@testset "SpinJastrow inputs hard-fail before projection layout is used" begin
+@testset "Missing SpinJastrow definition fails" begin
     mktempdir() do dir
         write(joinpath(dir, "namelist.def"), "SpinJastrow spinjastrow.def\n")
         @test_throws ErrorException parse_expert_mode_files(joinpath(dir, "namelist.def"))

@@ -87,6 +87,9 @@ include("vmc_phys_cal.jl")
 include("run_para_opt_from_namelist.jl")
 include("run_phys_cal_from_namelist.jl")
 include("run_mvmc_150.jl")
+include("greenr2k.jl")
+using .GreenR2K: greenr2k
+export greenr2k
 
 # Export main functions
 export ParallelContext, serial_context, build_parallel_context, is_output_rank

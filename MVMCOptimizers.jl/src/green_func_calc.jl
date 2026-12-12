@@ -4,6 +4,23 @@ Green Function Calculation for VMCPhysCal
 Calculate and accumulate Green's functions for physical quantity measurement.
 """
 
+# Occupations are stored as spin blocks in canonical sampling and as
+# bits in grand-canonical sampling. Twist phases are in turns.
+@inline _twist_occ(num::AbstractVector, i) = num[i]
+@inline _twist_occ(mask::Integer, i) = isodd(mask >> (i - 1))
+
+function accumulate_twist!(values, twist, occupations, w)
+    for t in axes(twist, 2)
+        phase = 0.0
+        for k in axes(twist, 1)
+            slot, turn = twist[k, t]
+            phase += turn * _twist_occ(occupations, slot)
+        end
+        values[t] += w * cis(2π * phase)
+    end
+    return nothing
+end
+
 # Symbol spin (:up/:down) -> integer (0/1), matching C's spin encoding.
 # Reject anything else (e.g. :both or a typo) instead of silently mapping it to
 # down spin, so malformed data surfaces.
@@ -139,6 +156,7 @@ function initialize_phys_quantities!(state::VMCOptimizationState, data::ExpertMo
     n_cis_ajs_ckt_alt_dc = length(data.green_two_terms)
 
     phys = PhysicalQuantities(n_cis_ajs, n_cis_ajs_ckt_alt, n_cis_ajs_ckt_alt_dc)
+    phys.phys_twist = zeros(ComplexF64, size(data.twist, 2))
     phys.phys_nbody = zeros(ComplexF64, length(data.nbody_g))
     phys.cis_ajs_idx = cis_ajs_idx
     phys.cis_ajs_ckt_alt_idx = cis_ajs_ckt_alt_idx
@@ -161,6 +179,7 @@ function reset_phys_quantities!(state::VMCOptimizationState)
     fill!(phys.phys_cis_ajs_ckt_alt, 0.0 + 0.0im)
     fill!(phys.local_cis_ajs_ckt_alt_dc, 0.0 + 0.0im)
     fill!(phys.phys_cis_ajs_ckt_alt_dc, 0.0 + 0.0im)
+    fill!(phys.phys_twist, 0.0 + 0.0im)
     fill!(phys.phys_nbody, 0.0 + 0.0im)
     fill!(phys.phys_lanczos_qqqq, 0.0 + 0.0im)
     fill!(phys.phys_lanczos_qcisajsq, 0.0 + 0.0im)
@@ -1315,6 +1334,7 @@ function calculate_green_func_into!(
     # 2-body Green's function (product): <c†_i c_j> × conj(<c†_k c_l>)
     # using the resolved 1-based index pairs into the one-body Greens above.
     accumulate_factored_green!(dst, phys, w)
+    accumulate_twist!(dst.phys_twist, data.twist, ele_num, w)
     for (k, term) in enumerate(data.nbody_g)
         dst.phys_nbody[k] += w * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
                                             ele_proj_cnt, data, state, all_complex)
@@ -1502,6 +1522,7 @@ function calculate_green_func_fsz_into!(
     end
 
     # Factored 2-body Green uses the one-body locals produced above.
+    accumulate_twist!(dst.phys_twist, data.twist, ele_num, w)
     for (k, term) in enumerate(data.nbody_g)
         dst.phys_nbody[k] += w * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
                                             ele_proj_cnt, data, state, true, ele_spn)

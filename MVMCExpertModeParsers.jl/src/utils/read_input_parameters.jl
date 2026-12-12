@@ -142,17 +142,25 @@ function _rbm_section_nparam(terms)::Int
     return max(0, maximum(t.idx for t in terms) + 1)
 end
 
-function count_rbm_parameters(data::ExpertModeData)::Int
-    return _rbm_section_nparam(data.charge_rbm_phys_layer_terms) +
-           _rbm_section_nparam(data.spin_rbm_phys_layer_terms) +
-           _rbm_section_nparam(data.general_rbm_phys_layer_terms) +
-           _rbm_section_nparam(data.charge_rbm_hidden_layer_terms) +
-           _rbm_section_nparam(data.spin_rbm_hidden_layer_terms) +
-           _rbm_section_nparam(data.general_rbm_hidden_layer_terms) +
-           _rbm_section_nparam(data.charge_rbm_phys_hidden_terms) +
-           _rbm_section_nparam(data.spin_rbm_phys_hidden_terms) +
-           _rbm_section_nparam(data.general_rbm_phys_hidden_terms)
+# The model header reserves slots even when no site uses the final index.
+# Only manually constructed data needs to infer widths from the mappings.
+@inline function rbm_section_sizes(data::ExpertModeData)::NTuple{9, Int}
+    widths = data.rbm_declared_widths
+    widths === nothing || return widths
+    return (
+        _rbm_section_nparam(data.charge_rbm_phys_layer_terms),
+        _rbm_section_nparam(data.spin_rbm_phys_layer_terms),
+        _rbm_section_nparam(data.general_rbm_phys_layer_terms),
+        _rbm_section_nparam(data.charge_rbm_hidden_layer_terms),
+        _rbm_section_nparam(data.spin_rbm_hidden_layer_terms),
+        _rbm_section_nparam(data.general_rbm_hidden_layer_terms),
+        _rbm_section_nparam(data.charge_rbm_phys_hidden_terms),
+        _rbm_section_nparam(data.spin_rbm_phys_hidden_terms),
+        _rbm_section_nparam(data.general_rbm_phys_hidden_terms),
+    )
 end
+
+count_rbm_parameters(data::ExpertModeData) = sum(rbm_section_sizes(data))
 
 function count_orbital_parameters(data::ExpertModeData)::Int
     if data.modpara.n_orbital_idx > 0
@@ -210,7 +218,7 @@ function _orbital_parallel_offset(data::ExpertModeData)::Int
 end
 
 """
-    read_input_parameters!(data::ExpertModeData, namelist_path::String) -> ExpertModeData
+    read_input_parameters!(data::ExpertModeData, namelist_path::String; strict=false) -> ExpertModeData
 
 Apply optional `In*.def` parameter overlays to `data`. Equivalent
 to C's `ReadInputParameters()` in `vmcmain.c:268`.
@@ -229,6 +237,7 @@ keyword argument.
 | `InOrbitalParallel` | `data.orbital_terms` matching `.idx - offset` |
 | `InOrbitalGeneral` | `data.orbital_terms` matching `.idx` (fsz layout) |
 | `InOptTrans` | `data.opt_trans` |
+| `InSpinJastrow` | `data.spinjastrow_params` |
 | `InDH2` | `data.doublon_holon_2site_params` |
 | `InDH4` | `data.doublon_holon_4site_params` |
 | `InChargeRBM_PhysLayer` / `_HiddenLayer` / `_PhysHidden` | `charge_rbm_*_terms` |
@@ -253,8 +262,9 @@ order; calling out of sequence is undefined.
 - `namelist_path::String`: path to `namelist.def`. Sibling `In*.def`
   paths listed inside are resolved relative to this file's directory.
 
-Files are optional: missing `In*.def` entries (or files referenced by
-`namelist.def` but absent on disk) are silently skipped.
+Expert-mode runners use `strict=true` to require every named file and
+check the header count and each indexed parameter before applying a block.
+The default Julia API also permits sparse RBM overlays and missing files.
 """
 function read_input_parameters!(data::ExpertModeData, namelist_path::String; strict = false)
     gather_retained_parameters!(data)
@@ -296,6 +306,14 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String; str
                     end
                 end
             end
+        elseif lowercase(file_type) == "inspinjastrow"
+            file_type = "InSpinJastrow"
+            n = length(data.spinjastrow_params)
+            params = parse_indexed_input_parameter_file_strict(
+                joinpath(base_dir, file_path), n, n, file_type,
+            )
+            all(isreal, params) || error("InSpinJastrow requires real parameters")
+            copyto!(data.spinjastrow_params, params)
         elseif file_type == "InDH2"
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
@@ -373,31 +391,15 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String; str
                 )
                 copyto!(data.opt_trans, params)
             end
-        elseif startswith(file_type, "InChargeRBM_") ||
-               startswith(file_type, "InSpinRBM_") ||
-               startswith(file_type, "InGeneralRBM_")
+        elseif get(RETAINED_INPUT_FAMILIES, file_type, nothing) in RETAINED_RBM_FAMILIES
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
-                params = parse_input_parameter_file(full_path)
-                if file_type == "InChargeRBM_PhysLayer"
-                    _set_rbm_terms_from_params!(data.charge_rbm_phys_layer_terms, params)
-                elseif file_type == "InSpinRBM_PhysLayer"
-                    _set_rbm_terms_from_params!(data.spin_rbm_phys_layer_terms, params)
-                elseif file_type == "InGeneralRBM_PhysLayer"
-                    _set_rbm_terms_from_params!(data.general_rbm_phys_layer_terms, params)
-                elseif file_type == "InChargeRBM_HiddenLayer"
-                    _set_rbm_terms_from_params!(data.charge_rbm_hidden_layer_terms, params)
-                elseif file_type == "InSpinRBM_HiddenLayer"
-                    _set_rbm_terms_from_params!(data.spin_rbm_hidden_layer_terms, params)
-                elseif file_type == "InGeneralRBM_HiddenLayer"
-                    _set_rbm_terms_from_params!(data.general_rbm_hidden_layer_terms, params)
-                elseif file_type == "InChargeRBM_PhysHidden"
-                    _set_rbm_terms_from_params!(data.charge_rbm_phys_hidden_terms, params)
-                elseif file_type == "InSpinRBM_PhysHidden"
-                    _set_rbm_terms_from_params!(data.spin_rbm_phys_hidden_terms, params)
-                elseif file_type == "InGeneralRBM_PhysHidden"
-                    _set_rbm_terms_from_params!(data.general_rbm_phys_hidden_terms, params)
-                end
+                # C ReadInputParameters checks the width of the individual
+                # family. A tied RBM maps many sites to the same parameter.
+                family = RETAINED_INPUT_FAMILIES[file_type]
+                section = findfirst(==(family), RETAINED_RBM_FAMILIES)::Int
+                params = _read_overlay(full_path, file_type, rbm_section_sizes(data)[section], strict)
+                _set_rbm_terms_from_params!(getfield(data, family), params)
             end
         end
         params === nothing || retain_input_overlay!(data, file_type, params)

@@ -312,6 +312,7 @@ mutable struct PhysicalQuantities
     local_cis_ajs_ckt_alt_dc::Vector{ComplexF64}
     phys_cis_ajs_ckt_alt_dc::Vector{ComplexF64}
     phys_nbody::Vector{ComplexF64}
+    phys_twist::Vector{ComplexF64}
 
     # Canonical one-body Green list (ri, si, rj, sj), C-compatible order.
     # When TwoBodyGEx is present this includes appended factored constituents
@@ -342,6 +343,7 @@ mutable struct PhysicalQuantities
             zeros(ComplexF64, n_cis_ajs_ckt_alt),
             zeros(ComplexF64, n_cis_ajs_ckt_alt_dc),
             zeros(ComplexF64, n_cis_ajs_ckt_alt_dc),
+            ComplexF64[],
             ComplexF64[],
             NTuple{4,Int}[],
             Tuple{Int,Int}[],

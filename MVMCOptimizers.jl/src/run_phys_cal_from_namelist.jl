@@ -12,7 +12,7 @@ used by the PhysCal reference gate.
     parse → seed RNG → read_opt_para_file! → read_input_parameters!
           → sync_modified_parameter! → vmc_phys_cal!(data; rng, output_dir)
 
-Unlike `run_para_opt_from_namelist`, this runner deliberately does **not** call
+When given a fixed parameter file, this runner does not call
 `init_parameter!` or `init_qp_weight!`. `vmc_phys_cal!` performs both internally:
 its save → `init_parameter!` → restore dance consumes the SFMT RNG exactly once
 to match C's single `InitParameter()` (`vmc_phys_cal.jl`), and it calls
@@ -33,9 +33,8 @@ Set `binary_output=true` for C 1.5.0 binary parameter records (`-b`).
 # Arguments
 - `namelist_path::AbstractString`: path to `namelist.def`; sibling `.def` files
   resolve relative to it.
-- `opt_para::AbstractString` (**required**): path to the committed fixed
-  `zqp_opt.dat`. Explicit and required — the gate must be deterministic about
-  which parameters it consumed.
+- `opt_para` (required) gives the path to a fixed parameter file.
+  Pass `nothing` for seeded initialization with only the In*.def overlays.
 - `mode::Symbol`: `:real` / `:cmp` / `:fsz` sanity label (validated for the
   documented set; the real execution path is determined by the parsed `.def`
   files, as in `run_para_opt_from_namelist`, so it is not passed downstream).
@@ -67,10 +66,11 @@ A `NamedTuple` `(; status, output_dir, n_para_consumed)`:
 """
 function run_phys_cal_from_namelist(
     namelist_path::AbstractString;
-    opt_para::AbstractString,
+    opt_para::Union{AbstractString,Nothing},
     mode::Symbol,
     seed::Union{Integer,Nothing} = nothing,
     binary_output::Bool = false,
+    _group = nothing,
     output_dir::Union{AbstractString,Nothing} = nothing,
 )
     mode in (:real, :cmp, :fsz) ||
@@ -106,7 +106,7 @@ function run_phys_cal_from_namelist(
     validate_supported_modpara(data.modpara)
     validate_supported_phys_cal_modpara(data.modpara)
     validate_supported_phys_cal_data(data)
-    ctx = build_parallel_context(data.modpara.nsplit_size)
+    ctx = build_parallel_context(data.modpara.nsplit_size, _group)
 
     # 2. Seed the SFMT19937 RNG (C-compatible convention) and pass it to
     #    vmc_phys_cal! so its single internal RNG consumption is reproducible.
@@ -123,12 +123,22 @@ function run_phys_cal_from_namelist(
     ctimer_start!(c_timer, 13)  # [13] InitParameter
 
     # 3. Load the fixed optimized parameters (strict; returns the consumed count).
-    n_para_consumed = read_opt_para_file!(data, String(opt_para))
+    n_para_consumed = if isnothing(opt_para)
+        # SFMT uses process-global state. Replay the initialization draws
+        # inside vmc_phys_cal! just as for a file-backed parameter vector.
+        init_parameter!(data; rng)
+        Random.seed!(rng, actual_seed)
+        0
+    else
+        read_opt_para_file!(data, String(opt_para))
+    end
 
     # 4. In*.def overlays (C ReadInputParameters), after the fixed load so any
     #    overlay wins — matching C's order.
-    read_input_parameters!(data, namelist_str)
+    read_input_parameters!(data, namelist_str; strict = true)
     validate_real_coefficients(data)
+    # MultiDef must finish input checks in every group before any output.
+    isnothing(_group) || MPI.Barrier(MPI.COMM_WORLD)
 
     # 5. Slater rescale before PhysCal. C enables DH/GJ shift flags only in Opt mode.
     #    MPI R1: rank0 fixed parameters are broadcast before local sync, matching

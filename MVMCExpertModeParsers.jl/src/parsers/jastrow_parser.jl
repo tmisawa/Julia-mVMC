@@ -395,12 +395,12 @@ the term vector, the symmetric JastrowIdx table and the OptFlags together.
 Returns `nothing` for any other layout, so the generic parser keeps its
 diagnostics and legacy-format support.
 """
-function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int)
+function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int; spin = false)
     content = read_def_file(filepath)
     lines = split(content, '\n')
     length(lines) >= 5 || return nothing
     header = split(clean_line(lines[2]))
-    (length(header) >= 2 && startswith(header[1], "NJastrowIdx")) || return nothing
+    (length(header) >= 2 && startswith(header[1], spin ? "NSpinJastrowIdx" : "NJastrowIdx")) || return nothing
     n_jastrow_idx = safe_parse_int(header[2], -1)
     n_jastrow_idx >= 0 || return nothing
     is_complex_flag = false
@@ -410,10 +410,10 @@ function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int)
             is_complex_flag = safe_parse_int(ct[2], 0) != 0
         end
     end
-    expected = nsite * (nsite - 1)
+    expected = spin && n_jastrow_idx == 0 ? 0 : nsite * (nsite - 1)
     table = fill(-1, nsite, nsite)
     directed = fill(false, nsite, nsite)
-    terms = Vector{JastrowTerm}(undef, expected)
+    terms = Vector{JastrowTerm}(undef, spin ? 0 : expected)
     row = 0
     li = 6
     zero = ComplexF64(0.0, 0.0)
@@ -436,7 +436,7 @@ function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int)
         elseif table[a+1, b+1] != n
             return nothing
         end
-        terms[row+1] = JastrowTerm(i, j, zero, is_complex_flag)
+        spin || (terms[row+1] = JastrowTerm(i, j, zero, is_complex_flag))
         row += 1
     end
     opt_flags = Dict{Int,Int}()
@@ -447,6 +447,9 @@ function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int)
         tok, idx, flag, _, _ = parsed
         tok == 0 && continue
         tok == 2 || return nothing
+        if spin
+            0 <= idx < n_jastrow_idx && !haskey(opt_flags, idx) && flag in (0, 1) || return nothing
+        end
         n_opt_tokens += 2
         idx >= 0 && (opt_flags[idx] = flag)
     end
@@ -455,4 +458,24 @@ function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int)
         true, terms, n_jastrow_idx, opt_flags, is_complex_flag, "", length(lines),
     )
     return result, table
+end
+
+# Read this block after Gutzwiller and Jastrow so namelist order cannot move
+# its flags. Only the symmetric class matrix and dense coefficients are needed.
+function read_spinjastrow!(data::ExpertModeData, path::String)
+    isfile(path) || error("Required SpinJastrow file not found: $path")
+    data.modpara.nsite > 0 || error("SpinJastrow requires Nsite")
+    parsed = parse_jastrow_def_fast(path, data.modpara.nsite; spin = true)
+    isnothing(parsed) && error("Invalid SpinJastrow definition in $path")
+    result, table = parsed
+    result.is_complex_flag && error("SpinJastrow requires ComplexType 0")
+    data.spinjastrow_idx = table
+    data.spinjastrow_params = zeros(ComplexF64, result.n_jastrow_idx)
+    layout = projection_layout(data)
+    ensure_optimization_flags_size!(data, 2 * layout.n_proj)
+    for (idx, flag) in result.opt_flags
+        real_idx = 2 * (layout.spinjastrow_offset + idx) + 1
+        data.optimization_flags[real_idx] = Bool(flag)
+        data.optimization_flags[real_idx+1] = false
+    end
 end

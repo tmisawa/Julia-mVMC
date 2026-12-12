@@ -183,12 +183,12 @@ guard 付きで `MPI.Init()` し（二重 Init 回避、F13）、library 側か�
 `MPI.Finalize()` を呼ばない（MPI.jl が Julia exit 時に自動 finalize）。
 `size0 % nsplit_size != 0` は C と同じく warning のみで継続する（F8）。
 """
-function build_parallel_context(nsplit_size::Int)
-    mode = resolve_mpi_mode()
+function build_parallel_context(nsplit_size::Int, group=nothing)
+    mode = isnothing(group) ? resolve_mpi_mode() : :mpi
     mode === :serial && return serial_context()
 
     MPI.Initialized() || MPI.Init()
-    comm0 = MPI.Comm_dup(MPI.COMM_WORLD)
+    comm0 = MPI.Comm_dup(isnothing(group) ? MPI.COMM_WORLD : group)
     rank0 = MPI.Comm_rank(comm0)
     size0 = MPI.Comm_size(comm0)
 

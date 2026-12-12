@@ -162,14 +162,14 @@ mutable struct ModParaParameters
         grand_canonical::Bool = false,
         gc_init_nelec::Int = -1,
         nsr_opt_itr_step::Int = 1000,
-        nsr_opt_itr_smp::Int = 1000,
-        nsr_opt_fix_smp::Int = 0,
-        nvmc_warmup::Int = 1000,
+        nsr_opt_itr_smp::Int = DEFAULT_NSR_OPT_ITR_SMP,
+        nsr_opt_fix_smp::Int = 1,
+        nvmc_warmup::Int = DEFAULT_NVMC_WARMUP,
         nvmc_interval::Int = 1,
-        nvmc_sample::Int = 10000,
-        dsr_opt_red_cut::Float64 = 1e-6,
-        dsr_opt_sta_del::Float64 = 0.0,
-        dsr_opt_step_dt::Float64 = 0.01,
+        nvmc_sample::Int = DEFAULT_NVMC_SAMPLE,
+        dsr_opt_red_cut::Float64 = DEFAULT_DSR_OPT_RED_CUT,
+        dsr_opt_sta_del::Float64 = DEFAULT_DSR_OPT_STA_DEL,
+        dsr_opt_step_dt::Float64 = DEFAULT_DSR_OPT_STEP_DT,
         dsr_opt_cg_tol::Float64 = 1e-10,
         nsr_opt_cg_max_iter::Int = 0,
         nsrcg::Int = 0,
@@ -200,7 +200,7 @@ mutable struct ModParaParameters
         n_one_body_g::Int = 0,
         n_two_body_g::Int = 0,
         n_two_body_g_ex::Int = 0,
-        nex_update_path::Int = 1,
+        nex_update_path::Int = DEFAULT_NEX_UPDATE_PATH,
         n_orbital_idx::Int = 0,
     )
         new(
@@ -774,6 +774,8 @@ mutable struct ExpertModeData
     # Variational parameters
     gutzwiller_terms::Vector{GutzwillerTerm}
     jastrow_terms::Vector{JastrowTerm}
+    spinjastrow_params::Vector{ComplexF64}
+    spinjastrow_idx::Matrix{Int}
     orbital_terms::Vector{OrbitalTerm}
 
     # Index arrays for projection factors (C implementation equivalents)
@@ -847,7 +849,12 @@ mutable struct ExpertModeData
 
     # Declared C Para slots without a mapped term must survive SR and file loads.
     # Each family is independently invalidated when its declared width changes.
+    rbm_declared_widths::Union{Nothing, NTuple{9, Int}}
     retained_parameters::Dict{Symbol,Vector{ComplexF64}}
+
+    lattice_dims::NTuple{4,Int}
+    lattice_sites::Vector{NTuple{4,Int}}
+    twist::Matrix{Tuple{Int,Float64}}  # (spin-orbital slot, phase in turns) per row
 
     function ExpertModeData()
         new(
@@ -869,6 +876,8 @@ mutable struct ExpertModeData
             ComplexF64[],
             GutzwillerTerm[],
             JastrowTerm[],
+            ComplexF64[],
+            zeros(Int, 0, 0),
             OrbitalTerm[],
             Int[],
             zeros(Int, 0, 0),
@@ -916,7 +925,11 @@ mutable struct ExpertModeData
             0,
             0,  # i_flg_orbital_general, i_flg_orbital_anti_parallel, i_flg_orbital_parallel (default: 0)
             0,  # n_orbital_anti_parallel (NArrayAP, default: 0)
+            nothing, # rbm_declared_widths
             Dict{Symbol,Vector{ComplexF64}}(),
+            (0, 0, 0, 0),
+            NTuple{4,Int}[],
+            Matrix{Tuple{Int,Float64}}(undef, 0, 0),
         )
     end
 end
@@ -928,9 +941,7 @@ end
 """
     projection_layout(data::ExpertModeData) -> ProjectionLayout
 
-Return C-compatible projection offsets for the currently parsed data. SpinJastrow
-is deliberately zero until the parser implements it; `parse_expert_mode_files`
-hard-fails present SpinJastrow inputs rather than silently accepting them.
+Return C-compatible projection offsets for the currently parsed data.
 """
 function projection_layout(data::ExpertModeData)::ProjectionLayout
     n_gutz = _projection_count_from_header_or_terms(
@@ -941,7 +952,7 @@ function projection_layout(data::ExpertModeData)::ProjectionLayout
         data.n_jastrow_idx,
         length(data.jastrow_terms),
     )
-    n_spinjast = 0
+    n_spinjast = length(data.spinjastrow_params)
     n_dh2 = length(data.doublon_holon_2site_indices)
     n_dh4 = length(data.doublon_holon_4site_indices)
 
@@ -981,6 +992,9 @@ function projection_parameters(
     end
     for i = 1:min(layout.n_jastrow, length(data.jastrow_terms))
         params[layout.jastrow_offset+i] = data.jastrow_terms[i].value
+    end
+    for i in eachindex(data.spinjastrow_params)
+        params[layout.spinjastrow_offset+i] = data.spinjastrow_params[i]
     end
     for i = 1:min(6 * layout.n_dh2, length(data.doublon_holon_2site_params))
         params[layout.dh2_offset+i] = data.doublon_holon_2site_params[i]
