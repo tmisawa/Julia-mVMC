@@ -31,6 +31,24 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
         withenv("JULIA_MVMC_INNER_THREADS"=>"0") do
             M.update_m_all_real!(0,0,moved,1,qps+1,data,reference)
         end
+        # FSZ takes a global electron index and explicit spins. Interleave
+        # the two sectors and move the first up electron to the last slot.
+        order = vec(permutedims(reshape(1:n, n÷2, 2)))
+        order = circshift(order, -1)
+        spins = Int.(order .> n÷2)
+        fsz = deepcopy(state)
+        planes = reshape(view(fsz.slater_matrix.inv_m_real, 1:n^2*qps), n, n, qps)
+        planes .= planes[order, order, :]
+        first_qp = min(2, qps)
+        fill!(fsz.workspace.hop_vec1_real, NaN)
+        fill!(fsz.workspace.hop_vec2_real, NaN)
+        M.update_m_all_fsz_real!(n-1, 0, moved[order], spins, first_qp, qps+1, data, fsz)
+        for q in 1:qps
+            expected_state = q < first_qp ? state : reference
+            expected_inv = reshape(view(expected_state.slater_matrix.inv_m_real, 1:n^2*qps), n, n, qps)
+            @test planes[:, :, q] ≈ expected_inv[order, order, q] atol=1e-12 rtol=1e-12
+            @test fsz.slater_matrix.pf_m_real[q] ≈ expected_state.slater_matrix.pf_m_real[q]
+        end
         withenv("JULIA_MVMC_INNER_THREADS"=>"1") do
             for repeat in 1:4
                 actual = deepcopy(state)

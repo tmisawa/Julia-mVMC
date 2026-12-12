@@ -39,6 +39,25 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
             sm.inv_m_real[(i-1)*nsz+j] = Mi[i, j]
         end
         sm.pf_m_real[1] = 1.0
+        # Proposal rows are reusable in the sampler, but a measurement
+        # must not touch them. Poison all scratch before each transition.
+        work = state.workspace
+        spins = [0, 0, 1, 1]
+        for (proposal, args) in (
+            (MVMCOptimizers.calculate_new_pf_m_two2_real!, (new,)),
+            (MVMCOptimizers.calculate_new_pf_m_two2_fsz_real!, (new, spins)),
+        )
+            shared, private = zeros(1), zeros(1)
+            rows = MVMCOptimizers._exchange_rows_real(work, nsz)
+            foreach(row -> fill!(row, NaN), rows)
+            proposal(0, 0, 1, 0, private, args..., 1, 2, data, state)
+            @test all(row -> all(isnan, row), rows)
+            proposal(0, 0, 1, 0, shared, args..., 1, 2, data, state, work)
+            @test shared == private
+        end
+        foreach(row -> fill!(row, NaN), MVMCOptimizers._exchange_work_real(work, nsz))
+        fsz = deepcopy(state)
+        MVMCOptimizers.update_m_all_two_fsz_real!(0, 0, 1, 0, 0, 1, new, spins, 1, 2, data, fsz)
         MVMCOptimizers.update_m_all_two_real!(0, 0, 1, 0, 0, 1, new, 1, 2, data, state)
         updated = permutedims(reshape(copy(sm.inv_m_real), nsz, nsz))
         @test all(isfinite, updated)
@@ -46,6 +65,9 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
         # Rank-2 update of a 4x4 inverse with O(1) entries: 64 eps * cond budget.
         exact = inv(Mnew)
         budget = 64 * eps(Float64) * cond(Mold) * cond(Mnew)
+        fsz_inv = transpose(reshape(fsz.slater_matrix.inv_m_real, nsz, nsz))
+        @test maximum(abs.(fsz_inv - exact)) <= budget * maximum(abs.(exact))
+        @test isapprox(fsz.slater_matrix.pf_m_real[1], sm.pf_m_real[1]; rtol=budget)
         @test maximum(abs.(updated - exact)) <= budget * maximum(abs.(exact))
         # |Pf(Mnew)/Pf(Mold)| = sqrt(|det(Mnew)/det(Mold)|)
         @test isapprox(abs(sm.pf_m_real[1]), sqrt(abs(det(Mnew) / det(Mold))); rtol = budget)
