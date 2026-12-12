@@ -32,9 +32,13 @@ def compare(args, root):
             params.write_text(text)
             times[impl, name] = []
 
-    julia = launch + ["julia", "--startup-file=no", "-t1", f"--project={here.parents[1]}",
-                      str(here / "mpi_worker.jl"), str(root / "Julia"), str(args.ranks),
-                      str(args.steps)]
+    julia = launch + ["julia", "--startup-file=no", "-t1", f"--project={here.parents[1]}"]
+    if args.sysimage:
+        julia.append(f"--sysimage={args.sysimage.resolve()}")
+    if args.cli:
+        julia += [str(here.parents[1] / "tool" / "vmc.jl"), "-e", "namelist.def"]
+    else:
+        julia += [str(here / "mpi_worker.jl"), str(root / "Julia"), str(args.ranks), str(args.steps)]
     if not args.cold:
         output = subprocess.check_output(julia + [str(args.reps)], env=env, text=True)
         for line in output.splitlines():
@@ -52,7 +56,10 @@ def compare(args, root):
                 order.append(("Julia", None))
             for impl, binary in (order if trial % 2 == 0 else reversed(order)):
                 if impl == "Julia":
-                    cmd = julia + ["0", name]
+                    if args.cli:
+                        cmd = julia + (["zqp_opt.dat"] if name == "phys" else [])
+                    else:
+                        cmd = julia + ["0", name]
                 else:
                     cmd = launch + [str(binary.resolve()), "namelist.def"]
                     if name == "phys":
@@ -65,7 +72,8 @@ def compare(args, root):
                     times[impl, name].append(elapsed)
 
         def table(impl, kind):
-            suffix = "_001" if impl == "C" or name == "phys" else ""
+            indexed = impl == "C" or name == "phys" or (args.cli and impl == "Julia")
+            suffix = "_001" if indexed else ""
             path = root / impl / name / "output" / f"zvo_{kind}{suffix}.dat"
             rows = path.read_text().splitlines()
             if kind == "out":
@@ -98,7 +106,11 @@ if __name__ == "__main__":
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--cold", action="store_true",
                         help="time each Julia job from mpiexec through process exit too")
+    parser.add_argument("--cli", action="store_true",
+                        help="use tool/vmc.jl for Julia and include process launch for all jobs")
+    parser.add_argument("--sysimage", type=Path, help="optional Julia system image")
     args = parser.parse_args()
+    args.cold |= args.cli
     assert min(args.split, args.ranks, args.steps, args.reps) >= 1
     assert args.ranks % args.split == 0 and 320 % (args.ranks // args.split) == 0
     with tempfile.TemporaryDirectory() as tmp:

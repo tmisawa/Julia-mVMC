@@ -112,6 +112,7 @@ export run_mvmc_150
 export read_initial_def!
 export read_opt_para_file!
 
+include("cli.jl")
 include("precompile.jl")
 
 end # module MVMCOptimizers

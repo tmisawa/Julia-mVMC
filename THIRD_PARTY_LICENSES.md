@@ -86,6 +86,15 @@ The full C mVMC source itself is **not** bundled.
 
 ---
 
+## Julia ports of mVMC tools
+
+The Julia implementations of greenr2k, ComplexUHF and respack2wan90
+follow the [mVMC 1.5.0 source](https://github.com/issp-center-dev/mVMC/tree/v1.5.0)
+distributed under GPL-3.0-or-later. ComplexUHF carries the University of
+Tokyo's 2016 copyright and the DCore conversion utility its 2017 copyright.
+The [upstream license](https://github.com/issp-center-dev/mVMC/blob/v1.5.0/COPYING)
+and this repository's LICENSE apply to the respective sources.
+
 ## Credit consent
 
 Satoshi Terasaki (AtelierArith) has confirmed his consent to be

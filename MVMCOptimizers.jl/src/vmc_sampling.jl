@@ -5625,13 +5625,25 @@ function update_m_all_real!(
             vec2[msj+1] = slater_elm_real[slt_offset+rsa*n_site2+rsj+1]
         end
 
-        # Calculate vec1[i] = sum_j (-invM[j][i] * sltE[a][rsj]) with 16
+        # Calculate vec1[i] = sum_j (-invM[j][i] * sltE[a][rsj]) with up to 32
         # independent accumulators held in registers across the inner sum.
         # The per-element addition order over j is unchanged, so this is the
         # same arithmetic as the scalar C loop (no FMA).
+        # Halve the strided passes over large planes while retaining the
+        # 16-element block for small systems and the remaining columns.
         @inbounds begin
             i0 = 0
-            while i0 + 16 <= n_size
+            while i0 + 32 <= n_size
+                Base.Cartesian.@nexprs 32 k -> (a_k = 0.0)
+                for msj = 0:(n_size-1)
+                    slt_e_aj = vec2[msj+1]
+                    base = inv_offset + msj*n_size + i0
+                    Base.Cartesian.@nexprs 32 k -> (a_k += -inv_m_real[base+k] * slt_e_aj)
+                end
+                Base.Cartesian.@nexprs 32 k -> (vec1[i0+k] = a_k)
+                i0 += 32
+            end
+            if i0 + 16 <= n_size
                 Base.Cartesian.@nexprs 16 k -> (a_k = 0.0)
                 for msj = 0:(n_size-1)
                     slt_e_aj = vec2[msj+1]

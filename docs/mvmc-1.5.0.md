@@ -26,7 +26,7 @@
 | SpinJastrow | `SpinJastrow` と `InSpinJastrow` を読み、実数パラメータでスピン密度の積を指数に加える。SR と再開ファイルでは Jastrow の直後に置く。[テスト](../test/integration/spinjastrow.jl) |
 | Twist | `Lattice` と `Twist` を使った期待値測定。実部、虚部、絶対値、偏角を `zvo_twist_001.dat` などに出力する。[テスト](../test/integration/twist.jl) |
 | greenr2k | 一体相関、密度・スピン構造因子の Fourier 変換と標準誤差、FermiSurfer 向けデータの出力 |
-| その他 | MPI の全組み合わせの同等性は未確認。ComplexUHF の変更は未移植 |
+| その他 | MPI の全組み合わせの同等性は未確認。GPU の全機能は未検証 |
 
 ## 1.4.0 の入力から移行する場合
 
@@ -53,7 +53,19 @@ MPI.jl と同じ MPI の `mpiexec` を使う。最後の例では空白区切り
 省略した場合は乱数初期化と `In*.def` を使う。物理量測定の Julia API では
 `opt_para=nothing` がこの指定に対応する。CLI では `OutputDir` の省略時は
 `output` に出力する。`-b` はパラメータをバイナリ形式で保存する。
-Standard モードには下記の `run_mvmc_150` を使う。
+Standard モードは `julia --project=. tool/vmc.jl -s StdFace.def` で実行できる。
+入力生成に上流 1.5.0 の `vmcdry.out` を使い、生成後の求解は Julia が行う。
+実行ファイルは PATH または `MVMC_150_DRY_BIN` で指定する。
+`-o` は Julia で既定の OptTrans 読込を有効にしたままにする。
+`-F N` には正の整数を指定する。Julia では毎ステップ出力ファイルを閉じる。
+
+## 補助プログラム
+
+- ComplexUHF は入力ディレクトリから `julia --project=/path/to/Julia-mVMC /path/to/Julia-mVMC/tool/uhf.jl namelist.def` で実行する。
+  固有値が縮退している場合は、同じ部分空間でも LAPACK の実装によって軌道の基底や位相が変わることがある。
+- RESPACK から Wannier90 への変換は、RESPACK の出力ルートで
+  `julia /path/to/Julia-mVMC/tool/respack2wan90.jl [seedname]` を実行する。
+  既定のファイル接頭辞は `zvo`。最終行の後に空行がなくても末尾の行列を読み取る。
 
 ## greenr2k での後処理
 
@@ -184,5 +196,5 @@ Power-Lanczos 第2ステップの動作を確認した。
 | 一般軌道の第1ステップ | 粒子数固定の `NLanczosMode=1` で対角項とスピン反転を含む Trans を使用可能。[テスト](../test/integration/fsz_lanczos.jl)。更新経路 0、局在スピンなし、スピン射影なし、再重み付けなし、分割なし。BackFlow でもこのモードは対角項と Trans に限定 |
 | Lanczos の異常終了 | 第1ステップの重なり行列が特異な場合と、実数係数の判別式が負になる場合には計算を停止する |
 | MPI | 直接法の独立連鎖で 2・4 ランクの最適化と物理量出力を比較。分割実行の対応範囲と計測条件は上記および性能記録を参照 |
-| 上流固有の変更 | C のビルド・ABI、StdFace、ComplexUHF、respack2wan90、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
+| 上流固有の変更 | C のビルド・ABI、StdFace 本体、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
 | 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量、GPU |
