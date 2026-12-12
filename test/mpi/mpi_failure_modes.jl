@@ -7,7 +7,7 @@
 #                    rejected before MPI.Init().
 #   nsplit_srcg - NSplitSize > 1 with SR-CG must be rejected before MPI.Init().
 #   nsplit_opttrans - NSplitSize > 1 with OptTrans must be rejected before MPI.Init().
-#   nsplit_fsz_projection - FSZ standard-projection NQPFull > 1 must be rejected before MPI.Init().
+#   nsplit_fsz_projection - FSZ spin projection must be rejected before MPI.Init().
 using MVMCOptimizers
 using MVMCExpertModeParsers
 using MPI
@@ -77,14 +77,14 @@ end
 function run_nsplit_fsz_projection_rejection()
     data = MVMCExpertModeParsers.ExpertModeData()
     data.modpara.nsplit_size = 2
-    data.modpara.nsp_gauss_leg = 1
+    data.modpara.nsp_gauss_leg = 2
     data.modpara.nmp_trans = 2
     data.n_qp_opt_trans = 1
     data.i_flg_orbital_general = 1
 
     expect_error_contains(
         () -> MVMCOptimizers.validate_supported_para_opt_data(data),
-        ("NSplitSize > 1 with FSZ standard-projection NQPFull > 1", "NMPTrans = 2"),
+        ("NSplitSize > 1 with FSZ spin projection", "NMPTrans = 2"),
     )
     MPI.Initialized() && error("FSZ projection split rejection should happen before MPI.Init()")
     println("failure-mode worker: nsplit_fsz_projection expected rejection ok")

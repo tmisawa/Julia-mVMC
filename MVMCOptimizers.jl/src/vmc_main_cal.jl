@@ -4053,6 +4053,42 @@ function _publish_real_maincal_batch!(batch::VMCRealMainCalBatch, slot::Int,
     return 0
 end
 
+# Both orbital layouts generate interleaved derivatives. The real SR
+# solver consumes only the real parameter in each pair, including for FSZ.
+@inline function _accumulate_sr_sample!(sr, deriv, w, e, sample, n, all_complex, store, threaded)
+    if all_complex
+        if store
+            calculate_oo_store!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o_store,
+                                deriv, w, e, sample, n; threaded)
+        else
+            calculate_oo!(sr.sr_opt_oo, sr.sr_opt_ho, deriv, w, e, n; threaded)
+        end
+    else
+        for i in 1:n
+            sr.sr_opt_o_real[i] = real(deriv[2i-1])
+        end
+        if store
+            calculate_oo_store_real!(sr.sr_opt_ho_real, sr.sr_opt_o_store_real,
+                                     sr.sr_opt_o_real, w, real(e), sample, n; threaded)
+        else
+            calculate_oo_real!(sr.sr_opt_oo_real, sr.sr_opt_ho_real, sr.sr_opt_o_real,
+                               w, real(e), n; threaded)
+        end
+    end
+    return nothing
+end
+
+function _finish_sr_samples!(sr, n, sample_start, count, all_complex, nsrcg)
+    if all_complex
+        finalize_oo_store!(sr.sr_opt_oo, sr.sr_opt_o_store, n, count;
+                           nsrcg, threaded=true, sample_start)
+    else
+        finalize_oo_store_real!(sr.sr_opt_oo_real, sr.sr_opt_o_store_real, n, count;
+                                nsrcg, threaded=true, sample_start)
+    end
+    return nothing
+end
+
 """
     vmc_main_cal!(data::ExpertModeData, state::VMCOptimizationState)
 
@@ -4645,60 +4681,8 @@ function vmc_main_cal!(
 
                 # Accumulate OO and HO ([43] calculate OO and HO)
                 ctimer_start!(c_timer, 43)
-                if all_complex
-                    if use_sr_store
-                        calculate_oo_store!(
-                            local_acc.sr_opt.sr_opt_oo,
-                            local_acc.sr_opt.sr_opt_ho,
-                            local_acc.sr_opt.sr_opt_o_store,
-                            sr_opt_o,
-                            w,
-                            e,
-                            sample,
-                            sr_opt_size,
-                            threaded = allow_inner_threads,
-                        )
-                    else
-                        calculate_oo!(
-                            local_acc.sr_opt.sr_opt_oo,
-                            local_acc.sr_opt.sr_opt_ho,
-                            sr_opt_o,
-                            w,
-                            e,
-                            sr_opt_size,
-                            threaded = allow_inner_threads,
-                        )
-                    end
-                else
-                    # Convert to real and calculate
-                    sr_opt_o_real = local_acc.sr_opt.sr_opt_o_real
-                    for i = 1:sr_opt_size
-                        sr_opt_o_real[i] = real(sr_opt_o[2*(i-1)+1])
-                    end
-
-                    if use_sr_store
-                        calculate_oo_store_real!(
-                            local_acc.sr_opt.sr_opt_ho_real,
-                            local_acc.sr_opt.sr_opt_o_store_real,
-                            sr_opt_o_real,
-                            w,
-                            real(e),
-                            sample,
-                            sr_opt_size,
-                            threaded = allow_inner_threads,
-                        )
-                    else
-                        calculate_oo_real!(
-                            local_acc.sr_opt.sr_opt_oo_real,
-                            local_acc.sr_opt.sr_opt_ho_real,
-                            sr_opt_o_real,
-                            w,
-                            real(e),
-                            sr_opt_size,
-                            threaded = allow_inner_threads,
-                        )
-                    end
-                end
+                _accumulate_sr_sample!(local_acc.sr_opt, sr_opt_o, w, e, sample, sr_opt_size,
+                                       all_complex, use_sr_store, allow_inner_threads)
                 ctimer_stop!(c_timer, 43)
                 if slot != 0
                     previous[slot] = sample
@@ -4770,27 +4754,8 @@ function vmc_main_cal!(
     # Finalize OO from stored samples ([45] multiply store OO)
     if nvmc_cal_mode == 0 && use_sr_store
         ctimer_start!(c_timer, 45)
-        if all_complex
-            finalize_oo_store!(
-                local_acc.sr_opt.sr_opt_oo,
-                local_acc.sr_opt.sr_opt_o_store,
-                sr_opt_size,
-                sample_size,
-                nsrcg = data.modpara.nsrcg != 0,
-                threaded = true,
-                sample_start = sample_start,
-            )
-        else
-            finalize_oo_store_real!(
-                local_acc.sr_opt.sr_opt_oo_real,
-                local_acc.sr_opt.sr_opt_o_store_real,
-                sr_opt_size,
-                sample_size,
-                nsrcg = data.modpara.nsrcg != 0,
-                threaded = true,
-                sample_start = sample_start,
-            )
-        end
+        _finish_sr_samples!(local_acc.sr_opt, sr_opt_size, sample_start, sample_size,
+                            all_complex, data.modpara.nsrcg != 0)
         ctimer_stop!(c_timer, 45)
     end
 
@@ -4874,13 +4839,9 @@ function vmc_main_cal_fsz!(
     n_opt_trans = MVMCExpertModeParsers.count_opt_trans_parameters(data)
     sr_opt_size = state.sr_opt.sr_opt_size
 
-    # Determine if using all complex or real mode
-    # FSZ typically uses complex mode
-    all_complex = true
-    orbital_complex = any(term -> term.is_complex, data.orbital_terms)
-    if data.modpara.complex_flag != 0 || orbital_complex
-        all_complex = true
-    end
+    # FSZ uses complex intermediates for the Hamiltonian and derivatives.
+    # The SR layout must match the real or complex solver on every rank.
+    all_complex = get_all_complex_flag(data)
     use_sr_store = data.modpara.nstore_o != 0 || data.modpara.nsrcg != 0
 
     # Clear all physical quantities (energy and SR optimization data)
@@ -4968,7 +4929,7 @@ function vmc_main_cal_fsz!(
             ele_spn,
             data,
             worker_state;
-            all_complex = all_complex,
+            all_complex = true,
             c_timer = c_timer,
         )
         ctimer_stop!(c_timer, 41)
@@ -5031,29 +4992,8 @@ function vmc_main_cal_fsz!(
 
             # Accumulate OO and HO ([43] calculate OO and HO)
             ctimer_start!(c_timer, 43)
-            if use_sr_store
-                calculate_oo_store!(
-                    local_acc.sr_opt.sr_opt_oo,
-                    local_acc.sr_opt.sr_opt_ho,
-                    local_acc.sr_opt.sr_opt_o_store,
-                    sr_opt_o,
-                    w,
-                    e,
-                    sample,
-                    sr_opt_size,
-                    threaded = allow_inner_threads,
-                )
-            else
-                calculate_oo!(
-                    local_acc.sr_opt.sr_opt_oo,
-                    local_acc.sr_opt.sr_opt_ho,
-                    sr_opt_o,
-                    w,
-                    e,
-                    sr_opt_size,
-                    threaded = allow_inner_threads,
-                )
-            end
+            _accumulate_sr_sample!(local_acc.sr_opt, sr_opt_o, w, e, sample, sr_opt_size,
+                                   all_complex, use_sr_store, allow_inner_threads)
             ctimer_stop!(c_timer, 43)
         end
     end
@@ -5075,15 +5015,8 @@ function vmc_main_cal_fsz!(
 
     if nvmc_cal_mode == 0 && use_sr_store
         ctimer_start!(c_timer, 45)
-        finalize_oo_store!(
-            local_acc.sr_opt.sr_opt_oo,
-            local_acc.sr_opt.sr_opt_o_store,
-            sr_opt_size,
-            sample_size,
-            nsrcg = data.modpara.nsrcg != 0,
-            threaded = true,
-            sample_start = sample_start,
-        )
+        _finish_sr_samples!(local_acc.sr_opt, sr_opt_size, sample_start, sample_size,
+                            all_complex, data.modpara.nsrcg != 0)
         ctimer_stop!(c_timer, 45)
     end
 

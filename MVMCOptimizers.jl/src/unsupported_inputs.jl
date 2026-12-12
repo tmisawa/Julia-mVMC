@@ -124,8 +124,8 @@ end
 
 Validate parameter-optimization settings that require parsed data, not just
 ModPara. `NSplitSize > 1` supports standard-projection `NQPFull > 1` when
-`NQPOptTrans == 1` on sz-conserved paths; OptTrans-derived QP sectors and FSZ
-standard-projection `NQPFull > 1` stay rejected with split.
+`NQPOptTrans == 1`. FSZ supports translation projection with `NSPGaussLeg = 1`.
+OptTrans-derived QP sectors remain unsupported with split.
 """
 function validate_supported_para_opt_data(data::ExpertModeData)
     validate_real_coefficients(data)
@@ -138,18 +138,10 @@ function validate_supported_para_opt_data(data::ExpertModeData)
     validate_nbody(data)
     validate_update_weights(data)
     if data.modpara.nsplit_size > 1
-        if data.i_flg_orbital_general != 0 &&
-           (data.modpara.nsp_gauss_leg > 1 || abs(data.modpara.nmp_trans) > 1)
-            error(
-                "NSplitSize > 1 with FSZ standard-projection NQPFull > 1 " *
-                "is not supported: " *
-                "split standard-projection sampling currently supports " *
-                "sz-conserved NQPFull > 1 paths only, got " *
-                "NSplitSize = $(data.modpara.nsplit_size), " *
-                "NSPGaussLeg = $(data.modpara.nsp_gauss_leg), " *
-                "NMPTrans = $(data.modpara.nmp_trans). Use NSplitSize = 1 " *
-                "or NSPGaussLeg = 1 and |NMPTrans| = 1 for FSZ inputs.",
-            )
+        if data.i_flg_orbital_general != 0 && data.modpara.nsp_gauss_leg > 1
+            error("NSplitSize > 1 with FSZ spin projection is not supported " *
+                  "(NSPGaussLeg = $(data.modpara.nsp_gauss_leg), " *
+                  "NMPTrans = $(data.modpara.nmp_trans)). Use NSPGaussLeg = 1.")
         end
         if _has_opt_trans_derived_qp_sectors(data)
             error(
@@ -171,8 +163,8 @@ end
 Validate physical-measurement-only ModPara combinations.
 
 Physical-measurement support for `NSplitSize > 1` is scoped by parsed data:
-sz-conserved Green and Lanczos paths are supported. FSZ/general-orbital
-and OptTrans-derived split combinations are rejected by
+sz-conserved Green and Lanczos paths and FSZ Green measurements are supported.
+Unsupported projection and Lanczos combinations are rejected by
 `validate_supported_phys_cal_data`.
 """
 function validate_supported_phys_cal_modpara(modpara::ModParaParameters)
@@ -198,14 +190,10 @@ function validate_supported_phys_cal_data(data::ExpertModeData)
     validate_nbody(data)
     validate_update_weights(data)
     if data.modpara.nsplit_size > 1
-        if data.i_flg_orbital_general != 0
-            error(
-                "NSplitSize > 1 is not supported for FSZ / general-orbital " *
-                "PhysCal in Julia-mVMC (got NSplitSize = " *
-                "$(data.modpara.nsplit_size), i_flg_orbital_general = " *
-                "$(data.i_flg_orbital_general)). Current PhysCal split " *
-                "support is limited to sz-conserved paths.",
-            )
+        if data.i_flg_orbital_general != 0 &&
+           (data.modpara.nsp_gauss_leg > 1 || data.modpara.lanczos_mode != 0)
+            error("NSplitSize > 1 for FSZ / general-orbital PhysCal requires " *
+                  "NSPGaussLeg = 1 and NLanczosMode = 0.")
         end
         if _has_opt_trans_derived_qp_sectors(data)
             error(
