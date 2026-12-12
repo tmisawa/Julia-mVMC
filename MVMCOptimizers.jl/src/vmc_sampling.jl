@@ -5,7 +5,9 @@ Monte Carlo sampling for electron configurations.
 """
 
 # Update type enum
-@enum UpdateType HOPPING EXCHANGE LOCALSPINFLIP NONE
+@enum UpdateType HOPPING EXCHANGE LOCALSPINFLIP NONE PAIRSPINFLIP
+include("weighted_updates.jl")
+include("initial_sample.jl")
 
 # NOTE: the legacy TimerOutputs-based profiler (MVMC_TIMER / TIMER_ENABLED[] /
 # VMC_TIMER / @timeit and enable_timer!/reset_timer!/show_timer/get_timer) was
@@ -1225,6 +1227,7 @@ function get_update_type(
     i_flg_orbital_general::Int,
     rng::AbstractRNG = Random.GLOBAL_RNG;
     two_sz::Int = 0,
+    weights = nothing,
 )::UpdateType
     if n_ex_update_path == 0
         return HOPPING
@@ -1232,6 +1235,7 @@ function get_update_type(
         r = rng_real2(rng)
         return r < 0.5 ? EXCHANGE : HOPPING
     elseif n_ex_update_path == 2
+        weights === nothing || return weighted_update(weights, rng_real2(rng))
         if i_flg_orbital_general == 0
             return EXCHANGE
         else
@@ -1291,27 +1295,7 @@ function make_initial_sample!(
     max_loops = 100
 
     while flag > 0 && loop < max_loops
-        # Initialize
-        fill!(ele_idx, -1)
-        fill!(ele_cfg, -1)
-
-        # Local spin sites
-        for ri = 0:(n_site-1)
-            if loc_spn[ri+1] == 1
-                mi_val = -1
-                si_val = -1
-                while true
-                    mi_val = rng_mod(rng, n_elec)
-                    r = rng_real2(rng)
-                    si_val = r < 0.5 ? 0 : 1
-                    if ele_idx[mi_val+si_val*n_elec+1] == -1
-                        break
-                    end
-                end
-                ele_cfg[ri+si_val*n_site+1] = mi_val
-                ele_idx[mi_val+si_val*n_elec+1] = ri
-            end
-        end
+        place_local_spins!(ele_idx, ele_cfg, nothing, loc_spn, n_elec, 0, rng)
 
         # Itinerant electrons
         for si = 0:1
@@ -1434,10 +1418,6 @@ function calculate_m_all_fcmp!(
     inv_m_temp = view(ws.inv_m_temp,:,:,(1:qp_num))
     pf_m_temp = view(ws.pf_m_temp, 1:qp_num)
 
-    # Zero out the workspace views before use
-    fill!(inv_m_temp, 0.0 + 0.0im)
-    fill!(pf_m_temp, 0.0 + 0.0im)
-
     # Call PfaPack.jl's function
     # Note: PfaPack uses 1-based indexing for qp_start and qp_end
     # n_elec in PfaPack = n_size (2*Ne) in MVMCOptimizers
@@ -1463,31 +1443,10 @@ function calculate_m_all_fcmp!(
         return info
     end
 
-    # Copy results back to state
-    # pf_m: direct copy
-    for qp = 1:qp_num
-        state.slater_matrix.pf_m[qp_start+qp-1] = pf_m_temp[qp]
-    end
-
-    # inv_m: need to copy from 3D temp to 1D state array
-    # C layout: InvM + qpidx*Nsize*Nsize, then InvM[msi*nsize + msj] for access
-    # This is row-major storage: inv_m[qpidx][msi][msj] = inv_m[qpidx * n_size * n_size + msi * n_size + msj]
-    # Note: inv_m_temp contains the result from calculate_m_all_child_fcmp!
-    # which stores inv_m[msj, msi] (column-major for LTL decomposition)
-    # After M_ZSCAL, we need to copy it in row-major layout for C compatibility
-    # Since inv_m_temp[msj, msi, qp] contains the value, we copy it to row-major layout
-    # Use copyto! for efficient vectorized copy instead of triple nested loops
+    # The column-major planes already have the flat C storage order.
     nsq = n_size * n_size
-    @inbounds for qp = 1:qp_num
-        qp_idx = qp_start + qp - 1  # 1-based
-        dst_start = (qp_idx - 1) * nsq + 1
-        dst_end = dst_start + nsq - 1
-        if dst_end <= length(state.slater_matrix.inv_m)
-            dst = view(state.slater_matrix.inv_m, dst_start:dst_end)
-            src = view(inv_m_temp,:,:,qp)
-            copyto!(dst, vec(src))
-        end
-    end
+    copyto!(state.slater_matrix.pf_m, qp_start, ws.pf_m_temp, 1, qp_num)
+    copyto!(state.slater_matrix.inv_m, (qp_start - 1) * nsq + 1, ws.inv_m_temp, 1, qp_num * nsq)
 
     return info
 end
@@ -1841,9 +1800,7 @@ function update_m_all!(
     pf_m = state.slater_matrix.pf_m
 
     # Work arrays for each QP index
-    vec1 = zeros(ComplexF64, n_size)
-    vec2 = zeros(ComplexF64, n_size)
-    slt_vec = zeros(ComplexF64, n_size)
+    vec1, vec2, slt_vec = state.workspace.complex_hop
     BLAS = LinearAlgebra.BLAS
 
     # Process each QP index
@@ -1872,7 +1829,17 @@ function update_m_all!(
         end
 
         # vec1 = -Aᵀ * slt_vec  (matches original loop: vec1[i] += -A[j,i]*slt_vec[j])
-        mul!(vec1, inv_m_t, slt_vec, -1.0 + 0.0im, 0.0 + 0.0im)
+        if n_size <= 16
+            fill!(vec1, 0)
+            @inbounds for j in 1:n_size
+                x = slt_vec[j]
+                @simd for i in 1:n_size
+                    vec1[i] -= inv_m_t[i, j] * x
+                end
+            end
+        else
+            mul!(vec1, inv_m_t, slt_vec, -1.0 + 0.0im, 0.0 + 0.0im)
+        end
 
         # Update Pfaffian
         # PfM[qpidx] *= -vec1[msa]
@@ -1882,6 +1849,24 @@ function update_m_all!(
 
         # vec2[i] = InvM[a,i] * (-1/vec1[a])
         # Since inv_m_t == Aᵀ, we have InvM[a,i] == inv_m_t[i,a].
+        # For small matrices, combine the two unconjugated rank-one updates
+        # while the column is hot. Preserve the subtraction/addition order.
+        if n_size <= 16
+            @inbounds for i in 1:n_size
+                vec2[i] = inv_vec1_a * inv_m_t[i, msa+1]
+            end
+            @inbounds for j in 1:n_size
+                a, b = vec1[j], vec2[j]
+                @simd for i in 1:n_size
+                    inv_m_t[i, j] = (inv_m_t[i, j] - vec1[i] * b) + vec2[i] * a
+                end
+                inv_m_t[msa+1, j] -= b
+            end
+            @inbounds for i in 1:n_size
+                inv_m_t[i, msa+1] += vec2[i]
+            end
+            continue
+        end
         @views copyto!(vec2, inv_m_t[:, msa+1])
         BLAS.scal!(inv_vec1_a, vec2)
 
@@ -2842,7 +2827,7 @@ function vmc_make_sample!(
 
     for out_step = 0:(n_out_step-1)
         for in_step = 0:(n_in_step-1)
-            update_type = get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng)
+            update_type = get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)
 
             if update_type == HOPPING
                 state.electron_config.counter[1] += 1
@@ -3324,6 +3309,7 @@ function vmc_make_sample!(
             offset = s * n_size
             sample_ele_idx = state.electron_config.ele_idx[(offset+1):(offset+n_size)]
             if !all(x -> x == 0, sample_ele_idx)
+                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)
                 n_saved_samples += 1
             end
         end
@@ -3673,45 +3659,7 @@ function make_initial_sample_fsz!(
     loop = 0
 
     while true
-        # Initialize arrays
-        fill!(ele_idx, -1)
-        fill!(ele_spn, -1)
-        fill!(ele_cfg, -1)
-
-        # Determine initial Sz configuration
-        # If TwoSz == -1, start with Sz = 0
-        tmp_two_sz = (two_sz == -1) ? 0 : div(two_sz, 2)
-
-        # Assign spins to electrons
-        # Electrons 0 to Ne+tmp_two_sz-1 get spin 0 (up)
-        # Electrons Ne+tmp_two_sz to Nsize-1 get spin 1 (down)
-        # mi is 0-based electron index, stored in 1-based Julia array
-        for mi = 0:(n_size-1)
-            if mi < n_elec + tmp_two_sz
-                ele_spn[mi+1] = 0  # up spin
-            else
-                ele_spn[mi+1] = 1  # down spin
-            end
-        end
-
-        # Place local spins first (ri is 0-based site index)
-        for ri = 0:(n_site-1)
-            if loc_spn[ri+1] == 1
-                # Find an unplaced electron
-                mi = 0
-                while true
-                    mi = rng_mod(rng, n_size)  # 0-based electron index
-                    if ele_idx[mi+1] == -1
-                        break
-                    end
-                end
-                si = ele_spn[mi+1]  # 0 or 1
-                # ele_cfg uses 1-based Julia indexing, stores 0-based electron index
-                ele_cfg[ri+1+si*n_site] = mi
-                # ele_idx uses 1-based Julia indexing, stores 0-based site index
-                ele_idx[mi+1] = ri
-            end
-        end
+        place_local_spins!(ele_idx, ele_cfg, ele_spn, loc_spn, n_elec, two_sz, rng)
 
         # Place itinerant electrons
         for mi = 0:(n_size-1)
@@ -3795,33 +3743,7 @@ function make_initial_sample_fsz_real!(
     loop = 0
 
     while true
-        fill!(ele_idx, -1)
-        fill!(ele_spn, -1)
-        fill!(ele_cfg, -1)
-
-        tmp_two_sz = (two_sz == -1) ? 0 : div(two_sz, 2)
-        for mi = 0:(n_size-1)
-            if mi < n_elec + tmp_two_sz
-                ele_spn[mi+1] = 0
-            else
-                ele_spn[mi+1] = 1
-            end
-        end
-
-        for ri = 0:(n_site-1)
-            if loc_spn[ri+1] == 1
-                mi = 0
-                while true
-                    mi = rng_mod(rng, n_size)
-                    if ele_idx[mi+1] == -1
-                        break
-                    end
-                end
-                si = ele_spn[mi+1]
-                ele_cfg[ri+1+si*n_site] = mi
-                ele_idx[mi+1] = ri
-            end
-        end
+        place_local_spins!(ele_idx, ele_cfg, ele_spn, loc_spn, n_elec, two_sz, rng)
 
         for mi = 0:(n_size-1)
             if ele_idx[mi+1] == -1
@@ -4085,6 +4007,7 @@ function vmc_make_sample_fsz!(
                 i_flg_orbital_general,
                 rng;
                 two_sz = two_sz,
+                weights = data.update_weights,
             )
 
             if update_type == HOPPING
@@ -4368,6 +4291,11 @@ function vmc_make_sample_fsz!(
                     )
                 end
 
+            elseif update_type == PAIRSPINFLIP
+                accepted, log_ip_old = try_pair_spin_flip!(
+                    data, state, pf_m_new, log_ip_old, qp_start, qp_end, rng, ctx,
+                )
+                n_accept += accepted
             elseif update_type == LOCALSPINFLIP
                 # Local spin flip for localized spins
                 state.electron_config.counter[5] += 1
@@ -4918,8 +4846,7 @@ function save_ele_config_fsz!(
     offset = sample * n_size
     copyto!(state.electron_config.ele_spn, offset + 1, ele_spn, 1, n_size)
 
-    # Note: log_sq_pf_full_slater is not used in the Julia implementation
-    # The reweighting is handled differently
+    data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip, ele_proj_cnt, ele_num, data)
 end
 
 function update_m_all_two_fsz!(
@@ -5016,7 +4943,7 @@ function calculate_m_all_real!(
             n_site,
             n_size,  # Pass n_size (2*Ne) instead of n_elec (Ne)
             pfapack_workspace;  # Pre-allocated workspace
-            team = ws.hop_team,
+            team = ws.hop_team::Union{Nothing,VMCHopTeam},
         )
     end
 
@@ -5151,6 +5078,10 @@ function calculate_log_ip_real(
         return log(1e-100)
     end
 
+    if data.modpara.lanczos_guide_eps > 0
+        abs_ip, envelope = guide_amplitude(pf_m_real, qp_start, qp_end, data, ctx, reduce)
+        return log(max(abs_ip, sqrt(data.modpara.lanczos_guide_eps)*envelope))
+    end
     # Calculate inner product: ip = sum(QPFullWeight[qpidx] * pfM_real[qpidx])
     ip = 0.0
     @inbounds for qp_idx = qp_start:(qp_end - 1)
@@ -5158,6 +5089,9 @@ function calculate_log_ip_real(
     end
     ip = _maybe_reduce_ip(ip, ctx, reduce)
 
+    if data.modpara.lanczos_mode == 1 && data.modpara.nex_update_path == 1
+        return log(abs(ip))
+    end
     return log(abs(ip) + 1e-100)
 end
 
@@ -5957,6 +5891,7 @@ function vmc_make_sample_real!(
     rng::AbstractRNG = Random.GLOBAL_RNG,
     c_timer::CTimer = CTIMER_DISABLED;
     ctx::ParallelContext = serial_context(),
+    sampling = nothing,
 )
     # Get parameters
     n_site = data.modpara.nsite
@@ -6132,6 +6067,7 @@ function vmc_make_sample_real!(
             reduce = :comm1,
         )
     end
+    sampling isa SamplerRepair && reset_repair_reference!(sampling, state.slater_matrix.pf_m_real, log_ip_old, info)
     ctimer_stop!(c_timer, 30)
 
     # Sampling loop
@@ -6147,11 +6083,13 @@ function vmc_make_sample_real!(
     pf_m_new_real = ws.pf_m_new_real
     fill!(proj_cnt_new, 0)  # Reset workspace arrays
     fill!(pf_m_new_real, 0.0)
+    rbm_old = has_rbm_terms(data) ? make_rbm_cnt(tmp_ele_num, data) : nothing
+    rbm_new = rbm_old === nothing ? nothing : similar(rbm_old)
     n_saved_samples = 0
 
     for out_step = 0:(n_out_step-1)
         for in_step = 0:(n_in_step-1)
-            update_type = get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng)
+            update_type = get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)
 
             if update_type == HOPPING
                 state.electron_config.counter[1] += 1
@@ -6228,12 +6166,19 @@ function vmc_make_sample_real!(
 
                 # Metropolis acceptance/rejection
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
+                if rbm_old !== nothing
+                    update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, data)
+                    x += real(log_rbm_ratio(rbm_new, rbm_old, data))
+                end
                 w = exp(2.0 * (x + log_ip_new - log_ip_old))
                 if !isfinite(w)
                     w = -1.0  # Should be rejected
                 end
 
-                if w > rng_real2(rng)
+                if sampling isa SamplerRepair ?
+                   repair_proposal!(sampling, log_ip_old, log_ip_new, x, rng_real2(rng),
+                                    state.slater_matrix.pf_m_real, pf_m_new_real, out_step, in_step, 1) :
+                   w > rng_real2(rng)
                     # Accept
                     # [63] UpdateMAll
                     ctimer_start!(c_timer, 63)
@@ -6247,9 +6192,21 @@ function vmc_make_sample_real!(
                         state,
                     )
                     ctimer_stop!(c_timer, 63)
+                    if sampling isa SamplerRepair
+                        commit, log_ip_new, rebuilt = repair_accepted!(
+                            sampling, log_ip_new, log_ip_old, mi, -1, ri, rj, s, data, state)
+                        rebuilt && (n_accept = -1)
+                        if !commit
+                            log_ip_old = log_ip_new
+                            n_accept = 0
+                            ctimer_stop!(c_timer, 32)
+                            continue
+                        end
+                    end
                     copy!(tmp_ele_proj_cnt, proj_cnt_new)
-                    state.slater_matrix.pf_m_real .= pf_m_new_real
+                    sampling isa SamplerRepair || (state.slater_matrix.pf_m_real .= pf_m_new_real)
                     log_ip_old = log_ip_new
+                    rbm_old === nothing || copyto!(rbm_old, rbm_new)
                     n_accept += 1
                     state.electron_config.counter[2] += 1
                 else
@@ -6366,12 +6323,20 @@ function vmc_make_sample_real!(
 
                 # Metropolis acceptance/rejection
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
+                if rbm_old !== nothing
+                    update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, data)
+                    update_rbm_cnt_hopping!(rbm_new, rbm_new, rj, ri, t, data)
+                    x += real(log_rbm_ratio(rbm_new, rbm_old, data))
+                end
                 w = exp(2.0 * (x + log_ip_new - log_ip_old))
                 if !isfinite(w)
                     w = -1.0  # Should be rejected
                 end
 
-                if w > rng_real2(rng)
+                if sampling isa SamplerRepair ?
+                   repair_proposal!(sampling, log_ip_old, log_ip_new, x, rng_real2(rng),
+                                    state.slater_matrix.pf_m_real, pf_m_new_real, out_step, in_step, 2) :
+                   w > rng_real2(rng)
                     # Accept: update inv_m using O(N²) Sherman-Morrison
                     # [68] UpdateMAllTwo
                     ctimer_start!(c_timer, 68)
@@ -6389,8 +6354,20 @@ function vmc_make_sample_real!(
                         state,
                     )
                     ctimer_stop!(c_timer, 68)
+                    if sampling isa SamplerRepair
+                        commit, log_ip_new, rebuilt = repair_accepted!(
+                            sampling, log_ip_new, log_ip_old, mi, mj, ri, rj, s, data, state)
+                        rebuilt && (n_accept = -1)
+                        if !commit
+                            log_ip_old = log_ip_new
+                            n_accept = 0
+                            ctimer_stop!(c_timer, 33)
+                            continue
+                        end
+                    end
                     tmp_ele_proj_cnt .= proj_cnt_new
                     log_ip_old = log_ip_new
+                    rbm_old === nothing || copyto!(rbm_old, rbm_new)
                     n_accept += 1
                     state.electron_config.counter[4] += 1
                 else
@@ -6437,6 +6414,7 @@ function vmc_make_sample_real!(
                         reduce = :comm1,
                     )
                 end
+                sampling isa SamplerRepair && reset_repair_reference!(sampling, state.slater_matrix.pf_m_real, log_ip_old, result)
                 n_accept = 0
                 ctimer_stop!(c_timer, 34)
             end
@@ -6490,6 +6468,8 @@ function vmc_make_sample_real!(
                     end
                 end
 
+                sampling === nothing || save_sampling_weight!(sampling, sample, log_ip_old, tmp_ele_proj_cnt, data)
+                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)
                 n_saved_samples += 1
                 ctimer_stop!(c_timer, 35)
             end
@@ -6680,6 +6660,7 @@ function vmc_make_sample_fsz_real!(
                 i_flg_orbital_general,
                 rng;
                 two_sz = two_sz,
+                weights = data.update_weights,
             )
 
             if update_type == HOPPING
@@ -6952,6 +6933,11 @@ function vmc_make_sample_fsz_real!(
                     )
                 end
 
+            elseif update_type == PAIRSPINFLIP
+                accepted, log_ip_old = try_pair_spin_flip!(
+                    data, state, pf_m_new_real, log_ip_old, qp_start, qp_end, rng, ctx,
+                )
+                n_accept += accepted
             elseif update_type == LOCALSPINFLIP
                 state.electron_config.counter[5] += 1
                 mi, ri, rj, s, t, reject_flag = make_candidate_local_spin_flip_localspin(
@@ -7102,38 +7088,20 @@ function vmc_make_sample_fsz_real!(
     state.electron_config.counter[11] = 1
 end
 
-"""
-    vmc_bf_make_sample!(data::ExpertModeData, state::VMCOptimizationState, rng::AbstractRNG)
-
-VMC sampling with Back Flow (complex version).
-Equivalent to C's `VMC_BF_MakeSample()`.
-
-BackFlow is not supported in Julia-mVMC v0.1: calling this function raises
-an error. Inputs that drive `n_proj_bf > 0` should not be passed to v0.1.
-"""
-function vmc_bf_make_sample!(
-    ::ExpertModeData,
-    ::VMCOptimizationState,
-    ::AbstractRNG = Random.GLOBAL_RNG,
-)
-    error("BackFlow is not supported in Julia-mVMC v0.1. Remove BackFlow keywords from namelist.def, " *
-          "or fall back to the C reference at https://github.com/issp-center-dev/mVMC.")
+# Preserve the sampler's running log amplitude. A full recomputation in
+# VMCMainCal can differ after a sequence of low-rank matrix updates.
+function sample_log_weight(log_ip, counts, num, data)
+    weight = 2 * (real(log_ip) + log_proj_val(counts, data))
+    has_rbm_terms(data) && (weight += 2real(log_rbm_val(num, data)))
+    return weight
 end
 
-"""
-    vmc_bf_make_sample_real!(data::ExpertModeData, state::VMCOptimizationState, rng::AbstractRNG)
+function save_log_weight!(state, sample, log_ip, counts, num, data)
+    state.electron_config.log_sampling_weight[sample+1] =
+        sample_log_weight(log_ip, counts, num, data)
+end
 
-VMC sampling with Back Flow (real version).
-Equivalent to C's `VMC_BF_MakeSample_real()`.
-
-BackFlow is not supported in Julia-mVMC v0.1: calling this function raises
-an error. Inputs that drive `n_proj_bf > 0` should not be passed to v0.1.
-"""
-function vmc_bf_make_sample_real!(
-    ::ExpertModeData,
-    ::VMCOptimizationState,
-    ::AbstractRNG = Random.GLOBAL_RNG,
-)
-    error("BackFlow is not supported in Julia-mVMC v0.1. Remove BackFlow keywords from namelist.def, " *
-          "or fall back to the C reference at https://github.com/issp-center-dev/mVMC.")
+function sample_reweight(state, sample, ip, counts, num, data)
+    measured = sample_log_weight(log(abs(ip)), counts, num, data)
+    return exp(measured - state.electron_config.log_sampling_weight[sample+1])
 end

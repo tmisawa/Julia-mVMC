@@ -522,6 +522,7 @@ mutable struct VMCPhysAccumulator
     phys_cis_ajs_ckt_alt::Vector{ComplexF64}
     local_cis_ajs_ckt_alt_dc::Vector{ComplexF64}
     phys_cis_ajs_ckt_alt_dc::Vector{ComplexF64}
+    phys_nbody::Vector{ComplexF64}
     phys_lanczos_qqqq::Vector{ComplexF64}
     phys_lanczos_qcisajsq::Vector{ComplexF64}
     phys_lanczos_qcisajscktaltq::Vector{ComplexF64}
@@ -530,6 +531,7 @@ end
 
 VMCPhysAccumulator(::Nothing) =
     VMCPhysAccumulator(
+        ComplexF64[],
         ComplexF64[],
         ComplexF64[],
         ComplexF64[],
@@ -548,6 +550,7 @@ function VMCPhysAccumulator(phys::PhysicalQuantities)
         zeros(ComplexF64, length(phys.phys_cis_ajs_ckt_alt)),
         zeros(ComplexF64, length(phys.local_cis_ajs_ckt_alt_dc)),
         zeros(ComplexF64, length(phys.phys_cis_ajs_ckt_alt_dc)),
+        zeros(ComplexF64, length(phys.phys_nbody)),
         zeros(ComplexF64, length(phys.phys_lanczos_qqqq)),
         zeros(ComplexF64, length(phys.phys_lanczos_qcisajsq)),
         zeros(ComplexF64, length(phys.phys_lanczos_qcisajscktaltq)),
@@ -561,6 +564,7 @@ function clear_phys_accumulator!(acc::VMCPhysAccumulator)
     fill!(acc.phys_cis_ajs_ckt_alt, 0.0 + 0.0im)
     fill!(acc.local_cis_ajs_ckt_alt_dc, 0.0 + 0.0im)
     fill!(acc.phys_cis_ajs_ckt_alt_dc, 0.0 + 0.0im)
+    fill!(acc.phys_nbody, 0.0 + 0.0im)
     fill!(acc.phys_lanczos_qqqq, 0.0 + 0.0im)
     fill!(acc.phys_lanczos_qcisajsq, 0.0 + 0.0im)
     fill!(acc.phys_lanczos_qcisajscktaltq, 0.0 + 0.0im)
@@ -572,6 +576,7 @@ function merge_phys_accumulator!(dst::VMCPhysAccumulator, src::VMCPhysAccumulato
     dst.phys_cis_ajs .+= src.phys_cis_ajs
     dst.phys_cis_ajs_ckt_alt .+= src.phys_cis_ajs_ckt_alt
     dst.phys_cis_ajs_ckt_alt_dc .+= src.phys_cis_ajs_ckt_alt_dc
+    dst.phys_nbody .+= src.phys_nbody
     dst.phys_lanczos_qqqq .+= src.phys_lanczos_qqqq
     dst.phys_lanczos_qcisajsq .+= src.phys_lanczos_qcisajsq
     dst.phys_lanczos_qcisajscktaltq .+= src.phys_lanczos_qcisajscktaltq
@@ -583,6 +588,7 @@ function merge_phys_accumulator!(dst::PhysicalQuantities, src::VMCPhysAccumulato
     dst.phys_cis_ajs .+= src.phys_cis_ajs
     dst.phys_cis_ajs_ckt_alt .+= src.phys_cis_ajs_ckt_alt
     dst.phys_cis_ajs_ckt_alt_dc .+= src.phys_cis_ajs_ckt_alt_dc
+    dst.phys_nbody .+= src.phys_nbody
     dst.phys_lanczos_qqqq .+= src.phys_lanczos_qqqq
     dst.phys_lanczos_qcisajsq .+= src.phys_lanczos_qcisajsq
     dst.phys_lanczos_qcisajscktaltq .+= src.phys_lanczos_qcisajscktaltq
@@ -902,6 +908,7 @@ function reset_phys_accumulator!(acc::VMCPhysAccumulator, ::Nothing)
     _resize_fill!(acc.phys_cis_ajs_ckt_alt, 0, 0.0 + 0.0im)
     _resize_fill!(acc.local_cis_ajs_ckt_alt_dc, 0, 0.0 + 0.0im)
     _resize_fill!(acc.phys_cis_ajs_ckt_alt_dc, 0, 0.0 + 0.0im)
+    _resize_fill!(acc.phys_nbody, 0, 0.0 + 0.0im)
     _resize_fill!(acc.phys_lanczos_qqqq, 0, 0.0 + 0.0im)
     _resize_fill!(acc.phys_lanczos_qcisajsq, 0, 0.0 + 0.0im)
     _resize_fill!(acc.phys_lanczos_qcisajscktaltq, 0, 0.0 + 0.0im)
@@ -927,6 +934,7 @@ function reset_phys_accumulator!(acc::VMCPhysAccumulator, phys::PhysicalQuantiti
         length(phys.phys_cis_ajs_ckt_alt_dc),
         0.0 + 0.0im,
     )
+    _resize_fill!(acc.phys_nbody, length(phys.phys_nbody), 0.0 + 0.0im)
     _resize_fill!(
         acc.phys_lanczos_qqqq,
         length(phys.phys_lanczos_qqqq),

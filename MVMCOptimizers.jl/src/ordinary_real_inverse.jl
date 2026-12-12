@@ -27,6 +27,40 @@ function _ordinary_unit_upper_trtri_real!(A::AbstractMatrix{Float64})
     return A
 end
 
+# Apply the already inverted leading triangle to six independent columns.
+# Only then finish dependencies within the panel, left to right. Each entry
+# sees the same ascending k order as in the single-column routine.
+function _ordinary_panel_trtri_real!(A::AbstractMatrix{Float64})
+    Base.require_one_based_indexing(A)
+    n = size(A, 1)
+    size(A, 2) == n || throw(DimensionMismatch("triangular inverse must be square"))
+    @inbounds for j in 2:6:n
+        last = min(j + 5, n)
+        start = 1
+        if last == j + 5
+            for k in 1:j-1
+                Base.Cartesian.@nexprs 6 b -> (a_b = A[k, j+b-1])
+                @simd ivdep for i in 1:k-1
+                    Base.Cartesian.@nexprs 6 b -> (A[i, j+b-1] += a_b * A[i, k])
+                end
+            end
+            start = j
+        end
+        for r in j:last
+            for k in start:r-1
+                t = A[k, r]
+                @simd ivdep for i in 1:k-1
+                    A[i, r] += t * A[i, k]
+                end
+            end
+            @simd ivdep for i in 1:r-1
+                A[i, r] = -A[i, r]
+            end
+        end
+    end
+    return A
+end
+
 function _ordinary_sktdsmx_real_c_order!(n::Int, vt::Vector{Float64},
                                         B::AbstractMatrix{Float64}, C::AbstractMatrix{Float64})
     Base.require_one_based_indexing(vt, B, C)
@@ -115,7 +149,9 @@ function _ordinary_utu2inv_real_c_order!(n::Int, A::AbstractMatrix{Float64}, ldA
     # Optimize the measured matrix sizes. Tiny SR-CG systems amplify provider
     # roundoff: on macOS Julia 1.11, a 2.8e-17 inverse difference at n=6 changed
     # the first parameter update. Retain their established LAPACK provider.
-    if 32 <= n <= 64
+    if 64 < n <= 192
+        _ordinary_panel_trtri_real!(@view(A[1:n-1,2:n]))
+    elseif 32 <= n <= 64
         _ordinary_unit_upper_trtri_real!(@view(A[1:n-1,2:n]))
     else
         LinearAlgebra.LAPACK.trtri!('U', 'U', @view(A[1:n-1,2:n]))
@@ -134,6 +170,29 @@ function _ordinary_utu2inv_real_c_order!(n::Int, A::AbstractMatrix{Float64}, ldA
     panel_trmmt = n > _ORDINARY_TRMMT_PANEL
     if panel_trmmt
         _ordinary_trmmt_upper_real!(M, A, n)
+        # Compose the pivot sequence once. Gather each pair from the
+        # computed triangle directly into its final position. The solve
+        # has finished with M and vt. Reuse them for output and indices.
+        if length(vt) >= n && sizeof(Int) == sizeof(Float64)
+            permutation = reinterpret(Int, vt)
+            @inbounds for i in 1:n
+                permutation[i] = i
+            end
+            @inbounds for i in n:-1:1
+                j = ipiv[i]
+                permutation[i], permutation[j] = permutation[j], permutation[i]
+            end
+            @inbounds for j in 1:n
+                M[permutation[j],permutation[j]] = 0.0
+                for i in 1:j-1
+                    v = A[i,j]
+                    M[permutation[i],permutation[j]] = v
+                    M[permutation[j],permutation[i]] = -v
+                end
+            end
+            copyto!(A, M)
+            return nothing
+        end
         _ordinary_fill_lower_from_upper_skew!(A, n)
     end
     @inbounds for j in 1:n

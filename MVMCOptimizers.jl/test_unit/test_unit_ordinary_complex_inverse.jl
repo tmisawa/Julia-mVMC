@@ -97,3 +97,13 @@ end
     @test isfinite(pf[])&&all(isfinite,inverse)
     @test opnorm(skew*transpose(inverse)-I,Inf)/(opnorm(skew,Inf)*opnorm(inverse,Inf)+1)<=256eps(Float64)
 end
+
+@testset "complex triangular solve uses the scalar quotient convention" begin
+    tiny = nextfloat(0.0)
+    values = ComplexF64[1+2im, -3-4im, tiny+im, 1-tiny*im, -0.0+0im]
+    result = zeros(ComplexF64, 1, length(values))
+    for pivot in ComplexF64[1+2im, -2+im, tiny+im, tiny+tiny*im, 1e308+im]
+        MVMCOptimizers._solve_row!(result, 1, length(values), pivot, j -> values[j])
+        @test isequal(vec(result), MVMCOptimizers._ordinary_complex_divide.(values, pivot))
+    end
+end

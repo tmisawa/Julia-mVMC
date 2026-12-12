@@ -116,13 +116,13 @@ function vmc_para_opt!(
     weightavg_diag_timer = ctimer_if_env(timer, "MVMC_WEIGHTAVG_DIAG")
     # i_flg_orbital_general: 0 = sz conserved, non-zero = general (fsz)
     i_flg_orbital_general = data.i_flg_orbital_general
-    n_proj_bf = 0  # BackFlow only; DH is a normal projection family in NProj.
+    n_proj_bf = length(data.bf_params)
 
     # Calculate NElec from NLocSpin and NCond if not set (C code: readdef.c:593)
     n_elec = data.modpara.nelec
     if n_elec == 0 && data.modpara.ncond != -1
-        if data.modpara.ncond % 2 != 0
-            @error "NCond must be even, got $(data.modpara.ncond)"
+        if data.modpara.ncond < 0 || isodd(data.modpara.nlocspin + data.modpara.ncond)
+            @error "NCond must be nonnegative and NLocalSpin + NCond must be even"
             return 1
         end
         n_elec = (data.modpara.nlocspin + data.modpara.ncond) ÷ 2
@@ -158,7 +158,7 @@ function vmc_para_opt!(
     n_opt_trans = counts.n_opt_trans
     n_para = counts.n_para
     is_output_rank(ctx) &&
-        @info "NPara=$n_para (NProj=$n_proj + NRBM=$n_rbm + NOrbitalIdx=$n_orbital_idx + NOptTrans=$n_opt_trans)"
+        @info "NPara=$n_para (NProj=$n_proj + NRBM=$n_rbm + NProjBF=$n_proj_bf + NOrbitalIdx=$n_orbital_idx + NOptTrans=$n_opt_trans)"
 
     # Initialize optimization flags if empty
     # C: OptFlag[2*i] = 1 for parameters to optimize
@@ -170,7 +170,10 @@ function vmc_para_opt!(
             @info "Initialized optimization_flags: all $n_para parameters will be optimized"
     end
     n_qp_full = get_n_qp_full(data)
-    n_vmc_sample = data.modpara.nvmc_sample
+    grand_canonical = data.modpara.grand_canonical
+    gc_burn = nothing
+    histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
+    n_vmc_sample = histogram_sampling ? 1 : data.modpara.nvmc_sample
 
     state = VMCOptimizationState(
         n_site,
@@ -200,6 +203,7 @@ function vmc_para_opt!(
     ctimer_start!(timer, 2)
 
     # Optimization loop
+    mpi_timing = ctx.is_mpi && get(ENV, "JULIA_MVMC_MPI_TIMING", "0") == "1"
     for step = 0:(n_steps-1)
         # Progress output (rank0 のみ; C の CLI 出力は rank0 限定。plan review F5)
         if is_output_rank(ctx) &&
@@ -222,9 +226,19 @@ function vmc_para_opt!(
         ctimer_stop!(timer, 20)
 
         # [3] VMCMakeSample (C vmcmain.c:363-404)
+        if mpi_timing
+            barrier(ctx)
+            sample_start_ns = time_ns()
+        end
         ctimer_start!(timer, 3)
         # 3. VMC Sampling
-        if !all_complex  # real
+        if histogram_sampling
+            K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
+            cache = GrandCanonicalCache(K, data, state)
+            gc_burn = grand_canonical ?
+                gc_opt_step!(cache, state, rng, ctx, step, gc_burn, output_dir) :
+                canonical_opt_step!(cache, state, rng, step, gc_burn)
+        elseif !all_complex  # real
             # Convert to real arrays if needed ([69] MAll: real/complex copy)
             if !isempty(state.slater_matrix.slater_elm_real)
                 ctimer_start!(timer, 69)
@@ -233,12 +247,8 @@ function vmc_para_opt!(
             end
 
             if i_flg_orbital_general == 0
-                if n_proj_bf == 0
-                    with_vmc_real_sampler_team(data,state,ctx) do
-                        vmc_make_sample_real!(data, state, rng, timer; ctx = ctx)
-                    end
-                else
-                    vmc_bf_make_sample_real!(data, state, rng)
+                with_vmc_real_sampler_team(data,state,ctx) do
+                    vmc_make_sample_real!(data, state, rng, timer; ctx = ctx)
                 end
             else
                 vmc_make_sample_fsz_real!(data, state, rng, timer; ctx = ctx)
@@ -251,34 +261,34 @@ function vmc_para_opt!(
                 ctimer_stop!(timer, 69)
             end
         else  # complex
-            if n_proj_bf == 0
-                if i_flg_orbital_general == 0
-                    vmc_make_sample!(data, state, rng, timer; ctx = ctx)
-                else
-                    vmc_make_sample_fsz!(data, state, rng, timer; ctx = ctx)
-                end
+            if i_flg_orbital_general == 0
+                vmc_make_sample!(data, state, rng, timer; ctx = ctx)
             else
-                vmc_bf_make_sample!(data, state, rng)
+                vmc_make_sample_fsz!(data, state, rng, timer; ctx = ctx)
             end
         end
         ctimer_stop!(timer, 3)
+        mpi_timing && (main_start_ns = time_ns())
 
         # [4] VMCMainCal (C vmcmain.c:405-418)
         ctimer_start!(timer, 4)
         # 4. Main calculation (energy and SR quantities)
-        if n_proj_bf == 0
+        if !histogram_sampling
             if i_flg_orbital_general == 0
                 vmc_main_cal!(data, state, timer, ctx)
             else
                 vmc_main_cal_fsz!(data, state, timer, ctx)
             end
-        else
-            vmc_bf_main_cal!(data, state)
         end
         ctimer_stop!(timer, 4)
 
         # [21] WeightAverage: WeightAverageWE + [25 SR] + ReduceCounter, with
         # [25] nested inside [21] exactly as in C (vmcmain.c:419-436).
+        if mpi_timing
+            wait_start_ns = time_ns()
+            barrier(ctx)
+            reduce_start_ns = time_ns()
+        end
         ctimer_start!(timer, 21)
         ctimer_start!(weightavg_diag_timer, 960)
         # 5. Weighted averages
@@ -303,6 +313,8 @@ function vmc_para_opt!(
         ctimer_stop!(weightavg_diag_timer, 966)
         ctimer_stop!(weightavg_diag_timer, 960)
         ctimer_stop!(timer, 21)
+        mpi_timing && mpi_phase_report(ctx, "step", step, sample_start_ns, main_start_ns,
+                                       wait_start_ns, reduce_start_ns)
 
         # [22] outputData (C vmcmain.c:437-440)
         ctimer_start!(timer, 22)
@@ -376,7 +388,8 @@ end
 function get_all_complex_flag(data::ExpertModeData)::Bool
     # Check if any complex flags are set
     if !isempty(data.complex_flags)
-        return any(x -> x != 0, data.complex_flags)
+        return any(x -> x != 0, data.complex_flags) ||
+               (has_rbm_terms(data) && MVMCExpertModeParsers.has_complex_rbm(data))
     end
     # Default: check if any terms are complex
     any_complex = false
@@ -411,7 +424,7 @@ function get_all_complex_flag(data::ExpertModeData)::Bool
             any(x -> imag(x) != 0.0, data.doublon_holon_4site_params)
         )
     end
-    return any_complex
+    return any_complex || (has_rbm_terms(data) && MVMCExpertModeParsers.has_complex_rbm(data))
 end
 
 function get_n_qp_full(data::ExpertModeData)::Int

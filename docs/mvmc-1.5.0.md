@@ -1,0 +1,151 @@
+# C mVMC 1.5.0 への追従状況
+
+[リリースノート](https://github.com/issp-center-dev/mVMC/releases/tag/v1.5.0)と
+[タグ間の差分](https://github.com/issp-center-dev/mVMC/compare/v1.4.0...v1.5.0)を確認した。
+比較元は `e83aa6cb`、比較先は `fbe4d1da`。上流の `git diff --shortstat v1.4.0 v1.5.0 -- src` は
+221 ファイル、74,987 行追加、5,567 行削除。Julia への移植は部分対応である。
+
+| 上流の変更 | Julia CPU での対応 |
+|---|---|
+| Expert モードの N 体演算子 | 各因子を右から順に適用する。`NBodyG` は実数・複素数で測定し、`zvo_NBodyG_001.dat` などに出力する。`NBodyInterAll` は複素パラメータかつ `NLanczosMode=0` に対応。一般軌道ではスピンを変える因子も使用可能 |
+| `InUpdateWeight` | `NExUpdatePath=2` の Exchange、LocalSpinFlip、PairSpinFlip の相対重み。スピン反転は一般軌道で `2Sz=-1`、同時反転は全サイトに局在スピン 1/2 がある系に限定 |
+| 入出力と検査 | 演算子の行数・列数・添字・有限値、サンプル数、近藤系の総粒子数の偶奇を検査。`OutputDir` に対応。再開用の三つ組に虚部を保持。複素 Gutzwiller・Jastrow、実数波動関数での複素 Trans・InterAll を拒否 |
+| 近藤系の初期状態 | 残りの電子を置けないスピン配置を再抽選し、100 回失敗したら配置可能な範囲から局在スピン数を選ぶ |
+| t-J と二重占有のみの系 | 反平行ペアリングで `NExUpdatePath=4,5,6` の物理量測定と直接法 SR。電子数は経路 4 でサイト数未満、5 でサイト数以下。6 はペア数が 1 以上サイト数未満。第1ステップの Lanczos 測定にも対応。一般軌道、RBM、局在スピン、分割は対象外 |
+| SR | SR-CG の有効成分がゼロなら解法をスキップし、SRinfo に更新量 0、添字 -1 を記録。直接法の分割計算には既存の Julia 側の制約がある |
+| グランドカノニカル | 複素数の一般軌道と反平行ペアリングで物理量測定と直接法 SR 最適化。異常項・異常相関、粒子数モーメント、運動量射影、反周期境界、反平行ペアリングの全スピン射影と 2 ペア同時更新に対応 |
+| グランドカノニカルの安定化推定 | 第1ステップで最終状態の粒子数分布とブロック統計も出力。最終連鎖の受理判定と局所エネルギーを有理数と MPFR で再評価 |
+| Power-Lanczos 第2ステップ | `NVMCCalMode=1`、`NLanczosMode=1`、`NLanczosStep=2` で実行。スピン保存の電子系の Transfer と対角項、または全サイトに局在スピン 1/2 がある系の Exchange と対角項。後者には `2Sz=0`、`NQPFull=1` が必要 |
+| サポート検査 | 第1・第2ステップで `zvo_ls_support_001.dat` などにブロック標準誤差と判定を記録。既定は検査不合格やサンプル不足で停止。`NLanczosSupportMode=1` では警告を出して診断用に継続 |
+| ガイド付きサンプリング | 実数・スピン保存・RBM なしの第1ステップのエネルギー測定で `DLanczosGuideEps > 0` を指定。サンプルごとに元の重みへ補正し `zvo_nzguide_001.dat` などに統計を出力 |
+| 射影成分の自動再計算 | 実数・スピン保存・RBM なしの第1ステップのエネルギー測定で `NExUpdatePath=1`、`NSplitSize=1`、ガイドなしのときに有効。受理後に必要な射影成分を再計算する |
+| BackFlow | 符号付き近接結合、全行指定と `BFCompact 1`、運動量射影、実数・複素数・一般軌道の物理量測定、直接法 SR、第1ステップの Power-Lanczos |
+| Power-Lanczos の安定化推定 | 電子数固定の電子系と純スピン系で第1・第2ステップ。別演算子 `LsTrans` と `LsInterAll` は実数・電子数固定の第1ステップで使用可能 |
+| 実数 RBM | ホッピングと交換の受理判定に RBM 因子を反映。一般軌道では全 RBM、実数 RBM では Lanczos と更新経路 2 を拒否。10 サイトの GeneralRBM でエネルギー、Green 関数、SR 3 ステップと再開ファイルを比較 |
+| 再重み付け | 粒子数固定の通常計算で `reweight 1` に対応。グランドカノニカル、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
+| その他 | MPI の全組み合わせの同等性は未確認。`greenr2k` と ComplexUHF の変更は未移植 |
+
+## 1.4.0 の入力から移行する場合
+
+- `Trans` と `InterAll` は係数を実部・虚部の 2 列で書く。実係数でも最後の `0` が必要。
+- 1.4.0 で `NSROptItrSmp=1` として保存した旧形式の `zqp_opt.dat` は再開に必要な虚部を復元できない。同じ計算の `zvo_var.dat` の対応行を使う。
+- `NVMCSample` と `NVMCInterval` はいずれも正の整数、最適化では `1 <= NSROptItrSmp <= NSROptItrStep` とする。
+- 旧版の `greenr2k` を使って反周期・ツイスト境界で求めた密度・スピン構造因子は、上流の 1.5.0 版で再計算する。
+
+## 使い方
+
+通常の Julia 実行には `MVMCOptimizers` の `run_para_opt_from_namelist` と
+`run_phys_cal_from_namelist` を使う。出力先の優先順位はキーワード引数
+`output_dir`、入力の `OutputDir`、一時ディレクトリの順。相対パスは Julia の作業ディレクトリ基準。
+入力例は [N 体演算子と更新重みのテスト](../test/integration/mvmc150.jl) にある。
+
+`NGrandCanonical=1` では `NExUpdatePath=0`、`NSplitSize=1`、`NSRCG=0`、
+複素変分パラメータを使用する。最適化と通常測定には `NLanczosMode=0` を指定する。局在スピン、RBM、OptTrans は対象外。
+`OrbitalAntiParallel` では `2Sz=0`、`OrbitalGeneral` では `2Sz=-1` を指定する。
+後者はスピン軌道の上三角をサイト・スピンの組で与える。全スピン射影は前者で
+`NSPGaussLeg>=2`、`0<=NSPStot<=Nsite/2` のときに利用できる。
+初期粒子数の目安は `NGCInitNelec` で与える。`Ncond` は粒子数を拘束しない。
+最適化ではペア関数の倍率を保持し、射影前の成分が特異な場合も小行列の
+Pfaffian から勾配を求める。Julia は `zvo_gc.dat`（平均粒子数、二乗平均、分散）
+を計算の出力先に置く。C は作業ディレクトリに置く。
+`AnomalousG` は測定専用で、結果は `zvo_anomalousg_001.dat` などに出力する。
+[入力と SR の例](../test/integration/grand_canonical.jl) を参照。
+
+BackFlow には `BFRange` と `BF` を組で指定する。グループ番号は 0。
+`NSPGaussLeg=1`、`NSplitSize=1`、`NSRCG=0` とし、局在スピン、RBM、OptTrans は併用できない。
+反平行ペアリングは `NExUpdatePath=0,1`、一般軌道は `0` で使用する。
+Lanczos は `NLanczosMode=1` で使用する。BackFlow と `NBodyG`・`NBodyInterAll` の併用には複素パラメータと `NLanczosMode=0` が必要。
+[入力例](../test/integration/backflow_inputs.jl) では相関因子と軌道の間に BackFlow パラメータを挿入している。
+
+第2ステップは `zvo_ls2_moment_001.dat` に中心化したモーメント行列、
+`zvo_ls2_out_001.dat` にエネルギー、相対分散、多項式係数と診断値を保存する。
+入力の作成例は [テスト用の定義ファイル生成コード](../test/integration/lanczos2_inputs.jl) を参照。
+`NLanczosMode=2` は従来通り第1ステップで Green 関数を出力する設定。
+第2ステップの試行波動関数は RBM、BackFlow、一般軌道に対応していない。
+サポート検査は有効サンプルが 32 件未満の場合に判定不能となる。
+合格してもサンプルが全配置を網羅したことは保証されない。
+
+安定化推定では `NLanczosEstimatorMode=1`、`NLanczosMode=1`、`NLanczosStep=1` または `2` を指定する。
+係数の推定と最終状態のエネルギー測定に別々の連鎖を用い、標準誤差、自己相関時間、
+有効サンプル数を含む 11 列を `zvo_pl_out_001.dat` などに出力する。
+総サンプルを 4〜16 個の等長ブロックに分割し、各ブロックに 2 サンプル以上必要。
+MPI ではグループごとに先頭ランクが 1 組の連鎖を担当し、全グループで共通の係数を決める。
+グループ内の射影計算は分担しないため独立連鎖には `NSplitSize=1` を推奨する。
+Julia のモーメント計算は倍精度を使用する。大規模系では配置キャッシュのメモリ消費と
+振幅のオーバーフローに注意する。
+
+グランドカノニカルの安定化推定では第1ステップを用い、スピンを保存するエルミートな
+Transfer、CoulombIntra、CoulombInter、Hund を使用する。Green 関数の指定は外す。
+`zvo_gc_pl_number_001.dat` に係数、粒子数の統計、ヒストグラム、各ブロックの集計を保存する。
+全スピン S=2 の 5 サイトの例では GMP/MPFR を有効にした C 版を参照した。
+Julia では最終連鎖で候補の重みがゼロまたは極小、受理境界付近、局所エネルギーが非有限の場合などに、
+同じ候補と乱数で再計算する。入力の倍精度の値を有理数に変換し、射影後の Pfaffian と
+ハミルトニアンの作用を指数の等しい項ごとに厳密に合算する。指数関数の上下界は 128 ビットから
+最大 4096 ビットまで精度を上げて求める。判定不能のときは停止する。
+発動条件は Julia 独自で、係数推定と初期化は倍精度のまま。
+
+独立演算子の指定には `LsTrans` と `LsInterAll` の一方または両方を使用する。
+物理ハミルトニアンも Trans と InterAll だけで定義し、実数、エルミート、粒子数・
+スピンの z 成分保存を満たすように入力する。エルミート性の保証は入力側で行う。
+`NExUpdatePath=0`、`NLanczosStep=1` とし、Green 関数の指定は外す。
+[テスト](../test/integration/stabilized_lanczos.jl) は最終列の演算子適用数まで比較する。
+
+射影成分の修復は `MVMC_SAMPLER_REPAIR=0`、ドリフト記録は
+`MVMC_SAMPLER_DRIFT_LOG=0` で無効化できる。Julia はランク別の記録
+`sampler_drift_r0000.dat` などを計算の出力先に置く。C は作業ディレクトリに置く。
+ガイド使用時に厳密な零点または数値上の理由によるスキップが発生した場合、
+警告が出た測定のモーメントは使用しない。
+
+MPI の `NSplitSize=1` では独立した連鎖をランク順に集め、分割時は各ランクが受け持った
+サンプルだけを集計する。2 ランクの第1・第2ステップで検証した。再現するには
+`mpiexec -n 2 julia -t1 --project=. test/mpi/mpi_lanczos2_smoke.jl` を実行する。
+
+未移植の計算には、別途ビルドした C 版を明示的に呼び出せる。Julia の通常実行からの自動切り替えはない。
+
+```sh
+git clone --recursive --branch v1.5.0 https://github.com/issp-center-dev/mVMC.git mvmc-150
+cmake -S mvmc-150 -B mvmc-150/build -DCMAKE_BUILD_TYPE=Release -DUSE_GEMMT=OFF -DTesting=OFF
+cmake --build mvmc-150/build -j 8
+export MVMC_150_BIN="$PWD/mvmc-150/build/src/mVMC/vmc.out"
+```
+
+```julia
+using MVMCOptimizers
+run_mvmc_150("calc/namelist.def")
+run_mvmc_150("measure/namelist.def", opt_para="calc/output/zqp_opt.dat")
+run_mvmc_150("standard/stan.in", standard=true)
+```
+
+各例は独立した呼び出し。入力と初期パラメータのパスは呼び出し元基準。
+関数は `-v` で 1.5.0 を確認し、入力ファイルのディレクトリで C 版を実行する。
+相対指定の定義ファイルと出力先はこのディレクトリ基準になる。Standard モードは定義ファイルを生成する。
+上流のビルドオプションと機能の組み合わせに関する制約が適用される。
+
+## 検証
+
+`julia -t1 --project=. test/integration/runtests.jl` で
+[1.5.0 の参照値](../test/integration/reference/mvmc150/README.md) と比較する。
+`MVMC_150_BIN` を設定すると実数 GeneralRBM、BackFlow、グランドカノニカルの測定と最適化、N 体演算子、ガイド、射影成分の再計算、Power-Lanczos と更新経路 4〜6 の例で C 版も再実行する。
+S=2 の安定化推定には `-DMVMC_GC_REFINEMENT=ON` でビルドし、`MVMC_150_REFINED_BIN` に実行ファイルを指定する。
+従来のテストは 1.4.0 の参照値を維持している。
+外部実行では上流の GrandCanonical の AntiParallel と FirstLanczos、BackFlow を加えた鎖、
+Power-Lanczos 第2ステップの動作を確認した。
+[性能比較](../benchmark/results/mvmc150.md) は Julia ネイティブの CPU 計算だけを対象とした。
+
+## 追加監査
+
+リリースノートの機能追加、修正と移行時の注意を、対応する C 版の読み込み・実行・出力処理と比較した。
+以下は初回移植後の再点検で確認した事項。上流の単体プログラムと Julia のライブラリ API の範囲を分けて示す。
+
+| 対象 | 確認結果 |
+|---|---|
+| 射影入力 | `NMPTrans` の整数表記、`NQPTrans` の大文字小文字と範囲、置換の全単射・符号を検査。反周期境界の一般軌道は 6 列で上三角を過不足なく指定する。インデックスの逆写像も確認。[テスト](../MVMCExpertModeParsers.jl/test/test_c150_reader_contracts.jl) |
+| 相互作用入力 | CoulombIntra、CoulombInter、Hund、Exchange、PairHop もファイル欠落、件数、添字、列、非有限値を検査。PairHop は両方向に展開する |
+| SR と再開 | `NSRCG` は 0・1・2。直接法の失敗時は全ランクに非ゼロの status を返す。再開ファイルは全レコードの妥当性を確認して最終レコードを適用 |
+| バイナリ出力 | 両実行関数の `binary_output=true` で C の `-b` と同じ `zvo_varbin_007.dat` などを保存。先頭は C int のパラメータ数とレコード数、その後は実部・虚部を交互に並べた倍精度値。[実数・複素数の照合](../test/integration/binary_output.jl) |
+| 混在精度の RBM | 軌道が実数でも、複素数の RBM があれば複素数演算を使う。GeneralRBM で最適化と物理量を比較 |
+| 一般軌道の第1ステップ | 粒子数固定の `NLanczosMode=1` で対角項とスピン反転を含む Trans を使用可能。[テスト](../test/integration/fsz_lanczos.jl)。更新経路 0、局在スピンなし、スピン射影なし、再重み付けなし、分割なし。BackFlow でもこのモードは対角項と Trans に限定 |
+| Lanczos の異常終了 | 第1ステップの重なり行列が特異な場合と、実数係数の判別式が負になる場合には計算を停止する |
+| MPI | 直接法の独立連鎖で 2・4 ランクの最適化と物理量出力を比較。分割実行の対応範囲と計測条件は上記および性能記録を参照 |
+| 上流固有の変更 | C のビルド・ABI、コマンドライン引数、MultiDef、StdFace、ComplexUHF、greenr2k、respack2wan90、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
+| 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量、GPU。従来からの SpinJastrow とツイスト平均は未対応 |

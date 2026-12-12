@@ -299,7 +299,7 @@ function test_build_qp_trans_mappings_apflag()
         data.modpara = ModParaParameters(nsite = 4, nelec = 2, nlocspin = 0)
         data.n_qp_trans = 1
         data.n_qp_opt_trans = 1
-        data.modpara.nmp_trans = -4  # APFlag = 1 (anti-periodic)
+        data.modpara.nmp_trans = -1  # APFlag = 1 (anti-periodic)
 
         # Create temporary qptransidx.def file with negative signs
         test_dir = mktempdir()

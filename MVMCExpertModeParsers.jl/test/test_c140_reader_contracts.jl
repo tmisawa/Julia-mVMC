@@ -23,7 +23,7 @@ using MVMCExpertModeParsers
     @test (m.nsrcg, m.use_diag_scale, m.rescale_smat, m.nsrcg_abort_on_fail) == (1, 1, 1, 1)
     # useDiagScale with NSRCG != 1 is cleared ("Use direct method instead").
     @test parse("NSRCG 0\nuseDiagScale 1\n").use_diag_scale == 0
-    @test parse("NSRCG 3\nuseDiagScale 1\n").use_diag_scale == 0
+    @test parse("NSRCG 3\nuseDiagScale 1\n") === nothing  # rejected since C 1.5
 end
 
 function jastrow_def(n, rows, opts)

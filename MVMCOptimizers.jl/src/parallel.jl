@@ -337,3 +337,16 @@ function resolve_rnd_seed(ctx::ParallelContext, modpara_rnd_seed::Integer,
     end
     return base + ctx.group1
 end
+
+# Diagnostic runs synchronize before sampling and before the reduction,
+# separating rank imbalance from the time spent collecting the statistics.
+function mpi_phase_report(ctx, phase, index, start, main, wait, reduce)
+    sections = diff([start, main, wait, reduce, time_ns()])
+    rows = MPI.Gather(sections, ctx.comm0; root=0)
+    if is_output_rank(ctx)
+        for (rank, row) in enumerate(eachcol(reshape(rows, 4, :)))
+            println("MPI_TIMING rank=$(rank-1) $phase=$index sampling main wait reduction (s) ",
+                    join(row .* 1e-9, " "))
+        end
+    end
+end

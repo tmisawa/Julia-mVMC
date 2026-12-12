@@ -146,14 +146,11 @@ end
 
         lanczos_data = ExpertModeData()
         lanczos_data.modpara.nsplit_size = 2
-        lanczos_data.modpara.lanczos_mode = 2
         lanczos_data.i_flg_orbital_general = 0
-        threw, msg = capture_error_message(
-            () -> MVMCOptimizers.validate_supported_phys_cal_data(lanczos_data),
-        )
-        @test threw
-        @test occursin("NSplitSize > 1 with NLanczosMode > 0", msg)
-        @test occursin("PhysCal", msg)
+        for mode in (1, 2)
+            lanczos_data.modpara.lanczos_mode = mode
+            @test MVMCOptimizers.validate_supported_phys_cal_data(lanczos_data) === nothing
+        end
     end
 
     @testset "NSplitSize > 1 rejects FSZ standard-projection NQPFull > 1" begin
@@ -248,7 +245,7 @@ end
              "SR-CG (NSRCG=1) cannot be combined with diagonalization mode"),
             (ModParaParameters(nsrcg = 2, dsr_opt_step_dt = -0.01),
              "SR-CG (NSRCG=1) cannot be combined with diagonalization mode"),
-            (ModParaParameters(reweight = 1), "reweight = 1 is not supported"),
+            (ModParaParameters(reweight = 1, grand_canonical = true), "reweight = 1 is not supported"),
         )
             threw, msg = capture_error_message(
                 () -> MVMCOptimizers.validate_supported_modpara(modpara),
@@ -369,4 +366,31 @@ end
         @test threw
         @test occursin("FSZ / general-orbital", msg)
     end
+end
+
+@testset "Sample reweighting uses the stored log probability" begin
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite=2, nelec=1, reweight=1)
+    @test MVMCOptimizers.validate_supported_modpara(data.modpara) === nothing
+    state = MVMCOptimizers.VMCOptimizationState(2, 1, 0, 0, 1, 2, false, false)
+    num = [1, 0, 0, 1]
+    MVMCOptimizers.save_log_weight!(state, 0, log(2.0), Int[], num, data)
+    MVMCOptimizers.save_log_weight!(state, 1, log(4.0)+0.1im, Int[], num, data)
+    @test MVMCOptimizers.sample_reweight(state, 0, 4im, Int[], num, data) ≈ 4
+    @test MVMCOptimizers.sample_reweight(state, 1, 2.0, Int[], num, data) ≈ 0.25
+end
+
+@testset "Unsupported phases are diagnosed before sampling" begin
+    data = ExpertModeData()
+    data.transfer_terms = [TransferTerm(0, 0, 1, 0, 1.0 + 0.1im)]
+    @test_throws "Trans row 1" MVMCOptimizers.validate_supported_phys_cal_data(data)
+    empty!(data.transfer_terms)
+    data.inter_all_terms = [InterAllTerm(0, 0, 1, 0, 2, 0, 3, 0, 1.0 + 0.1im, false)]
+    @test_throws "InterAll row 1" MVMCOptimizers.validate_supported_para_opt_data(data)
+    empty!(data.inter_all_terms)
+    data.gutzwiller_terms = [MVMCOptimizers.MVMCExpertModeParsers.GutzwillerTerm(0, 1.0 + 0.1im, false)]
+    @test_throws "Gutzwiller" MVMCOptimizers.validate_supported_phys_cal_data(data)
+    empty!(data.gutzwiller_terms)
+    data.jastrow_terms = [MVMCOptimizers.MVMCExpertModeParsers.JastrowTerm(0, 1, 1.0 + 0.0im, true)]
+    @test_throws "Jastrow" MVMCOptimizers.validate_supported_para_opt_data(data)
 end

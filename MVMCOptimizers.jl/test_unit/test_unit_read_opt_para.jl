@@ -249,3 +249,32 @@ end
         @test MVMCOptimizers.read_initial_def!(_make_data(), joinpath(dir, "nope.def")) === false
     end
 end
+
+@testset "mVMC 1.5.0 restart histories are validated before commit" begin
+    data = _make_data()
+    second = replace(_GOLDEN_OPT, "0.50" => "0.75")
+    wrapped = replace(second, "0.40" => "\n0.40")
+    mktempdir() do dir
+        path = joinpath(dir, "history.dat")
+        write(path, _GOLDEN_OPT, "\n", wrapped)
+        @test MVMCOptimizers.read_opt_para_file!(data, path) == 5
+        @test data.orbital_terms[2].value == 0.75 - 0.2im
+        before = MVMCOptimizers.pack_parameters(data)
+        for (record, reason) in (
+            (_GOLDEN_OPT * "1 2\n", "too short"),
+            (strip(_GOLDEN_OPT) * " " * second, "OptTrans"),
+            (replace(_GOLDEN_OPT, "0.10 0.0" => "0.10 0.1") * second, "Gutzwiller[0]"),
+            (replace(_GOLDEN_OPT, "0.30 0.0" => "0.30 0.1") * second, "Jastrow[0]"),
+            (replace(_GOLDEN_OPT, "0.40" => "NaN") * second, "non-finite token"),
+            (_GOLDEN_OPT * "\0", "text restart record"),
+        )
+            write(path, record)
+            @test_throws reason MVMCOptimizers.read_opt_para_file!(data, path)
+            @test MVMCOptimizers.pack_parameters(data) == before
+        end
+        # C ignores diagnostics and uncertainties even if non-finite.
+        write(path, replace(_GOLDEN_OPT, "1.0 " => "NaN ", "9.9" => "Inf"))
+        @test MVMCOptimizers.read_initial_def!(data, path)
+        @test data.orbital_terms[2].value == 0.50 - 0.2im
+    end
+end

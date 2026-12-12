@@ -8,6 +8,14 @@ const RETAINED_RBM_FAMILIES = (
     :general_rbm_phys_hidden_terms,
 )
 
+# In C 1.5.0 any complex RBM block selects complex initialization and
+# sampling, even when the orbital and density projector flags are all real.
+function has_complex_rbm(data::ExpertModeData)
+    return any(RETAINED_RBM_FAMILIES) do name
+        any(t -> t.is_complex, getfield(data, name))
+    end
+end
+
 function declared_parameter_families(data::ExpertModeData)
     layout = projection_layout(data)
     rbm = map(RETAINED_RBM_FAMILIES) do name
@@ -17,7 +25,7 @@ function declared_parameter_families(data::ExpertModeData)
     return (
         :gutzwiller => layout.n_gutzwiller, :jastrow => layout.n_jastrow,
         :dh2 => 6 * layout.n_dh2, :dh4 => 10 * layout.n_dh4,
-        rbm..., :slater => count_orbital_parameters(data),
+        rbm..., :backflow => length(data.bf_params), :slater => count_orbital_parameters(data),
         :opttrans => count_opt_trans_parameters(data),
     )
 end
@@ -111,7 +119,8 @@ function gather_retained_parameters!(data::ExpertModeData)
             source=name==:gutzwiller ? data.gutzwiller_terms :
                 name==:jastrow ? data.jastrow_terms :
                 name==:dh2 ? data.doublon_holon_2site_params :
-                name==:dh4 ? data.doublon_holon_4site_params : data.opt_trans
+                name==:dh4 ? data.doublon_holon_4site_params :
+                name==:backflow ? data.bf_params : data.opt_trans
             if name in (:gutzwiller,:jastrow)
                 _retained_gather_dense_terms!(values,source,width)
             else
@@ -131,7 +140,8 @@ function scatter_retained_parameters!(data::ExpertModeData)
             target=name==:gutzwiller ? data.gutzwiller_terms :
                 name==:jastrow ? data.jastrow_terms :
                 name==:dh2 ? data.doublon_holon_2site_params :
-                name==:dh4 ? data.doublon_holon_4site_params : data.opt_trans
+                name==:dh4 ? data.doublon_holon_4site_params :
+                name==:backflow ? data.bf_params : data.opt_trans
             if name in (:gutzwiller,:jastrow)
                 _retained_scatter_dense_terms!(values,target,width)
             else

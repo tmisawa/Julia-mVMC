@@ -93,6 +93,22 @@ function output_data!(data::ExpertModeData, state::VMCOptimizationState, step::I
         )
     end
 
+    if data.modpara.binary_output
+        index = something(file_index, data.modpara.n_data_idx_start)
+        name = @sprintf("%s_varbin_%03d.dat", data_file_head, index)
+        parameters = pack_parameters(data)
+        open(_output_path(name, output_dir), write_mode) do io
+            if write_mode == "w"
+                records = isnothing(file_index) ? data.modpara.nsr_opt_itr_step : 1
+                write(io, Cint(length(parameters)), Cint(records))
+            end
+            # Native interleaved real and imaginary doubles, including the
+            # imaginary slot of real parameters. No energy or gradient fields.
+            write(io, parameters)
+        end
+        return nothing
+    end
+
     # Output to zvo_var[_NNN].dat
     var_file = _output_path(data_file_head * "_var" * suffix * ".dat", output_dir)
     open(var_file, write_mode) do f
@@ -120,7 +136,7 @@ end
     output_opt_data!(data, state; output_dir=nothing)
 
 C avevar.c OutputOptData: measured E/E² plus unique post-SR Para history.
-A one-sample window writes real/zero pairs; larger windows write complex
+A one-sample window writes real/imaginary/zero triplets; larger windows write complex
 means and sample deviations. Validate the entire window before opening files.
 """
 function output_opt_data!(data::ExpertModeData, state::VMCOptimizationState;
@@ -152,6 +168,8 @@ function output_opt_data!(data::ExpertModeData, state::VMCOptimizationState;
         width = _parameter_section_width(terms)
         push!(families, (name, header, width, width))
     end
+    nbf = length(data.bf_params)
+    nbf > 0 && push!(families, ("bf", "NProjBF", nbf, nbf))
     if data.i_flg_orbital_general == 0
         push!(families, ("orbital", "NOrbitalIdx", counts.n_orbital_idx, counts.n_orbital_idx))
     elseif data.i_flg_orbital_parallel != 0
@@ -170,7 +188,7 @@ function output_opt_data!(data::ExpertModeData, state::VMCOptimizationState;
     open(_output_path(head * "_opt.dat", output_dir), "w") do root
         if length(rows) == 1
             for value in rows[1]
-                @printf(root, "% .18e % .18e ", real(value), 0.0)
+                @printf(root, "% .18e % .18e % .18e ", real(value), imag(value), 0.0)
             end
         else
             # C CalcAveVar: chronological sums; denominator is n-1, not n.
@@ -223,26 +241,33 @@ function _lanczos_energy_by_alpha(
     tmp_ene = h1 + alpha * (h2_1 + h2_2) + alpha^2 * h3
     dnorm = 1.0 + 2.0 * alpha * h1 + alpha^2 * h2_1
     tmp_ene_v = h2_1 + 2.0 * alpha * h3 + alpha^2 * h4
-    (!isfinite(h1) || abs(h1) < eps(Float64)) && return nothing
-    norm_ratio = dnorm / h1
-    (!isfinite(norm_ratio) || abs(norm_ratio) < 1.0e-12) && return nothing
+    (!isfinite(alpha) || !isfinite(dnorm) || dnorm <= 0 ||
+     dnorm < 1.0e-12 * abs(h1)) && return nothing
     ene = tmp_ene / dnorm
-    ene_v = ((tmp_ene_v / dnorm) - ene^2) / ene^2
-    (!isfinite(ene) || !isfinite(ene_v)) && return nothing
+    isfinite(ene) || return nothing
+    # Only the selected candidate needs a defined relative variance.
+    e2 = ene * ene
+    ene_v = e2 > 0 && isfinite(e2) ? (tmp_ene_v / dnorm - e2) / e2 : NaN
     return ene, ene_v
 end
 
 function _invalid_lanczos_energy(reason::AbstractString)
-    @warn "Lanczos energy could not be calculated; writing NaN values" reason
-    return NaN, NaN, NaN
+    error("Invalid first-step Lanczos solution ($reason)")
 end
 
-function _lanczos_energy(qqqq::AbstractVector{ComplexF64})
+function _lanczos_energy(qqqq::AbstractVector{ComplexF64}, sample_count::Int = 0)
     h1 = real(qqqq[3])
     h2_1 = real(qqqq[4])
     h2_2 = real(qqqq[11])
     h3 = real(qqqq[12])
     h4 = real(qqqq[16])
+
+    all(isfinite, (h1, h2_1, h2_2, h3, h4)) ||
+        _invalid_lanczos_energy("non-finite moments")
+    # Match CalculateEne's determinant check over all valid chains.
+    rtol = max(64.0, 4.0 * sample_count) * eps(Float64)
+    h2_1 - h1^2 > rtol * max(h2_1, h1^2) ||
+        _invalid_lanczos_energy("singular overlap matrix")
 
     tmp_aa = h2_1 * (h2_1 + h2_2) - 2.0 * h1 * h3
     tmp_bb = -h1 * h2_1 + h3
@@ -256,7 +281,7 @@ function _lanczos_energy(qqqq::AbstractVector{ComplexF64})
         return _invalid_lanczos_energy("non-finite alpha equation")
     end
     tmp_cc < 0.0 && return _invalid_lanczos_energy("negative alpha discriminant")
-    abs(tmp_aa) < eps(Float64) && return _invalid_lanczos_energy("singular alpha equation")
+    iszero(tmp_aa) && return _invalid_lanczos_energy("singular alpha equation")
 
     root = sqrt(tmp_cc)
     alpha_p = (tmp_bb + root) / tmp_aa
@@ -271,6 +296,8 @@ function _lanczos_energy(qqqq::AbstractVector{ComplexF64})
     ene_p, ene_vp = energy_p
     ene_m, ene_vm = energy_m
 
+    isfinite(ene_p > ene_m ? ene_vm : ene_vp) ||
+        _invalid_lanczos_energy("undefined relative variance")
     if ene_p > ene_m
         return ene_m, ene_vm, alpha_m
     end
@@ -317,7 +344,16 @@ function output_lanczos_func!(
     data_file_head = data.modpara.c_data_file_head
     isempty(data_file_head) && (data_file_head = "zvo")
 
-    ene, ene_v, alpha = _lanczos_energy(phys.phys_lanczos_qqqq)
+    if !isempty(phys.lanczos_samples)
+        samples = reshape(phys.lanczos_samples, 4, :)
+        support = _output_path(@sprintf("%s_ls_support_%03d.dat", data_file_head, ismp), output_dir)
+        write_lanczos_support(support, samples, data.modpara)
+        if data.modpara.lanczos_step == 2
+            return output_lanczos2(samples, real(state.energy.etot), data_file_head, ismp, output_dir)
+        end
+    end
+    valid = count(w -> real(w) > 0, @view phys.lanczos_samples[1:4:end])
+    ene, ene_v, alpha = _lanczos_energy(phys.phys_lanczos_qqqq, valid)
 
     ls_filename = _output_path(@sprintf("%s_ls_out_%03d.dat", data_file_head, ismp), output_dir)
     open(ls_filename, "w") do f
@@ -454,6 +490,21 @@ function output_green_func!(data::ExpertModeData, state::VMCOptimizationState, i
                 )
             end
             println(f)  # Empty line at end (C format)
+        end
+    end
+
+    if !isempty(data.nbody_g)
+        filename = _output_path(@sprintf("%s_NBodyG_%03d.dat", data_file_head, ismp), output_dir)
+        open(filename, "w") do f
+            for (k, term) in enumerate(data.nbody_g)
+                print(f, length(term.factors))
+                for (i, s, j, t) in term.factors
+                    print(f, " $i $s $j $t")
+                end
+                val = phys.phys_nbody[k]
+                @printf(f, " % .18e  % .18e\n", real(val), imag(val))
+            end
+            println(f)
         end
     end
 

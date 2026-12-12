@@ -11,6 +11,7 @@
 
 using Test
 using MVMCOptimizers
+isdefined(@__MODULE__, :read_restart_triplets) || include(joinpath(@__DIR__, "..", "restart_triplets.jl"))
 
 const SRCG_REF = joinpath(@__DIR__, "reference")
 # First zvo_out row: computed before the SR step; same budget as runtests.jl.
@@ -22,6 +23,7 @@ const SRCG_SDIAG_RTOL = 1e-9
 # sensitive to BLAS/reduction order (see runtests.jl NSRCG_PARAM_TOL); keep the
 # same coarse e2e budget. Observed differences are printed with @info.
 const SRCG_PARAM_TOL = 1e-2
+
 
 parse_pairs(path) = (v = parse.(Float64, split(read(path, String)));
                      [ComplexF64(v[2i-1], v[2i]) for i in 1:div(length(v), 2)])
@@ -95,7 +97,7 @@ end
                 @test abs(j_row[j] - c_row[j]) <= (j in (3, 4) ? SRCG_ZVO_LOOSE : SRCG_ZVO_TOL)
             end
             c_par = parse_pairs(joinpath(r.vdir, "zqp_opt_1step.dat"))
-            j_par = parse_pairs(joinpath(r.out, "zqp_opt.dat"))
+            j_par = read_restart_triplets(joinpath(r.out, "zqp_opt.dat"))
             @test length(j_par) == length(c_par)
             if length(j_par) == length(c_par)
                 maxdiff = maximum(abs.(j_par[3:end] .- c_par[3:end]))

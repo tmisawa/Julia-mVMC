@@ -68,10 +68,35 @@ function exchange_counter_originals()
         tail = SubString(original, first(start))
         stop = findfirst("\nend", tail)
         body = String(SubString(tail, 1, last(stop)))
+        # Before InUpdateWeight the ordinary path never passed optional weights.
+        weighted = "get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)"
+        @test count(weighted, body) == 1
+        @test count("save_log_weight!(",body)==1
         old = replace(body,
+            "                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)\n" => "",
+            weighted => "get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng)",
             "                state.electron_config.counter[3] += 1\n" => "",
             "                    state.electron_config.counter[4] += 1\n" => "")
         if name == "vmc_make_sample_real!"
+            # The pre-1.5 sampler had no real RBM weights.
+            @test count("log_rbm_ratio(",old)==2
+            @test count("copyto!(rbm_old, rbm_new)",old)==2
+            old=replace(old,
+                r"(?m)^    rbm_(old|new) = .*\n" => "",
+                r"(?s)                if rbm_old !== nothing\n.*?                end\n" => "",
+                "                    rbm_old === nothing || copyto!(rbm_old, rbm_new)\n" => "")
+            # Strip the first-step Lanczos repair hooks to reconstruct the
+            # historical ordinary sampler, still verified by its original SHA.
+            @test count("repair_accepted!(", old) == 2
+            @test count("repair_proposal!(", old) == 2
+            old = replace(old,
+                r"(?m)^ +sampling isa SamplerRepair && reset_repair_reference!.*\n" => "",
+                r"(?s)if sampling isa SamplerRepair \?\n +repair_proposal!.*? :\n +w >" => "if w >",
+                r"(?s)                    if sampling isa SamplerRepair\n +commit, log_ip_new, rebuilt = repair_accepted!.*?\n                    end\n" => "",
+                "sampling isa SamplerRepair || (state.slater_matrix.pf_m_real .= pf_m_new_real)" =>
+                    "state.slater_matrix.pf_m_real .= pf_m_new_real",
+                "    sampling = nothing,\n" => "",
+                "                sampling === nothing || save_sampling_weight!(sampling, sample, log_ip_old, tmp_ele_proj_cnt, data)\n" => "")
             threaded_call = "calculate_m_all_real!(tmp_ele_idx, qp_start, qp_end, data, state; threaded=true)"
             original_call = "calculate_m_all_real!(tmp_ele_idx, qp_start, qp_end, data, state)"
             # Only these three exact calls may change workspace dispatch. Keep
@@ -95,7 +120,7 @@ function exchange_counter_originals()
         call = signature.head == :where ? signature.args[1] : signature
         call.args[1] = Symbol(name * "_exchange_counter_original")
         Core.eval(MVMCOptimizers, expr)
-        push!(functions, getfield(MVMCOptimizers, call.args[1]))
+        push!(functions, Base.invokelatest(getfield, MVMCOptimizers, call.args[1]))
     end
     return functions
 end
@@ -135,5 +160,24 @@ end
             println("EXCHANGE_NUMERIC case=", case, " complex=", complex,
                 " field=", field, " maxdiff=", isempty(values) ? 0 : maximum(abs.(values .- baseline)))
         end
+    end
+end
+
+@testset "Kondo initial placement with one free site" begin
+    loc = [1, 1, 1, 1, 0]
+    for fsz in (false, true), retries in (0, 1)
+        idx, cfg = zeros(Int, 6), zeros(Int, 10)
+        spins = fsz ? zeros(Int, 6) : nothing
+        # Force the first draw to occupy three up labels and one down.
+        words = fsz ? UInt32[0,1,2,3] : UInt32[0,0,1,0,2,0,0,2^31]
+        rng = ExchangeCounterTape(vcat(words, repeat(UInt32[0,0,0,1,2^31,1,2^31,2], 4)), 0, 0)
+        if retries==0
+            rng = MersenneTwister(9)
+        end
+        MVMCOptimizers.place_local_spins!(idx, cfg, spins, loc, 3, 0, rng; retries)
+        @test count(==(-1),idx[1:3]) == count(==(-1),idx[4:6]) == 1
+        @test all((cfg[1:4] .>= 0) .⊻ (cfg[6:9] .>= 0))
+        @test cfg[5] == cfg[10] == -1
+        @test_throws ArgumentError MVMCOptimizers.place_local_spins!(idx,cfg,spins,ones(Int,5),3,0,rng)
     end
 end

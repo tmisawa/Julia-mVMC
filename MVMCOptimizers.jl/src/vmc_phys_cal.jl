@@ -93,13 +93,12 @@ function vmc_phys_cal!(
     n_data_qty_smp = data.modpara.n_data_qty_smp  # Number of sampling runs
     all_complex = get_all_complex_flag(data)
     i_flg_orbital_general = data.i_flg_orbital_general
-    n_proj_bf = 0  # BackFlow only; DH is a normal projection family in NProj.
 
     # Calculate NElec from NLocSpin and NCond if not set
     n_elec = data.modpara.nelec
     if n_elec == 0 && data.modpara.ncond != -1
-        if data.modpara.ncond % 2 != 0
-            @error "NCond must be even, got $(data.modpara.ncond)"
+        if data.modpara.ncond < 0 || isodd(data.modpara.nlocspin + data.modpara.ncond)
+            @error "NCond must be nonnegative and NLocalSpin + NCond must be even"
             return 1
         end
         n_elec = (data.modpara.nlocspin + data.modpara.ncond) ÷ 2
@@ -127,9 +126,13 @@ function vmc_phys_cal!(
     n_site = data.modpara.nsite
     counts = _parameter_count_breakdown(data)
     n_proj = counts.n_proj
-    n_para = counts.n_para
+    # Measurement never accumulates SR moments. Keep only the normalization slot.
+    n_para = 0
     n_qp_full = get_n_qp_full(data)
-    n_vmc_sample = data.modpara.nvmc_sample
+    # Occupation histograms are accumulated from occupation counts, without stored sample planes.
+    canonical_cache = !isempty(data.bf_params) || data.modpara.nex_update_path in 4:6 ||
+        (i_flg_orbital_general != 0 && data.modpara.lanczos_mode == 1 && !data.modpara.grand_canonical)
+    n_vmc_sample = (data.modpara.grand_canonical || canonical_cache) ? 1 : data.modpara.nvmc_sample
 
     state = VMCOptimizationState(
         n_site,
@@ -167,6 +170,19 @@ function vmc_phys_cal!(
     # Note: C's VMCPhysCal does NOT call UpdateQPWeight() (unlike VMCParaOpt)
     # The QP weights are already initialized above
 
+    if data.modpara.stabilized_lanczos
+        return stabilized_phys!(data,state,ctx,output_dir,callback,all_complex)
+    elseif canonical_cache
+        K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
+        cache = GrandCanonicalCache(K,data,state)
+        return canonical_phys!(cache,state,rng,ctx,output_dir,callback)
+    elseif data.modpara.grand_canonical
+        return grand_canonical_phys!(data,state,rng,ctx,output_dir,callback)
+    end
+    sampling = lanczos_sampling(data,ctx)
+    # Opt-in barriers separate load imbalance from the reduction itself.
+    # All ranks must enable the same diagnostic.
+    mpi_timing = ctx.is_mpi && get(ENV, "JULIA_MVMC_MPI_TIMING", "0") == "1"
     # Sampling loop
     for ismp = 0:(n_data_qty_smp-1)
         is_output_rank(ctx) && println(
@@ -177,11 +193,21 @@ function vmc_phys_cal!(
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
 
+        if sampling isa SamplerRepair
+            reset_repair_bin!(sampling, ismp)
+        elseif sampling isa NearZeroGuide
+            fill!(sampling.stats, 0)
+            sampling.stats[7] = Inf
+        end
         # Initialize output files
         init_file_phys_cal!(data, ismp)
 
         # VMC Sampling. C wraps the real Slater copies and the sampling call in
         # StartTimer(3)/StopTimer(3) (vmcmain.c:551-602).
+        if mpi_timing
+            barrier(ctx)
+            sample_start_ns = time_ns()
+        end
         ctimer_start!(timer, 3)
         if !all_complex  # real
             # CRITICAL: Copy SlaterElm to SlaterElm_real BEFORE VMCMakeSample_real
@@ -215,44 +241,52 @@ function vmc_phys_cal!(
             @debug "vmc_phys_cal!: Before vmc_make_sample_real!, SlaterElm_real sum = $(sum(abs, state.slater_matrix.slater_elm_real))"
 
             if i_flg_orbital_general == 0
-                if n_proj_bf == 0
+                failure = nothing
+                try
                     with_vmc_real_sampler_team(data,state,ctx) do
-                        vmc_make_sample_real!(data, state, rng, timer; ctx = ctx)
+                        vmc_make_sample_real!(data, state, rng, timer; ctx, sampling)
                     end
-                else
-                    vmc_bf_make_sample_real!(data, state, rng)
+                catch err
+                    sampling isa SamplerRepair || rethrow()
+                    failure = err
+                end
+                if sampling isa SamplerRepair && allreduce_max_scalar(ctx, Int(failure !== nothing)) != 0
+                    finish_lanczos_sampling!(sampling, data, ctx, ismp, output_dir; failed=true)
+                    failure === nothing && error("Sampler repair failed on another rank")
+                    throw(failure)
                 end
             else
                 vmc_make_sample_fsz_real!(data, state, rng, timer; ctx = ctx)
             end
         else  # complex
-            if n_proj_bf == 0
-                if i_flg_orbital_general == 0
-                    vmc_make_sample!(data, state, rng, timer; ctx = ctx)
-                else
-                    vmc_make_sample_fsz!(data, state, rng, timer; ctx = ctx)
-                end
+            if i_flg_orbital_general == 0
+                vmc_make_sample!(data, state, rng, timer; ctx = ctx)
             else
-                vmc_bf_make_sample!(data, state, rng)
+                vmc_make_sample_fsz!(data, state, rng, timer; ctx = ctx)
             end
         end
         ctimer_stop!(timer, 3)
+        mpi_timing && (main_start_ns = time_ns())
 
         # Main calculation (energy + Green's functions)
         ctimer_start!(timer, 4)
-        if n_proj_bf == 0
-            if i_flg_orbital_general == 0
-                vmc_main_cal!(data, state, timer, ctx)  # Will calculate Green's functions if mode=1
-            else
-                vmc_main_cal_fsz!(data, state, timer, ctx)
-            end
+        if i_flg_orbital_general == 0
+            vmc_main_cal!(data, state, timer, ctx; sampling)  # Will calculate Green's functions if mode=1
         else
-            vmc_bf_main_cal!(data, state)
+            vmc_main_cal_fsz!(data, state, timer, ctx)
         end
         ctimer_stop!(timer, 4)
+        if sampling !== nothing
+            finish_lanczos_sampling!(sampling, data, ctx, ismp, output_dir)
+        end
 
         # Weighted averages (C StartTimer(21)/StopTimer(21) spans WE, the Green
         # average and ReduceCounter; vmcmain.c:618-624).
+        if mpi_timing
+            wait_start_ns = time_ns()
+            barrier(ctx)
+            reduce_start_ns = time_ns()
+        end
         ctimer_start!(timer, 21)
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
@@ -260,12 +294,31 @@ function vmc_phys_cal!(
         # Reduce counters (C ReduceCounter(comm_child2); serial is no-op)
         reduce_counter!(ctx, state)
         ctimer_stop!(timer, 21)
+        mpi_timing && mpi_phase_report(ctx, "bin", ismp, sample_start_ns, main_start_ns,
+                                       wait_start_ns, reduce_start_ns)
 
         # Output data. Pass the 0-based sample counter; output_data_phys! drives
         # the energy/param write mode from it (first sample truncates) and numbers
         # the Green files with ismp + NDataIdxStart internally.
         ctimer_start!(timer, 22)
-        is_output_rank(ctx) && output_data_phys!(data, state, ismp; output_dir = output_dir)
+        if ctx.is_mpi && data.modpara.lanczos_mode > 0
+            # A failed support check must stop all chains before the next
+            # collective, including ranks which do not write the diagnostic.
+            failure = nothing
+            if is_output_rank(ctx)
+                try
+                    output_data_phys!(data, state, ismp; output_dir)
+                catch err
+                    failure = err
+                end
+            end
+            if bcast_scalar(ctx, failure !== nothing)
+                failure === nothing && error("Lanczos output failed on rank 0")
+                throw(failure)
+            end
+        elseif is_output_rank(ctx)
+            output_data_phys!(data, state, ismp; output_dir)
+        end
 
         # Close files
         is_output_rank(ctx) && close_file_phys_cal!(data, ismp)

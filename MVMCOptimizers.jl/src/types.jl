@@ -111,6 +111,8 @@ mutable struct ElectronConfiguration
     # Counters for statistics
     counter::Vector{Int}  # Various counters (hopping attempts, accepts, etc.)
 
+    log_sampling_weight::Vector{Float64}
+
     function ElectronConfiguration(
         n_sample::Int,
         n_site::Int,
@@ -142,6 +144,7 @@ mutable struct ElectronConfiguration
                 zeros(Int, n_size),
                 # Counters (max 10 counters)
                 zeros(Int, 10),
+                zeros(n_sample),
             )
         else
             new(
@@ -164,6 +167,7 @@ mutable struct ElectronConfiguration
                 Int[],  # Not used for sz-conserved case
                 # Counters
                 zeros(Int, 10),
+                zeros(n_sample),
             )
         end
     end
@@ -215,6 +219,13 @@ mutable struct SlaterMatrixData
     end
 end
 
+struct LanczosElectronConfig
+    ele_idx::Vector{Int}
+    ele_cfg::Vector{Int}
+    ele_num::Vector{Int}
+    ele_proj_cnt::Vector{Int}
+end
+
 """
     SamplingWorkspace
 
@@ -239,10 +250,12 @@ mutable struct SamplingWorkspace
     # vectors for every Sherman–Morrison update.
     hop_vec1_real::Vector{Float64}
     hop_vec2_real::Vector{Float64}
+    complex_hop::NTuple{3,Vector{ComplexF64}}
     # Independent QP planes can update concurrently without sharing hop scratch.
     hop_thread_vec1_real::Vector{Vector{Float64}}
     hop_thread_vec2_real::Vector{Vector{Float64}}
     hop_team::Any
+    nbody_config::Union{Nothing,LanczosElectronConfig}
 
     # Cached arrays (computed once)
     loc_spn::Vector{Int}
@@ -266,8 +279,10 @@ mutable struct SamplingWorkspace
             zeros(ComplexF64, n_qp_full),
             zeros(Float64, n_size),
             zeros(Float64, n_size),
+            ntuple(_ -> zeros(ComplexF64, n_size), 3),
             [zeros(Float64, n_size) for _ in 1:Threads.maxthreadid()],
             [zeros(Float64, n_size) for _ in 1:Threads.maxthreadid()],
+            nothing,
             nothing,
             zeros(Int, n_site),  # loc_spn will be initialized later
             ThreadedPfaPackWorkspace(n_size),  # Thread-local workspaces for parallel Pfaffian calculations
@@ -296,6 +311,7 @@ mutable struct PhysicalQuantities
     # Size: NCisAjsCktAltDC
     local_cis_ajs_ckt_alt_dc::Vector{ComplexF64}
     phys_cis_ajs_ckt_alt_dc::Vector{ComplexF64}
+    phys_nbody::Vector{ComplexF64}
 
     # Canonical one-body Green list (ri, si, rj, sj), C-compatible order.
     # When TwoBodyGEx is present this includes appended factored constituents
@@ -306,6 +322,8 @@ mutable struct PhysicalQuantities
 
     # Full Lanczos R1 accumulator: QQQQ tensor flattened in C order.
     phys_lanczos_qqqq::Vector{ComplexF64}
+    # Weight and local H, H², H³ for each saved sample in sampling order.
+    lanczos_samples::Vector{ComplexF64}
 
     # Full Lanczos mode2 Green accumulators, flattened as
     # idx + n_phys * (rp + 2 * rq) in C order.
@@ -324,9 +342,11 @@ mutable struct PhysicalQuantities
             zeros(ComplexF64, n_cis_ajs_ckt_alt),
             zeros(ComplexF64, n_cis_ajs_ckt_alt_dc),
             zeros(ComplexF64, n_cis_ajs_ckt_alt_dc),
+            ComplexF64[],
             NTuple{4,Int}[],
             Tuple{Int,Int}[],
             zeros(ComplexF64, 16),
+            ComplexF64[],
             zeros(ComplexF64, 4 * n_cis_ajs),
             zeros(ComplexF64, 4 * n_cis_ajs_ckt_alt),
             zeros(ComplexF64, 4 * n_cis_ajs_ckt_alt_dc),

@@ -19,7 +19,7 @@ This significantly reduces memory allocation overhead in hot loops.
 - `buf_m_real::Matrix{Float64}`: Work matrix for real calculations (n_size × n_size)
 - `buf_m_complex::Matrix{ComplexF64}`: Work matrix for complex calculations (n_size × n_size)
 - `iwork::Vector{Cint}`: Integer work array for pivot indices (n_size)
-- `v_t_real::Vector{Float64}`: Real tridiagonal work vector (n_size - 1)
+- `v_t_real::Vector{Float64}`: Tridiagonal and permutation scratch (n_size)
 - `v_t_complex::Vector{ComplexF64}`: Complex tridiagonal work vector (n_size - 1)
 - `m_work_real::Matrix{Float64}`: Real work matrix for utu2inv! (n_size × n_size)
 - `m_work_complex::Matrix{ComplexF64}`: Complex work matrix for utu2inv! (n_size × n_size)
@@ -37,6 +37,9 @@ mutable struct PfaPackWorkspace
 
     # Shared (integer work array)
     iwork::Vector{Cint}
+    # Each workspace is private to a worker. Reuse the output cells across QPs.
+    pf_real::Base.RefValue{Float64}
+    pf_complex::Base.RefValue{ComplexF64}
 
     """
         PfaPackWorkspace(n_size::Int; complex_only::Bool=false, real_only::Bool=false)
@@ -61,27 +64,33 @@ mutable struct PfaPackWorkspace
                 zeros(ComplexF64, n_size, n_size),
                 zeros(ComplexF64, n_size - 1),
                 zeros(ComplexF64, n_size, n_size),
-                zeros(Cint, n_size)
+                zeros(Cint, n_size),
+                Ref(0.0),
+                Ref(0.0 + 0.0im),
             )
         elseif real_only
             new(
                 zeros(Float64, n_size, n_size),
-                zeros(Float64, n_size - 1),
+                zeros(Float64, n_size),
                 zeros(Float64, n_size, n_size),
                 Matrix{ComplexF64}(undef, 0, 0),
                 ComplexF64[],
                 Matrix{ComplexF64}(undef, 0, 0),
-                zeros(Cint, n_size)
+                zeros(Cint, n_size),
+                Ref(0.0),
+                Ref(0.0 + 0.0im),
             )
         else
             new(
                 zeros(Float64, n_size, n_size),
-                zeros(Float64, n_size - 1),
+                zeros(Float64, n_size),
                 zeros(Float64, n_size, n_size),
                 zeros(ComplexF64, n_size, n_size),
                 zeros(ComplexF64, n_size - 1),
                 zeros(ComplexF64, n_size, n_size),
-                zeros(Cint, n_size)
+                zeros(Cint, n_size),
+                Ref(0.0),
+                Ref(0.0 + 0.0im),
             )
         end
     end

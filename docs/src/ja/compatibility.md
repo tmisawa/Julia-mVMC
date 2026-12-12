@@ -43,7 +43,17 @@ fixture では C commit、build flags、regeneration command を metadata に記
 
 ## C reference version
 
-C の authority は mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
+C mVMC 1.5.0（`fbe4d1da`）に部分対応しました。CPU では一般軌道でのスピン反転を含む NBodyG、
+Lanczos を使わない複素数の NBodyInterAll、InUpdateWeight、OutputDir、単一サンプルの
+再開用三つ組、Power-Lanczos のサポート検査を実装しました。対応する電子系とスピン系では
+`NLanczosMode=1`、`NLanczosStep=2` で第2ステップを実行できます。
+グランドカノニカルは複素数の一般軌道・反平行ペアリングの物理量測定と直接法 SR 最適化に対応します。
+BackFlow は電子数固定の系で物理量測定、直接法 SR、第1ステップの Power-Lanczos に対応します。
+反平行ペアリングで t-J と二重占有のみの系の更新経路 4〜6 を使用できます。
+電子数固定の安定化 Power-Lanczos は `NLanczosEstimatorMode=1` で実行します。第1ステップはグランドカノニカルと、実数系の別演算子にも対応します。GMP/MPFR による再計算は
+`MVMC_150_BIN` に外部の C 版 1.5.0 を指定して `run_mvmc_150` で実行できます。
+
+従来の回帰テストの基準は mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
 BLIS `a32257ee`, PFAPACK `ebaa11b7` は 1.3.0 と同じ pin) です。C-native fixture は
 1.4.0 で再検証または再生成しました (`test/integration/reference/README.md` と
 `MVMCOptimizers.jl/test_unit/fixtures/` の各 README)。採用した 1.4.0 の contract:
@@ -61,7 +71,7 @@ BLIS `a32257ee`, PFAPACK `ebaa11b7` は 1.3.0 と同じ pin) です。C-native f
   あることを要求します。
 - real の 2電子 Pfaffian update は旧 b-site (`rbOld`) を読みます。PhysCal timer report に
   `addPhysTwist [54]` 行があります。
-- `reweight 1` は reject します (reweighting は未移植)。
+- 通常の粒子数固定 CPU 計算で `reweight 1` が使えます。
 
 既定の CG tolerance では、1.4.0 で上限到達や絶対値 `1e-20` guard により既定 abort する
 通常入力があります。従来の継続動作には `NSRCGAbortOnFail 0` を指定してください。
@@ -69,8 +79,7 @@ BLIS `a32257ee`, PFAPACK `ebaa11b7` は 1.3.0 と同じ pin) です。C-native f
 維持している deviation: real parameter の RBM は正しい RBM factor を保ちます
 (C 1.4.0 は reject、Julia-mVMC#59)。OptTrans flag と real mode の OptTrans derivative slot
 (#94, #55)。active parameter のない SR-CG step は no-op です (C 1.4.0 は abort し `r[0]` を
-範囲外で読みます)。1.4.0 の新機能 (reweighting, twist, spin Jastrow, t-J,
-`NExUpdatePath = 6`, backflow) は未移植です。GPU path は変更なし (direct SR のみ)。
+範囲外で読みます)。1.4.0 の新機能 (twist, spin Jastrow) は未移植です。GPU path は変更なし (direct SR のみ)。
 
 ## Floating-point tolerances
 
@@ -97,6 +106,5 @@ policy は conservative です。
 - `NSplitSize > 1` with SR-CG;
 - `reweight = 1` (C 1.4.0 reweighting);
 - FSZ/general-orbital PhysCal split;
-- PhysCal Lanczos split;
 - FSZ/general-orbital Lanczos;
 - OptTrans-derived QP sector with split.

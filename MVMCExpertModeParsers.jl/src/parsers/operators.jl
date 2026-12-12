@@ -1,0 +1,147 @@
+# The Expert reader checks physical lines, including empty lines after the
+# declared rows. Do not strip the file or skip malformed Hamiltonian terms.
+function checked_operator_lines(path, kind)
+    lines = readlines(path)
+    length(lines) >= 5 || error("$kind requires a five-line header")
+    header = split(lines[2])
+    length(header) == 2 || error("invalid $kind count header")
+    count = parse(Int, header[2])
+    count == length(lines) - 5 ||
+        error("$kind declared $count rows, found $(length(lines)-5)")
+    return lines
+end
+
+function read_interaction_rows(path, kind, nsite, ::Type{T}) where {T}
+    lines = checked_operator_lines(path, kind)
+    nindices = T === CoulombIntraTerm ? 1 : 2
+    terms = T[]
+    sizehint!(terms, (length(lines) - 5) * (T === PairHopTerm ? 2 : 1))
+    for line = 6:length(lines)
+        row = split(lines[line])
+        length(row) == nindices + 1 || error("invalid $kind row at line $line")
+        sites = ntuple(k -> parse(Int, row[k]), nindices)
+        all(i -> 0 <= i < nsite, sites) || error("invalid $kind site at line $line")
+        value = parse(Float64, row[end])
+        isfinite(value) || error("nonfinite $kind coefficient at line $line")
+        push!(terms, T(sites..., value))
+        # ReadPairHopValue stores each input bond immediately followed by its reverse.
+        T === PairHopTerm && push!(terms, T(sites[2], sites[1], value))
+    end
+    return terms
+end
+
+function read_operator_rows(path, kind, nsite)
+    lines = checked_operator_lines(path, kind)
+    variable = kind in ("NBodyG", "NBodyInterAll")
+    coefficient = kind in ("Trans", "InterAll", "NBodyInterAll")
+    fixed = kind in ("Trans", "OneBodyG") ? 1 : 2
+    terms = NBodyTerm[]
+    for line = 6:length(lines)
+        fields = split(lines[line])
+        isempty(fields) && error("empty $kind row at line $line")
+        order = variable ? parse(Int, fields[1]) : fixed
+        width = length(fields) - variable - 2 * coefficient
+        order > 0 && width > 0 && divrem(width, 4) == (order, 0) || error(
+            "invalid $kind row at line $line (order $order, $(length(fields)) fields)",
+        )
+        factors = NTuple{4,Int}[]
+        for k = 0:(order-1)
+            pair = ntuple(i -> parse(Int, fields[variable+4k+i]), 4)
+            i, s, j, t = pair
+            0 <= i < nsite && 0 <= j < nsite && s in 0:1 && t in 0:1 ||
+                error("invalid $kind site or spin at line $line")
+            push!(factors, pair)
+        end
+        value =
+            coefficient ?
+            complex(parse(Float64, fields[end-1]), parse(Float64, fields[end])) :
+            1.0 + 0.0im
+        isfinite(value) || error("nonfinite $kind coefficient at line $line")
+        push!(terms, NBodyTerm(factors, value))
+    end
+    return terms
+end
+
+_operator_spin(s) = s == 0 ? :up : :down
+
+function _one_body(term)
+    i, s, j, t = only(term.factors)
+    return GreenOneTerm(i, j, _operator_spin(s), _operator_spin(t))
+end
+
+function _two_body(term)
+    (i, s, j, t), (k, u, l, v) = term.factors
+    return GreenTwoTerm(
+        i,
+        j,
+        k,
+        l,
+        _operator_spin(s),
+        _operator_spin(t),
+        _operator_spin(u),
+        _operator_spin(v),
+    )
+end
+
+function read_update_weights(path)
+    lines = readlines(path)
+    length(lines) >= 5 || error("incomplete InUpdateWeight header")
+    header = split(lines[2])
+    length(header) == 2 && header[1] == "NUpdateWeight" || error("expected NUpdateWeight")
+    count = parse(Int, header[2])
+    1 <= count <= 3 || error("NUpdateWeight must be 1, 2 or 3")
+    names = ("Exchange", "LocalSpinFlip", "PairSpinFlip")
+    weights = zeros(3)
+    seen = falses(3)
+    total = 0.0
+    for line in @view lines[6:end]
+        row = strip(line)
+        (isempty(row) || startswith(row, '#')) && continue
+        fields = split(row)
+        length(fields) == 2 || error("invalid InUpdateWeight row $line")
+        index = findfirst(==(fields[1]), names)
+        index === nothing && error("unknown update $(fields[1])")
+        seen[index] && error("duplicate update $(fields[1])")
+        seen[index] = true
+        weight = parse(Float64, fields[2])
+        weight >= 0 || error("negative or invalid update weight")
+        weights[index] = weight
+        total += weight
+    end
+    sum(seen) == count || error("NUpdateWeight count mismatch")
+    isfinite(total) && total > 0 || error("total weight must be finite and positive")
+    return ntuple(i -> weights[i] / total, 3)
+end
+
+function read_anomalous(path, interaction, nsite)
+    lines = readlines(path)
+    length(lines) >= 5 || error("Incomplete anomalous operator header")
+    header = split(lines[2])
+    length(header) == 2 && parse(Int, header[2]) == length(lines)-5 ||
+        error("Incorrect anomalous operator count")
+    terms = AnomalousTerm[]
+    for line in @view lines[6:end]
+        row = split(line)
+        length(row) == (interaction ? 7 : 5) || error("Invalid anomalous operator row")
+        create = Bool(parse(Int, row[1]))
+        ij = ntuple(k -> parse(Int, row[k+1]), 4)
+        i, s, j, t = ij
+        0 <= i < nsite && 0 <= j < nsite && s in 0:1 && t in 0:1 ||
+            error("Invalid anomalous site or spin")
+        i == j && s == t && error("Anomalous operator repeats a spin orbital")
+        value =
+            interaction ? complex(parse(Float64, row[6]), parse(Float64, row[7])) : 1.0+0im
+        isfinite(value) || error("Nonfinite anomalous coefficient")
+        push!(terms, AnomalousTerm(create, ij, value))
+    end
+    if interaction
+        iseven(length(terms)) || error("AnomalousTerm requires adjacent adjoint pairs")
+        for k = 1:2:length(terms)
+            a, b = terms[k], terms[k+1]
+            i, s, j, t = a.indices
+            a.create != b.create && (j, t, i, s) == b.indices && abs(a.value - conj(b.value)) <= 1e-12 ||
+                error("Invalid AnomalousTerm adjoint pair")
+        end
+    end
+    return terms
+end

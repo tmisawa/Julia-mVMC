@@ -7,6 +7,8 @@
 
 # Import green function calculation
 include("green_func_calc.jl")
+include("nbody.jl")
+include("lanczos2.jl")
 
 """
     clear_phys_quantity!(state::VMCOptimizationState)
@@ -362,6 +364,7 @@ function green_func1(
     data::ExpertModeData,
     state::VMCOptimizationState;
     all_complex::Bool = true,
+    reuse_workspace::Bool = false,
 )::ComplexF64
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -383,6 +386,24 @@ function green_func1(
     msj = mj + s * n_elec  # 0-based index in ele_idx
     rsi = ri + s * n_site
     rsj = rj + s * n_site
+
+    if reuse_workspace && all_complex && !has_rbm_terms(data)
+        ws = state.workspace
+        ele_idx[msj+1] = ri
+        ele_num[rsj+1] = 0
+        ele_num[rsi+1] = 1
+        try
+            update_proj_cnt!(rj, ri, s, ws.proj_cnt_new, ele_proj_cnt, ele_num, data)
+            z = proj_ratio(ws.proj_cnt_new, ele_proj_cnt, data)
+            calculate_new_pf_m2!(mj, s, ws.pf_m_new, ele_idx, 1, n_qp_full + 1, data, state)
+            ip_new = calculate_ip_fcmp(ws.pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
+            return conj(z * ip_new / ip)
+        finally
+            ele_idx[msj+1] = rj
+            ele_num[rsj+1] = 1
+            ele_num[rsi+1] = 0
+        end
+    end
 
     # Allocate temporary arrays
     my_ele_idx = copy(ele_idx)
@@ -1924,6 +1945,7 @@ function calculate_hamiltonian(
                             data,
                             state;
                             all_complex = all_complex,
+                            reuse_workspace = main_cal_scratch !== nothing,
                         )
                     end
                     contrib = -term.value * green
@@ -1962,6 +1984,7 @@ function calculate_hamiltonian(
                             data,
                             state;
                             all_complex = all_complex,
+                            reuse_workspace = main_cal_scratch !== nothing,
                         )
                     end
                     contrib = -term.value * green
@@ -2086,6 +2109,10 @@ function calculate_hamiltonian(
                     all_complex = all_complex,
                 )
         end
+    end
+    for term in data.nbody_inter_all
+        e += term.value * nbody_green(term, ip, ele_idx, ele_cfg, ele_num, ele_proj_cnt,
+                                      data, state, all_complex)
     end
     ctimer_stop!(c_timer, 72)
 
@@ -2337,6 +2364,10 @@ function calculate_hamiltonian_fsz(
     end
     ctimer_stop!(c_timer, 72)
 
+    for term in data.nbody_inter_all
+        e += term.value * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
+                                      ele_proj_cnt, data, state, true, ele_spn)
+    end
     return e
 end
 
@@ -4026,6 +4057,7 @@ function vmc_main_cal!(
     c_timer::CTimer = CTIMER_DISABLED,
     ctx::ParallelContext = serial_context();
     use_store::Bool = true,
+    sampling = nothing,
 )
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -4066,10 +4098,15 @@ function vmc_main_cal!(
     ctimer_stop!(c_timer, 24)
 
     # Debug: Check slater_elm at start of vmc_main_cal!
-    slater_elm_max = maximum(abs.(state.slater_matrix.slater_elm))
+    slater_elm_max = maximum(abs, state.slater_matrix.slater_elm)
     @debug "vmc_main_cal!: slater_elm max=$(slater_elm_max), size=$(length(state.slater_matrix.slater_elm))"
     if slater_elm_max < 1e-14
         @error "vmc_main_cal!: slater_elm is all zeros! This indicates update_slater_elm_fcmp! was not called or failed."
+    end
+
+    if nvmc_cal_mode == 1 && state.phys_quantities !== nothing
+        count = data.modpara.lanczos_mode > 0 ? 4 * n_vmc_sample : 0
+        fill!(resize!(state.phys_quantities.lanczos_samples, count), 0)
     end
 
     function process_sample_range!(
@@ -4104,6 +4141,18 @@ function vmc_main_cal!(
             end
             batch = cached
         end
+
+        ls2 = data.modpara.lanczos_step == 2 ? LanczosPowerCache(data) : nothing
+
+        # Repeated configurations are common on small lattices. Reuse the
+        # already stored SR row within this parameter step only. Hash collisions
+        # are resolved by comparing the saved inputs, including label order.
+        reuse = data.modpara.reweight != 1 && nvmc_cal_mode == 0 && use_sr_store && n_size <= 16 &&
+                length(sample_range) >= 64
+        slots = reuse ? nextpow(2, min(length(sample_range), 4096)) : 0
+        previous = fill(-1, slots)
+        energies = Vector{ComplexF64}(undef, slots)
+        loc_spn = get_loc_spn_array(data)
 
         # Sample loop
         for sample_value in sample_range
@@ -4174,7 +4223,6 @@ function vmc_main_cal!(
             # For itinerant sites (LocSpn[ri] == 0), sites can be empty or doubly occupied.
             n0 = @view ele_num[1:n_site]
             n1 = @view ele_num[(n_site+1):(2*n_site)]
-            loc_spn = get_loc_spn_array(data)
             half_filling_violations = 0
             for ri = 1:n_site
                 if loc_spn[ri] == 1 && n0[ri] + n1[ri] != 1
@@ -4210,6 +4258,38 @@ function vmc_main_cal!(
             end
             ctimer_stop!(maincal_diag_timer, 942)
             ctimer_stop!(maincal_diag_timer, 940)
+
+            # Always calculate the final sample to publish its inverse and Pfaffian.
+            slot = 0
+            if reuse && sample != last(sample_range) && length(ele_proj_cnt) == n_proj
+                key = UInt(0)
+                for site in ele_idx
+                    key = key * 0x9e3779b9 + unsigned(site)
+                end
+                slot = Int(key & UInt(slots - 1)) + 1
+                prior = previous[slot]
+                saved = worker_state.electron_config
+                if prior >= 0 && _same_saved_row(ele_idx, saved.ele_idx, prior) &&
+                   _same_saved_row(ele_num, saved.ele_num, prior) &&
+                   _same_saved_row(ele_cfg, saved.ele_cfg, prior) &&
+                   _same_saved_row(ele_proj_cnt, saved.ele_proj_cnt, prior)
+                    e = energies[slot]
+                    accumulate_energy!(local_acc.energy, 1.0, e)
+                    sr = local_acc.sr_opt
+                    if all_complex
+                        copyto!(sr.sr_opt_o, 1, sr.sr_opt_o_store,
+                                2prior * sr_opt_size + 1, 2sr_opt_size)
+                        calculate_oo_store!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o_store,
+                                            sr.sr_opt_o, 1.0, e, sample, sr_opt_size)
+                    else
+                        copyto!(sr.sr_opt_o_real, 1, sr.sr_opt_o_store_real,
+                                prior * sr_opt_size + 1, sr_opt_size)
+                        calculate_oo_store_real!(sr.sr_opt_ho_real, sr.sr_opt_o_store_real,
+                                                 sr.sr_opt_o_real, 1.0, real(e), sample, sr_opt_size)
+                    end
+                    continue
+                end
+            end
 
             # Calculate M inverse and Pfaffian for this sample ([40] CalculateMAll;
             # wraps the call site and the real->complex copy, as in C's vmccal.c).
@@ -4291,6 +4371,15 @@ function vmc_main_cal!(
 
             ctimer_start!(maincal_diag_timer, 940)
             ctimer_start!(maincal_diag_timer, 943)
+            if sampling isa NearZeroGuide
+                sampling.stats[1] += 1
+                info == 0 || (sampling.stats[4] += 1)
+            elseif sampling isa SamplerRepair && info != 0
+                sampling.events[12] += 1
+                sampling.position = (-1,-1,0)
+                repair_event!(sampling, "measure", -1, 0,
+                    (NaN,NaN,NaN,NaN,NaN,sample), info, "skip-factorization")
+            end
             if info != 0
                 @warn "VMCMainCal: sample=$sample info=$info (CalculateMAll)"
                 ctimer_stop!(maincal_diag_timer, 943)
@@ -4339,9 +4428,16 @@ function vmc_main_cal!(
                 @warn "VMCMainCal: sample=$sample has extreme ip: ip=$ip, pf_m[1]=$(!all_complex ? worker_state.slater_matrix.pf_m_real[1] : worker_state.slater_matrix.pf_m[1])" maxlog=5
             end
 
-            # Calculate weight (currently w = 1.0 for unbiased sampling)
-            w = 1.0
-
+            w = sampling === nothing ? 1.0 :
+                measurement_weight!(sampling, sample, ip, ele_proj_cnt, data, worker_state)
+            if data.modpara.reweight == 1
+                w *= sample_reweight(state, sample, ip, ele_proj_cnt, ele_num, data)
+            end
+            if iszero(w)
+                ctimer_stop!(maincal_diag_timer, 945)
+                ctimer_stop!(maincal_diag_timer, 940)
+                continue
+            end
             if !isfinite(w)
                 @warn "VMCMainCal: sample=$sample w=$w"
                 ctimer_stop!(maincal_diag_timer, 945)
@@ -4393,7 +4489,12 @@ function vmc_main_cal!(
 
             ctimer_start!(maincal_diag_timer, 940)
             ctimer_start!(maincal_diag_timer, 946)
+            if sampling isa SamplerRepair
+                record_repair_measurement!(sampling, sample, ip, ele_proj_cnt, data, e,
+                    isfinite(real(e) + imag(e)) ? 0 : 2)
+            end
             if !isfinite(real(e) + imag(e))
+                sampling isa NearZeroGuide && (sampling.stats[4] += 1)
                 @warn "VMCMainCal: sample=$sample e=$e ip=$ip"
                 ctimer_stop!(maincal_diag_timer, 946)
                 ctimer_stop!(maincal_diag_timer, 940)
@@ -4419,24 +4520,25 @@ function vmc_main_cal!(
             if nvmc_cal_mode == 1 &&
                data.modpara.lanczos_mode > 0 &&
                worker_state.phys_quantities !== nothing
-                lanczos_h2 = calculate_lanczos_h2!(
-                    e,
-                    ip,
-                    ele_idx,
-                    ele_cfg,
-                    ele_num,
-                    ele_proj_cnt,
-                    data,
-                    worker_state;
-                    all_complex = all_complex,
-                )
-                accumulate_lanczos_qqqq!(
-                    local_acc.phys,
-                    w,
-                    e,
-                    lanczos_h2;
-                    all_complex = all_complex,
-                )
+                if ls2 === nothing
+                    lanczos_h2 = calculate_lanczos_h2!(
+                        e, ip, ele_idx, ele_cfg, ele_num, ele_proj_cnt, data, worker_state;
+                        all_complex,
+                    )
+                    if sampling isa NearZeroGuide && !isfinite(lanczos_h2)
+                        sampling.stats[4] += 1
+                        continue
+                    end
+                    accumulate_lanczos_qqqq!(local_acc.phys, w, e, lanczos_h2; all_complex)
+                    h3 = zero(ComplexF64)
+                else
+                    lanczos_h2, h3 = lanczos_powers!(ls2, ele_num, data, worker_state, all_complex)
+                end
+                rows = state.phys_quantities.lanczos_samples
+                rows[4sample+1] = w
+                rows[4sample+2] = e
+                rows[4sample+3] = lanczos_h2
+                rows[4sample+4] = h3
             end
 
             # Calculate Green's functions (only in measurement mode)
@@ -4590,6 +4692,10 @@ function vmc_main_cal!(
                     end
                 end
                 ctimer_stop!(c_timer, 43)
+                if slot != 0
+                    previous[slot] = sample
+                    energies[slot] = e
+                end
             end
         end
 
@@ -4836,8 +4942,8 @@ function vmc_main_cal_fsz!(
             @warn "VMCMainCal_fsz: sample=$sample has zero ip" maxlog=5
         end
 
-        # Weight (currently w = 1.0)
-        w = 1.0
+        w = data.modpara.reweight == 1 ?
+            sample_reweight(state, sample, ip, ele_proj_cnt, ele_num, data) : 1.0
 
         if !isfinite(w)
             continue
@@ -4982,20 +5088,6 @@ function vmc_main_cal_fsz!(
     end
 end
 
-"""
-    vmc_bf_main_cal!(data::ExpertModeData, state::VMCOptimizationState)
-
-Main calculation with Back Flow.
-Equivalent to C's `VMC_BF_MainCal()`.
-
-BackFlow is not supported in Julia-mVMC v0.1: calling this function raises
-an error. Inputs that drive `n_proj_bf > 0` should not be passed to v0.1.
-"""
-function vmc_bf_main_cal!(::ExpertModeData, ::VMCOptimizationState)
-    error("BackFlow is not supported in Julia-mVMC v0.1. Remove BackFlow keywords from namelist.def, " *
-          "or fall back to the C reference at https://github.com/issp-center-dev/mVMC.")
-end
-
 # Each QP plane owns a disjoint buffer slice. Preserve its scatter order and the
 # final ascending QP fold. Nested or worker callers use the serial path.
 function _accumulate_slater_buffer_fcmp_fast!(
@@ -5038,4 +5130,12 @@ function _accumulate_slater_buffer_fcmp_fast!(
         )
     end
     return nothing
+end
+
+@inline function _same_saved_row(row, saved, sample)
+    offset = sample * length(row)
+    for i in eachindex(row)
+        row[i] == saved[offset + i] || return false
+    end
+    return true
 end

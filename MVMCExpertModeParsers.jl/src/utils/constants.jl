@@ -39,6 +39,9 @@ const MVMC_KEYWORDS = Dict{String,String}(
     "OneBodyG" => "greenone.def",
     "TwoBodyG" => "greentwo.def",
     "TwoBodyGEx" => "greentwoex.def",
+    "NBodyG" => "nbodyg.def",
+    "NBodyInterAll" => "nbodyinterall.def",
+    "InUpdateWeight" => "updateweight.def",
     "InterAll" => "interall.def",
     "OptTrans" => "opttrans.def",
     # Input parameter files (ReadInputParameters)

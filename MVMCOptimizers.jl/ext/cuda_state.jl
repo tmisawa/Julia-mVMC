@@ -34,6 +34,9 @@ pivot_view(a::CuMatrix{Int32}) = PermutedDimsArray(a, (2,1))
 cache_view(a::CuArray{Float64,4}) = PermutedDimsArray(a, (2,3,4,1))
 
 function validate_cuda_data(data)
+    isempty(data.nbody_g) && isempty(data.nbody_inter_all) ||
+        throw(ArgumentError("N-body operators require the CPU backend"))
+    data.update_weights === nothing || throw(ArgumentError("InUpdateWeight requires the CPU backend"))
     CPU.validate_supported_modpara(data.modpara)
     data.i_flg_orbital_general == 0 || throw(ArgumentError("CUDA requires sz-conserved orbitals"))
     !CPU.get_all_complex_flag(data) || throw(ArgumentError("CUDA runner requires real parameters"))

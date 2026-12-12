@@ -130,3 +130,32 @@ end
     @test transpose(child_inverse) == analytic_inverse
     @test skew*transpose(child_inverse) == Matrix{Float64}(I,4,4)
 end
+
+@testset "Unit triangular inverse panels and tails" begin
+    for n in ((65:70)..., 127, 191)
+        src = [sin(i + j*j)/n for i in 1:n+2, j in 1:n+3]
+        a = copy(src)
+        b = copy(src)
+        triangle = @view a[2:n+1,3:n+2]
+        MVMCOptimizers._ordinary_panel_trtri_real!(triangle)
+        MVMCOptimizers._ordinary_unit_upper_trtri_real!(@view b[2:n+1,3:n+2])
+        @test a == b
+        @test UnitUpperTriangular(triangle) * UnitUpperTriangular(src[2:n+1,3:n+2]) ≈ I
+    end
+end
+
+@testset "Composed real inverse pivots preserve the swap order" begin
+    for n in (66, 96, 128, 192)
+        a = [sin(i*j + 7i + 3j) + (j==i+1 ? 4.0 : 0.0) for i=1:n, j=1:n]
+        original = a - transpose(a)
+        a = copy(original)
+        piv = zeros(Cint, n)
+        @test MVMCOptimizers._ordinary_dsktf2_c_order!(a, piv) == 0
+        b = copy(a)
+        # Minimal tridiagonal scratch selects the original swap sequence.
+        MVMCOptimizers._ordinary_utu2inv_real_c_order!(n, a, n, piv, zeros(n-1), similar(a), n)
+        MVMCOptimizers._ordinary_utu2inv_real_c_order!(n, b, n, piv, zeros(n), similar(b), n)
+        @test isequal(a, b)
+        @test opnorm(original*b-I, Inf)/(opnorm(original,Inf)*opnorm(b,Inf)+1) < 1e-12
+    end
+end

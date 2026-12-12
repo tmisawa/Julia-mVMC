@@ -291,3 +291,51 @@ function parse_orbital_def_fast(filepath::AbstractString, nsite::Int)
     result = ParseResult{Vector{OrbitalTerm}}(true, terms, "", length(lines))
     return result, Dict{Int,Int}(), declared
 end
+
+# OrbitalGeneral indexes the full spin-orbital matrix. The first four
+# columns are two site/spin pairs, even for purely real parameters.
+function read_general_orbitals(path,nsite,antiperiodic)
+    lines = readlines(path)
+    while !isempty(lines) && isempty(strip(last(lines)))
+        pop!(lines)
+    end
+    length(lines) >= 5 || error("Missing OrbitalGeneral header")
+    count = parse(Cint, split(lines[2])[2]; base = 10)
+    count > 0 || error("OrbitalGeneral requires at least one parameter")
+    complex_flag = parse(Int,split(lines[3])[2]) != 0
+    pairs = nsite*(2nsite-1)
+    length(lines) == 5+pairs+count || error("OrbitalGeneral row count mismatch")
+    seen = Set{Tuple{Int,Int}}()
+    terms = OrbitalTerm[]
+    flattened = !antiperiodic && length(split(lines[6])) == 4
+    for line in @view lines[6:5+pairs]
+        values = parse.(Int, split(line); base = 10)
+        # Preserve Julia's original flattened spin-orbital input.
+        if flattened
+            length(values)==4 || error("Inconsistent OrbitalGeneral row format")
+            a,b,idx,sign = values
+            values = (a%nsite,a÷nsite,b%nsite,b÷nsite,idx,sign)
+        end
+        length(values)==6 || (!antiperiodic && length(values)==5) ||
+            error("Invalid OrbitalGeneral columns")
+        i,s,j,t,idx = values
+        0<=i<nsite && 0<=j<nsite && s in 0:1 && t in 0:1 && 0<=idx<count ||
+            error("Invalid OrbitalGeneral index")
+        sign = (flattened || antiperiodic) ? values[6] : 1
+        abs(sign) == 1 || error("Invalid OrbitalGeneral sign")
+        a,b = i+s*nsite,j+t*nsite
+        a < b && !((a,b) in seen) || error("Expected a unique upper triangle pair")
+        push!(seen,(a,b))
+        push!(terms,OrbitalTerm(a,b,idx,zero(ComplexF64),complex_flag,sign))
+    end
+    flags = Set{Int}()
+    for line in @view lines[6+pairs:end]
+        fields = split(line)
+        length(fields) == 2 || error("Invalid OrbitalGeneral optimization flag")
+        idx,flag = parse.(Int, fields; base = 10)
+        0<=idx<count && !(idx in flags) && flag in (0,1) ||
+            error("Invalid OrbitalGeneral optimization flag")
+        push!(flags,idx)
+    end
+    return terms,count
+end

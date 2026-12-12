@@ -7,17 +7,13 @@ include("ordinary_complex_quotient.jl")
 
 function _ordinary_sktdsmx_complex_c_order!(n::Int, vt::Vector{ComplexF64},
                                            B::AbstractMatrix{ComplexF64}, C::AbstractMatrix{ComplexF64})
-    for j in 1:n
-        C[2,j] = _ordinary_complex_divide(B[1,j],-vt[1])
+    _solve_row!(C, 2, n, -vt[1], j -> B[1, j])
+    for i in 2:2:n-2
+        _solve_row!(C, i+2, n, -vt[i+1], j -> B[i+1, j] - C[i, j] * vt[i])
     end
-    for i in 2:2:n-2, j in 1:n
-        C[i+2,j] = _ordinary_complex_divide(B[i+1,j]-C[i,j]*vt[i],-vt[i+1])
-    end
-    for j in 1:n
-        C[n-1,j] = _ordinary_complex_divide(B[n,j],vt[n-1])
-    end
-    for i in n-3:-2:1, j in 1:n
-        C[i,j] = _ordinary_complex_divide(B[i+1,j]+C[i+2,j]*vt[i+1],vt[i])
+    _solve_row!(C, n-1, n, vt[n-1], j -> B[n, j])
+    for i in n-3:-2:1
+        _solve_row!(C, i, n, vt[i], j -> B[i+1, j] + C[i+2, j] * vt[i+1])
     end
     return nothing
 end

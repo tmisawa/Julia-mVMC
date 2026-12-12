@@ -351,7 +351,7 @@ end
     end
 end
 
-@testset "output: Lanczos singular alpha writes NaN without aborting" begin
+@testset "output: singular Lanczos overlap stops before writing coefficients" begin
     data = ExpertModeData()
     data.modpara.nsite = 2
     data.modpara.c_data_file_head = "zvo"
@@ -360,7 +360,7 @@ end
     state.phys_quantities = MVMCOptimizers.PhysicalQuantities(0, 0, 0)
 
     mktempdir() do dir
-        @test_logs (:warn, r"Lanczos energy could not be calculated") MVMCOptimizers.output_green_func!(
+        @test_throws "singular overlap matrix" MVMCOptimizers.output_green_func!(
             data,
             state,
             3;
@@ -368,11 +368,7 @@ end
         )
 
         ls_out = joinpath(dir, "zvo_ls_out_003.dat")
-        ls_qqqq = joinpath(dir, "zvo_ls_qqqq_003.dat")
-        @test isfile(ls_out)
-        @test isfile(ls_qqqq)
-        @test all(isnan, parse.(Float64, split(read(ls_out, String))))
-        @test length(parse.(Float64, split(read(ls_qqqq, String)))) == 16
+        @test !isfile(ls_out)
     end
 end
 

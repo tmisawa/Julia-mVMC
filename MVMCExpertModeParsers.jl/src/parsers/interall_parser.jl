@@ -75,10 +75,8 @@ function parse_interall_content(content::String)::ParseResult{Vector{InterAllTer
         try
             # Parse line: site0 spin0 site1 spin1 site2 spin2 site3 spin3 real_value imag_value
             parts = split(clean_line_str)
-            if length(parts) < 10
-                # Skip lines with fewer than 10 parts (not data lines)
-                continue
-            end
+            tryparse(Int, parts[1]) === nothing && continue
+            length(parts) == 10 || error("InterAll requires 8 indices and both coefficient columns")
 
             # Typed fields distinguish data from textual headers. Exponent
             # letters in Float64 coefficients are valid data (C reads %lf).
@@ -113,8 +111,7 @@ function parse_interall_content(content::String)::ParseResult{Vector{InterAllTer
             )
 
         catch e
-            # Skip non-data lines silently
-            continue
+            return ParseResult{Vector{InterAllTerm}}(false, nothing, "Line $line_number: $e", line_number)
         end
     end
 
