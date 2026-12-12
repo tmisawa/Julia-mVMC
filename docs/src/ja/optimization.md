@@ -51,7 +51,7 @@ reference と比較します。
 MPI 並列実行で利用できる設定は次のとおりです。
 
 - `NQPFull = 1` の direct SR (`NSRCG = 0`) with `NSplitSize >= 1`;
-- スピン保存系の直接法 SR では複数の OptTrans を含む射影成分も分割可能。
+- スピン保存系と一般軌道の直接法 SR では複数の OptTrans を含む射影成分も分割可能。
 - `NSplitSize = 1` の standard SR-CG (`NSRCG = 1`)。
 
 Smoke gate では rank0-only output、comm0 reduction、direct-SR
@@ -64,7 +64,7 @@ Smoke gate では rank0-only output、comm0 reduction、direct-SR
 
 - `NSplitSize > 1` with SR-CG;
 - `RescaleSmat != 0` without `NSRCG = 1`, and SR-CG with `DSROptStepDt < 0` (C 1.4.0);
-- FSZ で `NSplitSize > 1` とスピン射影または複数の OptTrans を併用する場合。
+- 一般軌道ではスピン射影を適用できない。通常計算で `NSPGaussLeg > 1` を指定すると警告して 1 に補正する。
 
 未対応の stochastic / MPI semantics が C-compatible path に混ざることを避けるためです。
 

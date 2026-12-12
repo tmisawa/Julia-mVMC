@@ -173,6 +173,13 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     set_opt_trans_opt_flags!(data)
     apply_bf_flags!(data,bf_flags)
     judge_orbital_mode!(data)
+    # C readdef.c normalizes general orbitals before sizing the projection tables.
+    if data.i_flg_orbital_general != 0 && data.modpara.nsp_gauss_leg > 1
+        data.modpara.grand_canonical && error("GC spin projection requires anti-parallel pairing")
+        data.modpara.lanczos_mode == 0 || error("FSZ Lanczos requires input NSPGaussLeg <= 1")
+        @warn "General orbitals do not support spin projection. Setting NSPGaussLeg to 1."
+        data.modpara.nsp_gauss_leg = 1
+    end
     isempty(data.orbital_terms) || build_orbital_sgn_matrix!(data)
 
     if data.modpara.grand_canonical

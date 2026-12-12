@@ -113,19 +113,12 @@ function validate_supported_para_opt_modpara(modpara::ModParaParameters)
     return nothing
 end
 
-function _has_opt_trans_derived_qp_sectors(data::ExpertModeData)
-    n_qp_opt_trans = max(1, data.n_qp_opt_trans)
-    return n_qp_opt_trans > 1 || length(data.opt_trans) > 1 ||
-           length(data.qp_opt_trans) > 1
-end
-
 """
     validate_supported_para_opt_data(data)
 
 Validate parameter-optimization settings that require parsed data, not just
-ModPara. `NSplitSize > 1` supports `NQPFull > 1` including OptTrans sectors for spin-conserving orbitals.
-FSZ supports translation projection with `NSPGaussLeg = 1`.
-FSZ with multiple OptTrans sectors requires `NSplitSize = 1`.
+ModPara. `NSplitSize > 1` supports multiple OptTrans sectors for both
+spin-conserving and general orbitals. FSZ requires `NSPGaussLeg = 1`.
 """
 function validate_supported_para_opt_data(data::ExpertModeData)
     validate_real_coefficients(data)
@@ -137,15 +130,11 @@ function validate_supported_para_opt_data(data::ExpertModeData)
     end
     validate_nbody(data)
     validate_update_weights(data)
-    if data.modpara.nsplit_size > 1
-        if data.i_flg_orbital_general != 0 && data.modpara.nsp_gauss_leg > 1
-            error("NSplitSize > 1 with FSZ spin projection is not supported " *
-                  "(NSPGaussLeg = $(data.modpara.nsp_gauss_leg), " *
-                  "NMPTrans = $(data.modpara.nmp_trans)). Use NSPGaussLeg = 1.")
-        end
-        if data.i_flg_orbital_general != 0 && _has_opt_trans_derived_qp_sectors(data)
-            error("NSplitSize > 1 with NQPOptTrans > 1 / OptTrans is not supported for FSZ.")
-        end
+    if data.modpara.nsplit_size > 1 && data.i_flg_orbital_general != 0 &&
+       data.modpara.nsp_gauss_leg > 1
+        error("NSplitSize > 1 with FSZ spin projection is not supported " *
+              "(NSPGaussLeg = $(data.modpara.nsp_gauss_leg), " *
+              "NMPTrans = $(data.modpara.nmp_trans)). Use NSPGaussLeg = 1.")
     end
     return nothing
 end
@@ -156,7 +145,7 @@ end
 Validate physical-measurement-only ModPara combinations.
 
 Physical-measurement support for `NSplitSize > 1` is scoped by parsed data:
-sz-conserved Green and Lanczos paths and FSZ Green measurements are supported.
+Green measurements and Lanczos paths (first-step energy only for FSZ) are supported.
 Unsupported projection and Lanczos combinations are rejected by
 `validate_supported_phys_cal_data`.
 """
@@ -182,27 +171,20 @@ function validate_supported_phys_cal_data(data::ExpertModeData)
     data.modpara.lanczos_step == 2 && validate_lanczos2(data)
     validate_nbody(data)
     validate_update_weights(data)
-    if data.modpara.nsplit_size > 1
-        if data.i_flg_orbital_general != 0 &&
-           (data.modpara.nsp_gauss_leg > 1 || data.modpara.lanczos_mode != 0)
-            error("NSplitSize > 1 for FSZ / general-orbital PhysCal requires " *
-                  "NSPGaussLeg = 1 and NLanczosMode = 0.")
-        end
-        if (data.i_flg_orbital_general != 0 || data.modpara.lanczos_mode != 0) &&
-           _has_opt_trans_derived_qp_sectors(data)
-            error("NSplitSize > 1 with NQPOptTrans > 1 / OptTrans is not supported " *
-                  "for FSZ or Lanczos PhysCal.")
-        end
+    if data.modpara.nsplit_size > 1 && data.i_flg_orbital_general != 0 &&
+       data.modpara.nsp_gauss_leg > 1
+        error("NSplitSize > 1 for FSZ / general-orbital PhysCal requires NSPGaussLeg = 1.")
     end
     if data.modpara.lanczos_mode > 0 && data.i_flg_orbital_general != 0
         p = data.modpara
         p.lanczos_mode == 1 && p.lanczos_step == 1 && !p.stabilized_lanczos &&
             p.vmc_calc_mode == 1 && p.nex_update_path == 0 && p.nlocspin == 0 &&
             p.reweight == 0 && p.lanczos_guide_eps == 0 && p.nsp_gauss_leg == 1 &&
+            isempty(data.twist) && isempty(data.nbody_inter_all) &&
             isempty(data.opt_trans) && isempty(data.pair_hop_terms) &&
             isempty(data.exchange_terms) && isempty(data.inter_all_terms) ||
             error("FSZ / general-orbital Lanczos requires first-step measurement, " *
-                  "NExUpdatePath=0 and a diagonal plus Transfer Hamiltonian")
+                  "NExUpdatePath=0, no OptTrans or Twist, and a diagonal plus Transfer Hamiltonian")
         return nothing
     end
     if data.modpara.lanczos_mode > 0

@@ -279,3 +279,22 @@ end
         @test !isfile(joinpath(output, "zvo_out.dat"))
     end
 end
+
+@testset "General orbital spin projection input in mVMC 1.5.0" begin
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "hubbard_chain_fsz", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        para = joinpath(input, "modpara.def")
+        text = read(para, String) * "\nNSPGaussLeg 3\n"
+        write(para, text)
+        data = @test_logs (:warn, r"Setting NSPGaussLeg to 1") match_mode=:any MVMCExpertModeParsers.parse_expert_mode_files(list)
+        @test data.modpara.nsp_gauss_leg == 1
+        @test MVMCOptimizers.get_n_qp_full(data) == 1
+        write(para, replace(text, r"NLanczosMode +0" => "NLanczosMode 1",
+                            r"NVMCCalMode +0" => "NVMCCalMode 1"))
+        @test_throws "FSZ Lanczos requires input NSPGaussLeg" MVMCExpertModeParsers.parse_expert_mode_files(list)
+        write(para, text * "NGrandCanonical 1\n")
+        @test_throws "GC spin projection requires anti-parallel pairing" MVMCExpertModeParsers.parse_expert_mode_files(list)
+    end
+end

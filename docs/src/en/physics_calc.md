@@ -35,9 +35,9 @@ PhysCal runs. The gate compares:
 
 ## MPI PhysCal
 
-Spin-conserving normal Green measurements can split multiple OptTrans sectors.
-`NSplitSize > 1` is supported for sz-conserved normal-Green runs
-(`NLanczosMode = 0`). The MPI smoke gate checks rank0 Green output,
+Normal Green measurements and spin-conserving Lanczos support MPI splitting
+with multiple OptTrans sectors. In FSZ first-step Lanczos, ranks in each group
+share a Markov chain and measure disjoint samples. The MPI smoke gate checks rank0 Green output,
 reduce-to-root paths, and `NSplitSize = 1` versus `NSplitSize = 2`
 self-consistency for the same chain count.
 
@@ -45,7 +45,6 @@ self-consistency for the same chain count.
 
 The following combinations are unsupported.
 
-- FSZ splitting with spin projection or Lanczos;
-- splitting multiple OptTrans sectors in FSZ or Lanczos calculations.
+- FSZ Lanczos with spin projection or OptTrans.
 
 Unsupported combinations raise errors rather than silently producing output.

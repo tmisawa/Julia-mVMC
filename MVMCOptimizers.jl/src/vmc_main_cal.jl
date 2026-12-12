@@ -3022,7 +3022,7 @@ function slater_elm_diff_fcmp!(
             mpidx = qpidx ÷ n_sp_gauss_leg
             spidx = qpidx % n_sp_gauss_leg
 
-            if mpidx + 1 > n_mp_trans || spidx + 1 > length(sp_gl_cos_sin)
+            if mpidx + 1 > n_trans || spidx + 1 > length(sp_gl_cos_sin)
                 continue
             end
 
@@ -3166,7 +3166,7 @@ Uses ele_spn array to determine electron spins.
 Equivalent to C's `SlaterElmDiff_fsz()`.
 
 # Reference
-- C implementation: mVMC/src/mVMC/slater_fsz.c:119-245 (SlaterElmDiff_fsz)
+- C implementation: mVMC/src/mVMC/slater_fsz.c (SlaterElmDiff_fsz)
 """
 function slater_elm_diff_fsz!(
     sr_opt_o::AbstractVector{ComplexF64},
@@ -3175,187 +3175,81 @@ function slater_elm_diff_fsz!(
     ele_spn::Vector{Int},
     data::ExpertModeData,
     state::VMCOptimizationState,
+    scratch::Union{Nothing,VMCMainCalScratch} = nothing,
 )
     n_site = data.modpara.nsite
-    n_elec = data.modpara.nelec
-    n_size = 2 * n_elec
-    n_qp_full = get_n_qp_full(data)
-
-    n_slater = if data.modpara.n_orbital_idx > 0
-        data.modpara.n_orbital_idx
-    elseif !isempty(data.orbital_terms)
-        maximum(t.idx for t in data.orbital_terms) + 1
-    else
-        0
+    n_size = 2 * data.modpara.nelec
+    n_slater = data.modpara.n_orbital_idx
+    if n_slater <= 0
+        n_slater = maximum(t -> t.idx + 1, data.orbital_terms; init=0)
     end
-
-    n_mp_trans = abs(data.modpara.nmp_trans)
-    n_sp_gauss_leg = data.modpara.nsp_gauss_leg
-
-    if n_slater == 0 || n_qp_full == 0
-        return
-    end
-
-    inv_ip = 1.0 / ip
-
-    n_size_sq = n_size * n_size
-    inv_m_flat::Vector{ComplexF64} = state.slater_matrix.inv_m
-
-    buffer = zeros(ComplexF64, n_qp_full * n_slater)
-
+    n_slater == 0 && return
+    weights = data.qp_weights
+    weights === nothing && return
+    qp_weights = weights.qp_full_weight::Vector{ComplexF64}
     if isempty(data.qp_trans) || isempty(data.qp_trans_sgn)
         @warn "QPTrans mappings not found, skipping SlaterElmDiff_fsz calculation"
         return
     end
 
-    # Build transOrbIdx and transOrbSgn arrays using ele_spn
-    n_trans = n_mp_trans * data.n_qp_opt_trans
-    trans_orb_idx = zeros(Int, n_trans * n_size * n_size)
-    trans_orb_sgn = zeros(Int, n_trans * n_size * n_size)
-
-    orbital_idx = data.orbital_terms
-
-    # Pre-compute transOrbIdx and transOrbSgn (FSZ version)
-    for qpidx = 0:(n_trans-1)
-        optidx = qpidx ÷ n_mp_trans
-        mpidx = qpidx % n_mp_trans
-
-        if mpidx + 1 > n_mp_trans || optidx + 1 > data.n_qp_opt_trans
-            continue
+    # Map each electron once per translation. The two indices of a pair use
+    # the same map, so there is no need for an Nsize² table per projection.
+    mapped = isnothing(scratch) ? Vector{Int}(undef, n_size) :
+             resize!(scratch.slater_trans_orb_idx, n_size)
+    signs = isnothing(scratch) ? Vector{Int}(undef, n_size) :
+            resize!(scratch.slater_trans_orb_sgn, n_size)
+    buffer = isnothing(scratch) ? Vector{ComplexF64}(undef, n_slater) :
+             resize!(scratch.slater_buffer, n_slater)
+    fill!(sr_opt_o, 0)
+    idx = data.orbital_idx_matrix
+    sgn = data.orbital_sgn
+    inv_m = state.slater_matrix.inv_m
+    n_mp = max(1, abs(data.modpara.nmp_trans))
+    n_spin = max(1, data.modpara.nsp_gauss_leg)
+    for qp in 1:get_n_qp_full(data)
+        # qp-1 = spin + NSPGaussLeg * (mp + NMPTrans * opt).
+        # The combined translation index can exceed NMPTrans.
+        opt, mp = divrem((qp-1) ÷ n_spin, n_mp)
+        trans = data.qp_trans[mp+1]
+        trans_sgn = data.qp_trans_sgn[mp+1]
+        opt_map = get(data.qp_opt_trans, opt+1, nothing)
+        opt_sgn = get(data.qp_opt_trans_sgn, opt+1, nothing)
+        for i in 1:n_size
+            site = ele_idx[i] + 1
+            origin = isnothing(opt_map) ? site : opt_map[site] + 1
+            mapped[i] = trans[origin] + n_site * ele_spn[i] + 1
+            signs[i] = trans_sgn[origin] * (isnothing(opt_sgn) ? 1 : opt_sgn[site])
         end
 
-        xqp_opt =
-            optidx + 1 <= length(data.qp_opt_trans) ? data.qp_opt_trans[optidx+1] : Int[]
-        xqp_opt_sgn =
-            optidx + 1 <= length(data.qp_opt_trans_sgn) ? data.qp_opt_trans_sgn[optidx+1] :
-            Int[]
-        xqp = mpidx + 1 <= length(data.qp_trans) ? data.qp_trans[mpidx+1] : Int[]
-        xqp_sgn =
-            mpidx + 1 <= length(data.qp_trans_sgn) ? data.qp_trans_sgn[mpidx+1] : Int[]
-
-        if isempty(xqp) || isempty(xqp_sgn)
-            continue
-        end
-
-        t_orb_idx_base = qpidx * n_size * n_size
-        t_orb_sgn_base = qpidx * n_size * n_size
-
-        for msi = 0:(n_size-1)
-            ri = ele_idx[msi+1]
-            si = ele_spn[msi+1]  # FSZ: get spin from ele_spn
-            if ri < 0 || ri >= n_site
-                continue
-            end
-
-            ori = isempty(xqp_opt) || (ri + 1) > length(xqp_opt) ? ri : xqp_opt[ri+1]
-            tri = (ori + 1) > length(xqp) ? ori : xqp[ori+1]
-            tri = tri + si * n_site  # FSZ: add spin offset
-            sgni =
-                (
-                    isempty(xqp_opt_sgn) || (ri + 1) > length(xqp_opt_sgn) ? 1 :
-                    xqp_opt_sgn[ri+1]
-                ) * ((ori + 1) > length(xqp_sgn) ? 1 : xqp_sgn[ori+1])
-
-            t_orb_idx_i = t_orb_idx_base + msi * n_size
-            t_orb_sgn_i = t_orb_sgn_base + msi * n_size
-
-            for msj = 0:(n_size-1)
-                rj = ele_idx[msj+1]
-                sj = ele_spn[msj+1]  # FSZ: get spin from ele_spn
-                if rj < 0 || rj >= n_site
-                    continue
-                end
-
-                orj = isempty(xqp_opt) || (rj + 1) > length(xqp_opt) ? rj : xqp_opt[rj+1]
-                trj = (orj + 1) > length(xqp) ? orj : xqp[orj+1]
-                trj = trj + sj * n_site  # FSZ: add spin offset
-                sgnj =
-                    (
-                        isempty(xqp_opt_sgn) || (rj + 1) > length(xqp_opt_sgn) ? 1 :
-                        xqp_opt_sgn[rj+1]
-                    ) * ((orj + 1) > length(xqp_sgn) ? 1 : xqp_sgn[orj+1])
-
-                # Find orbital index
-                if data.orbital_idx_matrix !== nothing &&
-                   tri + 1 <= size(data.orbital_idx_matrix, 1) &&
-                   trj + 1 <= size(data.orbital_idx_matrix, 2)
-                    orbidx = data.orbital_idx_matrix[tri+1, trj+1]
-                else
-                    orbidx = find_orbital_idx(tri, trj, orbital_idx, n_site)
-                end
-                trans_orb_idx[t_orb_idx_i+msj+1] = orbidx
-
-                sgn = sgni * sgnj
-                if data.orbital_sgn !== nothing &&
-                   tri + 1 <= size(data.orbital_sgn, 1) &&
-                   trj + 1 <= size(data.orbital_sgn, 2)
-                    sgn *= data.orbital_sgn[tri+1, trj+1]
-                end
-                trans_orb_sgn[t_orb_sgn_i+msj+1] = sgn
-            end
-        end
-    end
-
-    # FSZ: no spin projection, use PfM directly
-    for qpidx = 0:(n_qp_full-1)
-        mpidx = qpidx ÷ n_sp_gauss_leg
-
-        if mpidx + 1 > n_mp_trans
-            continue
-        end
-
-        # FSZ: cs = PfM[qpidx] (no spin projection factor)
-        cs = state.slater_matrix.pf_m[qpidx+1]
-
-        inv_m_base = qpidx * n_size_sq
-        t_orb_idx_base = mpidx * n_size * n_size
-        t_orb_sgn_base = mpidx * n_size * n_size
-
-        # FSZ: simple loop without spin block separation
-        for msi = 0:(n_size-1)
-            t_orb_idx_i = t_orb_idx_base + msi * n_size
-            t_orb_sgn_i = t_orb_sgn_base + msi * n_size
-
-            for msj = 0:(n_size-1)
-                orbidx = trans_orb_idx[t_orb_idx_i+msj+1]
-                if orbidx >= 0 && orbidx < n_slater
-                    sgn = trans_orb_sgn[t_orb_sgn_i+msj+1]
-                    inv_idx = inv_m_base + msi * n_size + msj + 1
-                    # FSZ: Tr(X^{-1}*dX/df) = -1.0 * invM * cs * sgn
-                    buffer[qpidx*n_slater+orbidx+1] += -1.0 * inv_m_flat[inv_idx] * cs * sgn
+        # Keep C's order within each plane and accumulate its weighted
+        # contribution before reusing the buffer for the next plane.
+        fill!(buffer, 0)
+        pf = state.slater_matrix.pf_m[qp]
+        for i in 1:n_size
+            ti = mapped[i]
+            row = ((qp-1)*n_size + i-1)*n_size
+            for j in 1:n_size
+                tj = mapped[j]
+                orbital = isnothing(idx) ? find_orbital_idx(ti-1, tj-1, data.orbital_terms, n_site) :
+                          idx[ti, tj]
+                if 0 <= orbital < n_slater
+                    sign = signs[i] * signs[j] * (isnothing(sgn) ? 1 : sgn[ti, tj])
+                    buffer[orbital+1] += -inv_m[row+j] * pf * sign
                 end
             end
         end
-    end
-
-    # Accumulate results
-    if data.qp_weights === nothing
-        return
-    end
-    qp_full_weight::Vector{ComplexF64} = data.qp_weights.qp_full_weight
-
-    for orbidx = 0:(n_slater-1)
-        real_idx = 2 * orbidx + 1
-        imag_idx = 2 * orbidx + 2
-
-        if real_idx > length(sr_opt_o) || imag_idx > length(sr_opt_o)
-            continue
+        weight = qp_weights[qp]
+        for k in 1:n_slater
+            contribution = weight * buffer[k]
+            sr_opt_o[2k-1] += contribution
+            sr_opt_o[2k] += contribution * im
         end
-
-        sr_opt_o[real_idx] = 0.0 + 0.0im
-        sr_opt_o[imag_idx] = 0.0 + 0.0im
-
-        @inbounds for qpidx = 0:(n_qp_full-1)
-            if qpidx + 1 <= length(qp_full_weight)
-                tmp = qp_full_weight[qpidx+1] * buffer[qpidx*n_slater+orbidx+1]
-                sr_opt_o[real_idx] += tmp
-                sr_opt_o[imag_idx] += tmp * im
-            end
-        end
-
-        sr_opt_o[real_idx] *= inv_ip
-        sr_opt_o[imag_idx] *= inv_ip
     end
+    inv_ip = 1.0 / ip
+    for i in eachindex(sr_opt_o)
+        sr_opt_o[i] *= inv_ip
+    end
+    return nothing
 end
 
 function opt_trans_diff!(
@@ -4859,40 +4753,22 @@ function vmc_main_cal_fsz!(
     )
         @debug "VMCMainCal_fsz worker sample range" sample_range length_ele_idx=length(worker_state.electron_config.ele_idx) length_ele_cfg=length(worker_state.electron_config.ele_cfg) length_ele_num=length(worker_state.electron_config.ele_num) length_ele_proj_cnt=length(worker_state.electron_config.ele_proj_cnt) length_ele_spn=length(worker_state.electron_config.ele_spn)
 
-    # Process each sample
+    scratch = local_acc.main_cal_scratch
+    ele_idx = resize!(scratch.sample_ele_idx, n_size)
+    ele_cfg = resize!(scratch.sample_ele_cfg, n_site2)
+    ele_num = resize!(scratch.sample_ele_num, n_site2)
+    ele_proj_cnt = resize!(scratch.sample_ele_proj_cnt, n_proj)
+    ele_spn = resize!(scratch.sample_ele_spn, n_size)
+    saved = worker_state.electron_config
     for sample in sample_range
-        # Extract electron configuration for this sample
-        ele_idx_start = sample * n_size + 1
-        ele_idx_end = ele_idx_start + n_size - 1
-        ele_idx = worker_state.electron_config.ele_idx[ele_idx_start:ele_idx_end]
-
-        # Validate ele_idx
-        if all(x -> x == 0, ele_idx) || all(x -> x < 0, ele_idx)
+        copyto!(ele_idx, 1, saved.ele_idx, sample * n_size + 1, n_size)
+        if all(iszero, ele_idx) || all(x -> x < 0, ele_idx)
             continue
         end
-
-        ele_cfg_start = sample * n_site2 + 1
-        ele_cfg_end = ele_cfg_start + n_site2 - 1
-        ele_cfg = worker_state.electron_config.ele_cfg[ele_cfg_start:ele_cfg_end]
-
-        ele_num_start = sample * n_site2 + 1
-        ele_num_end = ele_num_start + n_site2 - 1
-        ele_num = worker_state.electron_config.ele_num[ele_num_start:ele_num_end]
-
-        ele_proj_cnt_start = sample * n_proj + 1
-        ele_proj_cnt_end =
-            min(ele_proj_cnt_start + n_proj - 1, length(worker_state.electron_config.ele_proj_cnt))
-        if n_proj > 0 && ele_proj_cnt_end >= ele_proj_cnt_start
-            ele_proj_cnt =
-                worker_state.electron_config.ele_proj_cnt[ele_proj_cnt_start:ele_proj_cnt_end]
-        else
-            ele_proj_cnt = Int[]
-        end
-
-        # FSZ: Extract ele_spn for this sample
-        ele_spn_start = sample * n_size + 1
-        ele_spn_end = ele_spn_start + n_size - 1
-        ele_spn = worker_state.electron_config.ele_spn[ele_spn_start:ele_spn_end]
+        copyto!(ele_cfg, 1, saved.ele_cfg, sample * n_site2 + 1, n_site2)
+        copyto!(ele_num, 1, saved.ele_num, sample * n_site2 + 1, n_site2)
+        copyto!(ele_spn, 1, saved.ele_spn, sample * n_size + 1, n_size)
+        n_proj > 0 && copyto!(ele_proj_cnt, 1, saved.ele_proj_cnt, sample * n_proj + 1, n_proj)
 
         # Calculate M inverse and Pfaffian using FSZ version ([40] CalculateMAll)
         ctimer_start!(c_timer, 40)
@@ -4972,14 +4848,14 @@ function vmc_main_cal_fsz!(
             set_projection_diff!(sr_opt_o, ele_proj_cnt, n_proj)
 
             # Set Slater element derivatives (using FSZ version if available)
-            # TODO: Implement slater_elm_diff_fsz for full FSZ support
             if n_slater > 0
                 slater_offset = 2 * n_proj + 2
                 slater_end = slater_offset + 2 * n_slater
                 slater_view = @view sr_opt_o[(slater_offset+1):slater_end]
                 # Use FSZ version for Slater element derivative ([42] ReturnSlaterElmDiff)
                 ctimer_start!(c_timer, 42)
-                slater_elm_diff_fsz!(slater_view, ip, ele_idx, ele_spn, data, worker_state)
+                slater_elm_diff_fsz!(slater_view, ip, ele_idx, ele_spn, data, worker_state,
+                                     local_acc.main_cal_scratch)
                 ctimer_stop!(c_timer, 42)
             end
             if n_opt_trans > 0

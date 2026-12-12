@@ -32,9 +32,8 @@ result = run_para_opt_from_namelist(
 
 ## MPI limitations
 
-v0.5.0 supports `VMCParaOpt` sample-parallel MPI with the direct SR
-solver (`NSRCG = 0`) for `NSplitSize >= 1` including spin-conserving projection
-with multiple OptTrans sectors. Non-FSZ, FSZ
+`VMCParaOpt` supports MPI splitting with direct SR (`NSRCG = 0`), including
+multiple OptTrans sectors for spin-conserving and general orbitals. Non-FSZ, FSZ
 `NQPFull = 1`, and sz-conserved standard-projection paths are gated by
 self-consistency comparisons:
 `(NSplitSize=1, NStore=0/1)` under `mpiexec -n 2` and
@@ -52,13 +51,13 @@ The C mVMC 1.4.0 SR-CG modes are ported: `NSRCG = 2` / `useDiagScale`
 `NSRCG = 1` and SR-CG with `DSROptStepDt < 0` are rejected. `NSplitSize > 1` with
 SR-CG is also rejected because the comm1-aware CG path is not implemented.
 For FSZ, split direct SR supports translation projection with `NSPGaussLeg = 1`
-and a single OptTrans sector.
+and multiple OptTrans sectors.
 
 The CI MPI smoke gate runs under `mpiexec` and checks rank0-only output,
 comm0 reductions, `VMCPhysCal` Green reductions, and failure-mode regressions:
 SR-CG `operate_by_s` collectives and a one-step `NSRCG = 1` C-reference
 comparison are exercised under `mpiexec -n 2`, while `RescaleSmat` without
-`NSRCG = 1` and `NSplitSize > 1` with SR-CG or FSZ plus multiple OptTrans sectors are rejected before MPI context
+`NSRCG = 1` and `NSplitSize > 1` with SR-CG are rejected before MPI context
 construction. This is a correctness smoke gate, not a performance or
 site-compatibility benchmark.
 

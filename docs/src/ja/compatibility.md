@@ -102,5 +102,4 @@ policy は conservative です。
 ## MPI の制限
 
 - `NSplitSize > 1` with SR-CG;
-- FSZ での MPI 分割とスピン射影または Lanczos の併用。
-- 複数の OptTrans を使う FSZ または Lanczos の MPI 分割。
+- 一般軌道の Lanczos とスピン射影または OptTrans の併用。

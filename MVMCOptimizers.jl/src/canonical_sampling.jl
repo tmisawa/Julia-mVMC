@@ -185,8 +185,25 @@ function canonical_phys!(
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
         sequence=d.modpara.lanczos_mode==1 ? K[] : nothing
-        visits, burn=canonical_sample!(cache, rng, bin, burn, sequence)
-        sequence===nothing || canonical_lanczos!(cache, state.phys_quantities, sequence)
+        if ctx.size1 > 1 && sequence !== nothing
+            # FSZ Lanczos uses a full Fock-space amplitude. Sample once per
+            # chain, then distribute the expensive Hψ and H²ψ evaluations.
+            if ctx.rank1 == 0
+                _, burn = canonical_sample!(cache, rng, bin, burn, sequence)
+            end
+            sequence = MPI.bcast(sequence, 0, ctx.comm1)::Vector{K}
+            lo, hi = split_loop(length(sequence), ctx.rank1, ctx.size1)
+            owned = (lo+1):hi
+            visits = Dict{K,Float64}()
+            for i in owned
+                mask = sequence[i]
+                visits[mask] = get(visits, mask, 0.0) + 1.0
+            end
+            canonical_lanczos!(cache, state.phys_quantities, sequence, owned)
+        else
+            visits, burn=canonical_sample!(cache, rng, bin, burn, sequence)
+            sequence===nothing || canonical_lanczos!(cache, state.phys_quantities, sequence)
+        end
         number=zeros(2)
         for (mask, count) in visits
             gc_measure!(cache, mask, Float64(count), state, number, nothing)
@@ -317,11 +334,15 @@ function fock_power!(cache, tables, mask, order)::ComplexF64
     return table[mask]=value
 end
 
-function canonical_lanczos!(cache, phys, sequence::Vector{K}) where {K}
+function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned=eachindex(sequence)) where {K}
     tables=ntuple(_->Dict{K,ComplexF64}(), 3)
     rows=resize!(phys.lanczos_samples, 4length(sequence))
     all_complex=get_all_complex_flag(cache.data)
-    for (i, mask) in enumerate(sequence)
+    # The support estimator gathers equal-size arrays and skips zero weights.
+    # Clear unowned rows on every bin, even on ranks without any samples.
+    length(owned) == length(sequence) || fill!(rows, 0)
+    for i in owned
+        mask = sequence[i]
         length(tables[1])>65536 && foreach(empty!, tables)
         psi=fock_power!(cache, tables, mask, 0)
         h1=fock_power!(cache, tables, mask, 1)/psi

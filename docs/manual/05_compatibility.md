@@ -147,10 +147,9 @@ are treated as C-compatible.
 
 ## Not supported in this release
 
-- **MPI splitting restrictions** — multiple OptTrans sectors support
-  spin-conserving direct SR and normal Green measurements. Use
-  `NSplitSize = 1` for multiple OptTrans sectors with FSZ or Lanczos.
-  FSZ splitting requires `NSPGaussLeg = 1` and `NLanczosMode = 0`.
+- **FSZ** supports translation splitting, including multiple OptTrans sectors,
+  for direct SR and normal Green measurements. FSZ Lanczos splits samples
+  within each chain and requires OptTrans off.
 - **SR-CG** requires `NSplitSize = 1`.
 - **Lanczos** measurements require `NVMCCalMode = 1`. FSZ supports
   first-step energy measurements with transfer and diagonal terms only.
