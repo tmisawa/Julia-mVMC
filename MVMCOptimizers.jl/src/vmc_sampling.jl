@@ -3578,7 +3578,7 @@ function calculate_new_pf_m_fsz!(
         end
 
         # pfMNew[qp] = -ratio * PfM[qp]
-        pf_m_new[qp_local] = -ratio * state.slater_matrix.pf_m[qp_idx]
+        pf_m_new[qp_idx] = -ratio * state.slater_matrix.pf_m[qp_idx]
     end
 end
 
@@ -3697,6 +3697,7 @@ function make_initial_sample_fsz!(
     data::ExpertModeData,
     state::VMCOptimizationState,
     rng::AbstractRNG,
+    ctx::ParallelContext = serial_context(),
 )::Int
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -3739,6 +3740,8 @@ function make_initial_sample_fsz!(
         # Calculate Pfaffian
         flag = calculate_m_all_fsz!(ele_idx, ele_spn, qp_start, qp_end, data, state)
 
+        # A singular projection on one rank must advance every rank's RNG.
+        flag = _comm1_max_status(ctx, flag)
         loop += 1
         if loop > max_loops
             @error "makeInitialSample_fsz: Too many loops"
@@ -3781,6 +3784,7 @@ function make_initial_sample_fsz_real!(
     data::ExpertModeData,
     state::VMCOptimizationState,
     rng::AbstractRNG,
+    ctx::ParallelContext = serial_context(),
 )::Int
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -3817,6 +3821,8 @@ function make_initial_sample_fsz_real!(
         make_proj_cnt!(ele_proj_cnt, ele_num, data)
 
         flag = calculate_m_all_fsz_real!(ele_idx, ele_spn, qp_start, qp_end, data, state)
+        # A singular projection on one rank must advance every rank's RNG.
+        flag = _comm1_max_status(ctx, flag)
         loop += 1
         if loop > max_loops
             @error "makeInitialSample_fsz_real: Too many loops"
@@ -3963,6 +3969,7 @@ function vmc_make_sample_fsz!(
             data,
             state,
             rng,
+            ctx,
         )
         info = _comm1_max_status(ctx, info)
         if info != 0
@@ -4010,6 +4017,7 @@ function vmc_make_sample_fsz!(
             data,
             state,
             rng,
+            ctx,
         )
         info = _comm1_max_status(ctx, info)
         if info != 0
@@ -6593,6 +6601,7 @@ function vmc_make_sample_fsz_real!(
             data,
             state,
             rng,
+            ctx,
         )
         info = _comm1_max_status(ctx, info)
         if info != 0
@@ -6638,6 +6647,7 @@ function vmc_make_sample_fsz_real!(
             data,
             state,
             rng,
+            ctx,
         )
         info = _comm1_max_status(ctx, info)
         if info != 0

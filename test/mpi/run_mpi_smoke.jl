@@ -234,7 +234,7 @@ end
     @test isempty(readdir(outdir))
 end
 
-@testset "v0.5 failure mode: NSplitSize > 1 with FSZ projection rejects before MPI.Init" begin
+@testset "v0.5 failure mode: NSplitSize > 1 with FSZ spin projection rejects before MPI.Init" begin
     outdir = mktempdir()
     out = read(`$(mpiexec()) -n 2 $(Base.julia_cmd()) --project=$project $failure_worker nsplit_fsz_projection $outdir`,
                String)

@@ -113,10 +113,8 @@
   - `unit/unsupported_inputs: NSplitSize contract` → `validate_supported_modpara`
     - `NSplitSize = 1` は許容（serial / MPI sample parallel、`vmc_para_opt!` / `vmc_phys_cal!`）
     - `NSplitSize > 1` は direct `VMCParaOpt` (`NSRCG = 0`) で許容
-    - `NSplitSize > 1` は sz-conserved normal-Green `VMCPhysCal` で許容
-    - `NSplitSize > 1` + SR-CG、FSZ/general-orbital PhysCal（`TwoBodyGEx` 付き含む）、
-      PhysCal Lanczos、OptTrans-derived QP split、FSZ standard-projection
-      `NQPFull > 1` は `error()` で reject
+    - `NSplitSize > 1` はスピン保存の通常測定と Lanczos、一般軌道の並進射影を使う通常測定で許容
+    - `NSplitSize > 1` と SR-CG、複数の OptTrans、一般軌道のスピン射影または Lanczos の組み合わせを拒否
     - エラーメッセージに該当する非対応組み合わせ（SR-CG / PhysCal split
       scope / NQPFull）を含む
     - 検証は型ではなくメッセージ部分文字列で行う（design review A2）

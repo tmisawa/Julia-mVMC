@@ -135,6 +135,7 @@ end
         fsz_data.modpara.nsplit_size = 2
         fsz_data.modpara.lanczos_mode = 0
         fsz_data.i_flg_orbital_general = 1
+        fsz_data.modpara.nsp_gauss_leg = 2
         fsz_data.green_two_ex_terms = [GreenTwoExTerm(0, 0, 1, 0, 2, 1, 3, 1)]
         threw, msg = capture_error_message(
             () -> MVMCOptimizers.validate_supported_phys_cal_data(fsz_data),
@@ -153,7 +154,7 @@ end
         end
     end
 
-    @testset "NSplitSize > 1 rejects FSZ standard-projection NQPFull > 1" begin
+    @testset "FSZ split accepts translations and rejects spin projection" begin
         for (nsp, nmp) in ((2, 1), (1, 2), (1, -2))
             data = ExpertModeData()
             data.modpara.nsplit_size = 2
@@ -162,12 +163,17 @@ end
             data.n_qp_opt_trans = 1
             data.i_flg_orbital_general = 1
 
+            if nsp == 1
+                @test MVMCOptimizers.validate_supported_para_opt_data(data) === nothing
+                @test MVMCOptimizers.validate_supported_phys_cal_data(data) === nothing
+                continue
+            end
             threw, msg = capture_error_message(
                 () -> MVMCOptimizers.validate_supported_para_opt_data(data),
             )
             @test threw
             @test occursin(
-                "NSplitSize > 1 with FSZ standard-projection NQPFull > 1",
+                "NSplitSize > 1 with FSZ spin projection",
                 msg,
             )
             @test occursin("NSPGaussLeg = $nsp", msg)
@@ -205,6 +211,7 @@ end
 
         phys_data = ExpertModeData()
         phys_data.modpara.nsplit_size = 3
+        phys_data.modpara.nsp_gauss_leg = 2
         phys_data.i_flg_orbital_general = 1
         threw, msg = capture_error_message(() -> vmc_phys_cal!(phys_data))
         @test threw
