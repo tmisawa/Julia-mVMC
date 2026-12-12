@@ -1,10 +1,10 @@
 using MPI, MVMCOptimizers, LinearAlgebra
 MPI.Init()
 BLAS.set_num_threads(1)
-function benchmark_mpi(root, ranks, steps, reps)
+function benchmark_mpi(root, ranks, steps, reps, names)
     comm = MPI.COMM_WORLD
     @assert MPI.Comm_size(comm) == ranks
-    for name in ("opt", "phys")
+    for name in names
         input = joinpath(root, name)
         list = joinpath(input, "namelist.def")
         output_dir = joinpath(input, "output")
@@ -25,5 +25,6 @@ function benchmark_mpi(root, ranks, steps, reps)
         end
     end
 end
-benchmark_mpi(ARGS[1], parse.(Int, ARGS[2:4])...)
+names = length(ARGS) == 5 ? (ARGS[5],) : ("opt", "phys")
+benchmark_mpi(ARGS[1], parse.(Int, ARGS[2:4])..., names)
 MPI.Finalize()

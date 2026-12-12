@@ -202,7 +202,7 @@ C 1.244 秒だった。4 ランクでは同じ順で 0.359 秒、0.691 秒、0.9
 この後、実数行列の上三角だけを読み込み、ピボットによる行と列の入れ替えをまとめた。
 
 変更後の中央値を秒単位で示す。全ランクで合計 320 サンプル、射影点 8、
-各ランク 1 スレッド、ウォームアップ後に 3 回測定した。初回の Julia 最適化は
+各ランク 1 スレッド、ウォームアップ後に 3 回測定した。事前コンパイル追加前の Julia 最適化の初回は
 コンパイルを含めて 15〜17 秒かかった。
 
 | ランク | NSplitSize | 計算 | Julia | C | Rust |
@@ -218,6 +218,26 @@ C 1.244 秒だった。4 ランクでは同じ順で 0.359 秒、0.691 秒、0.9
 
 C との差の絶対値は最適化で 2.26e-9 未満、両 Green 関数を含む物理量測定で
 7.28e-12 未満だった。
+
+### 毎回 mpiexec から起動する場合
+
+通常の namelist 呼び出しとタイマー無効時の計算をパッケージの事前コンパイルに
+追加した。事前コンパイル自体はこの環境で約 18 秒かかり、MPI は初期化しない。
+計算ノードから参照できる環境で先に `julia --project=. -e 'using Pkg; Pkg.precompile()'`
+を実行しておく。下表は事前コンパイル済みの状態から、各実装で毎回 4 ランクの
+プロセスを起動して終了までを測った結果。単位は秒、`NSplitSize=1`。
+
+| 計算 | Julia | C | Rust |
+|---|---:|---:|---:|
+| 最適化 5 ステップ（3 回の中央値） | 2.702 | 2.497 | 1.910 |
+| 物理量測定（3 回の中央値） | 1.510 | 0.656 | 0.417 |
+| 最適化 100 ステップ（単発） | 31.810 | 48.114 | 40.378 |
+
+短いジョブを繰り返す場合は、MPI を初期化したプロセスで Julia API を繰り返し
+呼ぶと起動コストを分散できる。100 ステップは別途 Julia API を直接起動した参考値。
+事前コンパイル追加前後で Julia の出力 100 行はバイト単位で一致した。
+C との差の最大値はエネルギーで 2.73e-11、二乗で 2.34e-8 であり、二乗は
+5 ステップ用ベンチマークの絶対誤差基準 1e-8 を超えた。
 
 ### 通信時間の切り分け
 
@@ -244,4 +264,5 @@ C が 615 µs だった。
 # 同じ MPI ライブラリで C、Rust (--features mpi)、MPI.jl を構成する
 python3 benchmark/cpu_l128/compare_mpi.py /path/to/vmc.out /path/to/mvmc /path/to/mvmc-rs/benchmark/cpu_scaling_l128/inputs --ranks 2
 python3 benchmark/cpu_l128/compare_mpi.py /path/to/vmc.out /path/to/mvmc /path/to/mvmc-rs/benchmark/cpu_scaling_l128/inputs --ranks 4
+python3 benchmark/cpu_l128/compare_mpi.py /path/to/vmc.out /path/to/mvmc /path/to/mvmc-rs/benchmark/cpu_scaling_l128/inputs --ranks 4 --cold
 ```

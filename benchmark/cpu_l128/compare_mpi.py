@@ -32,24 +32,31 @@ def compare(args, root):
             params.write_text(text)
             times[impl, name] = []
 
-    cmd = launch + ["julia", "-t1", f"--project={here.parents[1]}", str(here / "mpi_worker.jl"),
-                    str(root / "Julia"), str(args.ranks), str(args.steps), str(args.reps)]
-    output = subprocess.check_output(cmd, env=env, text=True)
-    for line in output.splitlines():
-        if line.startswith("MPI_TIMING "):
-            print(line, flush=True)
-        if line.startswith("TIME "):
-            _, name, trial, seconds = line.split()
-            print("Julia", name, trial, seconds, flush=True)
-            if int(trial):
-                times["Julia", name].append(float(seconds))
+    julia = launch + ["julia", "--startup-file=no", "-t1", f"--project={here.parents[1]}",
+                      str(here / "mpi_worker.jl"), str(root / "Julia"), str(args.ranks),
+                      str(args.steps)]
+    if not args.cold:
+        output = subprocess.check_output(julia + [str(args.reps)], env=env, text=True)
+        for line in output.splitlines():
+            if line.startswith("MPI_TIMING "):
+                print(line, flush=True)
+            if line.startswith("TIME "):
+                _, name, trial, seconds = line.split()
+                print("Julia", name, trial, seconds, flush=True)
+                if int(trial):
+                    times["Julia", name].append(float(seconds))
     for name in ("opt", "phys"):
         for trial in range(args.reps+1):
             order = [("C", args.c), ("Rust", args.rust)]
+            if args.cold:
+                order.append(("Julia", None))
             for impl, binary in (order if trial % 2 == 0 else reversed(order)):
-                cmd = launch + [str(binary.resolve()), "namelist.def"]
-                if name == "phys":
-                    cmd.append("zqp_opt.dat")
+                if impl == "Julia":
+                    cmd = julia + ["0", name]
+                else:
+                    cmd = launch + [str(binary.resolve()), "namelist.def"]
+                    if name == "phys":
+                        cmd.append("zqp_opt.dat")
                 start = perf_counter()
                 subprocess.run(cmd, cwd=root / impl / name, env=env, check=True, stdout=subprocess.DEVNULL)
                 elapsed = perf_counter()-start
@@ -89,6 +96,8 @@ if __name__ == "__main__":
     parser.add_argument("--split", type=int, default=1)
     parser.add_argument("--steps", type=int, default=5)
     parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument("--cold", action="store_true",
+                        help="time each Julia job from mpiexec through process exit too")
     args = parser.parse_args()
     assert min(args.split, args.ranks, args.steps, args.reps) >= 1
     assert args.ranks % args.split == 0 and 320 % (args.ranks // args.split) == 0
