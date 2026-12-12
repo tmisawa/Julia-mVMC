@@ -132,6 +132,10 @@ end
 function _read_overlay(path, label, count, strict)
     strict || return parse_input_parameter_file(path)
     values = parse_indexed_input_parameter_file_strict(path, count, count, label)
+    if label in ("InGutzwiller", "InJastrow")
+        i = findfirst(!isreal, values)
+        isnothing(i) || error("$label[$(i - 1)] requires a zero imaginary part")
+    end
     return Dict(i - 1 => values[i] for i in eachindex(values))
 end
 

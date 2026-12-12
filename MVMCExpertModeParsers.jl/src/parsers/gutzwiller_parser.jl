@@ -83,24 +83,17 @@ function parse_gutzwiller_content_extended(content::String)::GutzwillerParseResu
     if length(lines) > 1
         header_line = clean_line(lines[2])
         tokens = split_def_line(header_line)
-        if length(tokens) >= 2 && tokens[1] == "NGutzwillerIdx"
-            n_gutzwiller_idx = safe_parse_int(tokens[2], 0)
+        if !isempty(tokens) && lowercase(tokens[1]) == "ngutzwilleridx"
+            n_gutzwiller_idx = length(tokens) >= 2 ? safe_parse_int(tokens[2], 0) : 0
+            if !(1 <= n_gutzwiller_idx <= min(length(lines), typemax(Cint)))
+                push!(context.errors, "Invalid NGutzwillerIdx count in header")
+                n_gutzwiller_idx = 0
+            end
             has_header = true
         end
     end
 
-    # Read ComplexType from header (line 3: "ComplexType flag")
-    # This corresponds to C implementation's iComplexFlgGutzwiller
-    complex_type = 0
-    if has_header && length(lines) > 2
-        complex_type_line = clean_line(lines[3])
-        tokens = split_def_line(complex_type_line)
-        if length(tokens) >= 2 && tokens[1] == "ComplexType"
-            complex_type = safe_parse_int(tokens[2], 0)
-        end
-    end
-    # Convert to boolean: 0 = false (real), != 0 = true (complex)
-    is_complex_flag = (complex_type != 0)
+    is_complex_flag = has_header && _index_complex_flag(lines)
 
     # Check if this looks like gutzwilleridx.def format (has header)
     if length(lines) > IGNORE_LINES_IN_DEF && has_header

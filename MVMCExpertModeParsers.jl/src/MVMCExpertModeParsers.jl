@@ -62,22 +62,22 @@ export parse_expert_mode_files
 export init_qp_weight!
 export update_qp_weight!
 
-const _operator_keys = Dict(lowercase(name) => name for name in (
-    "SpinJastrow", "InSpinJastrow",
-    "TransSym", "OptTrans", "OrbitalGeneral", "ModPara", "InUpdateWeight", "Trans", "InterAll", "OneBodyG", "TwoBodyG",
-    "TwoBodyGEx", "NBodyG", "NBodyInterAll", "AnomalousG", "AnomalousTerm",
-    "CoulombIntra", "CoulombInter", "Hund", "Exchange", "PairHop", "Lattice", "Twist",
+# Normalize every namelist pass, including the CLI and In* overlays. The
+# definition headers (in particular NQPTrans) have their own spelling rules.
+const _required_keys = Set((
+    "SpinJastrow", "InSpinJastrow", "Gutzwiller", "Jastrow",
+    "TransSym", "OptTrans", "OrbitalGeneral", "ModPara", "InUpdateWeight",
+    "Trans", "InterAll", "OneBodyG", "TwoBodyG", "TwoBodyGEx", "NBodyG",
+    "NBodyInterAll", "AnomalousG", "AnomalousTerm", "CoulombIntra", "CoulombInter",
+    "Hund", "Exchange", "PairHop", "Lattice", "Twist", "DH2", "DH4",
+    "DoublonHolon2Site", "DoublonHolon4Site",
 ))
-
-function _is_required_if_present_file_type(file_type::String)::Bool
-    return (
-        haskey(_operator_keys, lowercase(file_type)) ||
-        file_type == "Jastrow" ||  # C 1.4.0 strict GetInfoJastrow
-        file_type == "DH2" ||
-        file_type == "DH4" ||
-        file_type == "DoublonHolon2Site" ||
-        file_type == "DoublonHolon4Site"
-    )
+const _namelist_keys = let
+    names = union(keys(MVMC_KEYWORDS), _required_keys, ("BF", "BFRange", "LsTrans", "LsInterAll"))
+    for key in keys(MVMC_KEYWORDS)
+        startswith(key, "In") && occursin("RBM_", key) && push!(names, key[3:end])
+    end
+    Dict(lowercase(name) => name for name in names)
 end
 
 """
@@ -105,8 +105,6 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
 
     data = ExpertModeData()
     file_list = parse_namelist_content(read_def_file(namelist_path))
-    # Canonicalize names before the follow-up pass over orbital flags.
-    file_list = [(get(_operator_keys, lowercase(k), k), path) for (k, path) in file_list]
     if opt_trans === true && !any(pair -> first(pair) == "OptTrans", file_list)
         error("OptTrans mode requires an OptTrans definition in the namelist")
     end
@@ -141,7 +139,7 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
             continue
         end
         if !validate_file_exists(full_path)
-            _is_required_if_present_file_type(file_type) &&
+            file_type in _required_keys &&
                 error("Required $file_type file not found: $full_path")
             @warn "File not found: $full_path"
             continue
@@ -152,7 +150,7 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         try
             parse_file_by_type!(data, file_type, full_path)
         catch e
-            _is_required_if_present_file_type(file_type) &&
+            file_type in _required_keys &&
                 error("Error parsing required $file_type file $full_path: $(sprint(showerror, e))")
             @warn "Error parsing $file_type file $full_path: $e"
         end
@@ -282,13 +280,7 @@ function apply_orbital_opt_flags_from_files!(
         has_header || continue   # legacy headerless orbital.def has no OptFlag section
         header_count = safe_parse_int(header_tokens[2], 0)
 
-        if length(lines) >= 3
-            fields = split(clean_line(lines[3]))
-            if length(fields) == 2 && fields[1] == "ComplexType"
-                declaration = safe_parse_int(fields[2], 0)
-                orbital_complex_sum += declaration
-            end
-        end
+        orbital_complex_sum += _index_complex_flag(lines)
 
         # Record NArrayAP from the header (C's iNOrbitalAntiParallel) before the
         # opt-flag emptiness check, so the parallel opt-flag offset below is
@@ -502,29 +494,30 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
         # Use extended parser to get site->idx mapping
         content = read_def_file(file_path)
         extended_result = parse_gutzwiller_content_extended(content)
-        if extended_result.success
-            data.gutzwiller_terms = extended_result.terms
-            data.n_gutzwiller_idx = extended_result.n_gutzwiller_idx
-            # Build gutzwiller_idx array from site_idx_map
-            if !isempty(extended_result.site_idx_map)
-                max_site = maximum(keys(extended_result.site_idx_map))
-                data.gutzwiller_idx = zeros(Int, max_site + 1)
-                for (site, idx) in extended_result.site_idx_map
-                    data.gutzwiller_idx[site+1] = idx  # 1-based indexing for Julia array
-                end
+        extended_result.success || error(extended_result.error_message)
+        extended_result.is_complex_flag && error("Gutzwiller requires ComplexType 0")
+        data.gutzwiller_terms = extended_result.terms
+        data.n_gutzwiller_idx = extended_result.n_gutzwiller_idx
+        # Build gutzwiller_idx array from site_idx_map
+        if !isempty(extended_result.site_idx_map)
+            max_site = maximum(keys(extended_result.site_idx_map))
+            data.gutzwiller_idx = zeros(Int, max_site + 1)
+            for (site, idx) in extended_result.site_idx_map
+                data.gutzwiller_idx[site+1] = idx  # 1-based indexing for Julia array
             end
-            set_projection_opt_flags!(
-                data,
-                extended_result.opt_flags,
-                Dict{Int, Int}();
-                gutzwiller_is_complex = extended_result.is_complex_flag,
-            )
         end
+        set_projection_opt_flags!(
+            data,
+            extended_result.opt_flags,
+            Dict{Int, Int}();
+            gutzwiller_is_complex = extended_result.is_complex_flag,
+        )
     elseif file_type == "Jastrow"
         if data.modpara.nsite > 0
             fast = parse_jastrow_def_fast(file_path, data.modpara.nsite)
             if fast !== nothing
                 extended_result, jidx = fast
+                extended_result.is_complex_flag && error("Jastrow requires ComplexType 0")
                 data.jastrow_terms = extended_result.terms
                 data.n_jastrow_idx = extended_result.n_jastrow_idx
                 data.jastrow_idx = jidx
@@ -539,24 +532,24 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
         end
         content = read_def_file(file_path)
         extended_result = parse_jastrow_content_extended(content)
-        if extended_result.success
-            data.jastrow_terms = extended_result.terms
+        extended_result.success || error(extended_result.error_message)
+        extended_result.is_complex_flag && error("Jastrow requires ComplexType 0")
+        data.jastrow_terms = extended_result.terms
+        data.n_jastrow_idx = extended_result.n_jastrow_idx
+        # Build JastrowIdx matrix for C-compatible projection calculations
+        nsite = data.modpara.nsite
+        if nsite > 0
+            # C 1.4.0 GetInfoJastrow: strict, symmetric table (throws).
+            data.jastrow_idx = jastrow_idx_matrix_c_contract(
+                content, nsite, extended_result.n_jastrow_idx)
             data.n_jastrow_idx = extended_result.n_jastrow_idx
-            # Build JastrowIdx matrix for C-compatible projection calculations
-            nsite = data.modpara.nsite
-            if nsite > 0
-                # C 1.4.0 GetInfoJastrow: strict, symmetric table (throws).
-                data.jastrow_idx = jastrow_idx_matrix_c_contract(
-                    content, nsite, extended_result.n_jastrow_idx)
-                data.n_jastrow_idx = extended_result.n_jastrow_idx
-            end
-            set_projection_opt_flags!(
-                data,
-                Dict{Int, Int}(),
-                extended_result.opt_flags;
-                jastrow_is_complex = extended_result.is_complex_flag,
-            )
         end
+        set_projection_opt_flags!(
+            data,
+            Dict{Int, Int}(),
+            extended_result.opt_flags;
+            jastrow_is_complex = extended_result.is_complex_flag,
+        )
     elseif file_type == "Orbital"
         fast_orb = parse_orbital_def_fast(file_path, data.modpara.nsite)
         result, opt_flags, anti_count = fast_orb === nothing ?

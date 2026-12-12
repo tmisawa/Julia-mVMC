@@ -1,0 +1,59 @@
+using Test
+using MVMCExpertModeParsers
+using MVMCExpertModeParsers: parse_namelist_content, read_input_parameters!
+
+@testset "mVMC 1.5 namelist keyword matching" begin
+    for key in ("LocSpin", "TransSym", "LsInterAll", "BFRange", "InOrbitalParallel",
+                "OrbitalAntiParallel", "OrbitalGeneral", "InUpdateWeight", "OptTrans",
+                "SpinJastrow", "InJastrow", "QPTrans", "DoublonHolon2Site", "DoublonHolon4Site")
+        @test parse_namelist_content("$(lowercase(key)) Dir/Test.def # note") == [(key, "Dir/Test.def")]
+    end
+    for prefix in ("", "In"), family in ("Charge", "Spin", "General"),
+        section in ("PhysLayer", "HiddenLayer", "PhysHidden")
+        key = "$prefix$(family)RBM_$section"
+        @test parse_namelist_content("$(uppercase(key)) File.def") == [(key, "File.def")]
+    end
+    @test_throws "Duplicate Trans" parse_namelist_content("Trans a.def\ntRANS b.def")
+    @test_throws "unknown keyword" parse_namelist_content("StrayKey a.def")
+    @test_throws "missing filename" parse_namelist_content("InGutzwiller")
+end
+
+@testset "mVMC 1.5 real correlation headers and named overlays" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        write(joinpath(dir, "Para.def"), "Nsite 2\nNe 1\nNMPTrans 1\n")
+        write(joinpath(dir, "Trans.def"), "===\nNQPTrans 1\n===\n===\n===\n0 1\n0 0 0\n0 1 1\n")
+        classes = joinpath(dir, "Classes.def")
+        params = joinpath(dir, "Values.def")
+        for factor in ("Gutzwiller", "Jastrow", "SpinJastrow")
+            write(list, "mOdPaRa Para.def\ntranssym Trans.def\n",
+                  "$(lowercase(factor)) Classes.def\nIn$(uppercase(factor)) Values.def\n")
+            rows = factor == "Gutzwiller" ? "0 0\n1 0\n" : "0 1 0\n1 0 0\n"
+            header = "===\nN$(factor)Idx 1\nComplexType 0\n===\n===\n"
+            definition = header * rows * "0 1\n"
+            write(classes, definition)
+            write(params, header, "0 1.5 0\n")
+            data = parse_expert_mode_files(list)
+            values = factor == "Gutzwiller" ? data.gutzwiller_terms :
+                     factor == "Jastrow" ? data.jastrow_terms : nothing
+            value() = isnothing(values) ? data.spinjastrow_params[1] : first(values).value
+            @test value() == 1.5
+            write(params, header, "0 0.75 0\n")
+            read_input_parameters!(data, list; strict=true)
+            @test value() == 0.75
+            write(params, header, "0 1.5 1e-15\n")
+            @test_throws ErrorException parse_expert_mode_files(list)
+            write(params, replace(header, "Idx 1" => "Idx 2"), "0 1.5 0\n")
+            @test_throws "header count mismatch" parse_expert_mode_files(list)
+            write(params, header, "0 1.5 0\n")
+            for bad in ("0", "-1", "bad", "2147483648")
+                write(classes, replace(definition, "Idx 1" => "Idx $bad"))
+                @test_throws ErrorException parse_expert_mode_files(list)
+            end
+            write(classes, replace(definition, "ComplexType 0" => "complextype 1"))
+            @test_throws "ComplexType 0" parse_expert_mode_files(list)
+            write(classes, replace(definition, "ComplexType 0" => "==="))
+            @test parse_expert_mode_files(list).modpara.nsite == 2
+        end
+    end
+end
