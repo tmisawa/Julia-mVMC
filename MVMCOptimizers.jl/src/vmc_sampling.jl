@@ -2343,6 +2343,23 @@ function update_m_all_two!(
     end
 end
 
+# Only the sampler owns these buffers. Concurrent Green function evaluations
+# also call the proposal routines and must retain private rows.
+function _exchange_rows_real(work::SamplingWorkspace, n::Int)
+    a, b = work.exchange_rows_real
+    length(a) == n || resize!(a, n)
+    length(b) == n || resize!(b, n)
+    return a, b
+end
+
+function _exchange_work_real(work::SamplingWorkspace, n::Int)
+    p, q = work.hop_vec1_real, work.hop_vec2_real
+    length(p) == n || resize!(p, n)
+    length(q) == n || resize!(q, n)
+    a, b = _exchange_rows_real(work, n)
+    return p, q, a, b
+end
+
 """
     update_m_all_two_real!(ma::Int, s::Int, mb::Int, t::Int, ra_old::Int, rb_old::Int,
                            ele_idx::Vector{Int}, qp_start::Int, qp_end::Int,
@@ -2388,10 +2405,7 @@ function update_m_all_two_real!(
     pf_m_real = state.slater_matrix.pf_m_real
 
     # Work arrays
-    vec_p = zeros(Float64, n_size)
-    vec_q = zeros(Float64, n_size)
-    vec_s = zeros(Float64, n_size)
-    vec_t = zeros(Float64, n_size)
+    vec_p, vec_q, vec_s, vec_t = _exchange_work_real(state.workspace, n_size)
 
     # Process each QP index
     for qpidx = qp_start:(qp_end-1)
@@ -5371,6 +5385,7 @@ function calculate_new_pf_m_two2_real!(
     qp_end::Int,
     data::ExpertModeData,
     state::VMCOptimizationState,
+    scratch::Union{Nothing,SamplingWorkspace} = nothing,
 )
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -5400,8 +5415,9 @@ function calculate_new_pf_m_two2_real!(
     pf_m_real = state.slater_matrix.pf_m_real
 
     # Work arrays
-    vec_a = zeros(Float64, n_size)
-    vec_b = zeros(Float64, n_size)
+    vec_a, vec_b = isnothing(scratch) ?
+        (Vector{Float64}(undef, n_size), Vector{Float64}(undef, n_size)) :
+        _exchange_rows_real(scratch, n_size)
 
     qp_num = qp_end - qp_start
     for local_qpidx = 0:(qp_num-1)
@@ -5488,6 +5504,7 @@ function calculate_new_pf_m_two2_fsz_real!(
     qp_end::Int,
     data::ExpertModeData,
     state::VMCOptimizationState,
+    scratch::Union{Nothing,SamplingWorkspace} = nothing,
 )
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -5515,8 +5532,9 @@ function calculate_new_pf_m_two2_fsz_real!(
     inv_m_real = state.slater_matrix.inv_m_real
     pf_m_real = state.slater_matrix.pf_m_real
 
-    vec_a = Vector{Float64}(undef, n_size)
-    vec_b = Vector{Float64}(undef, n_size)
+    vec_a, vec_b = isnothing(scratch) ?
+        (Vector{Float64}(undef, n_size), Vector{Float64}(undef, n_size)) :
+        _exchange_rows_real(scratch, n_size)
 
     qp_num = qp_end - qp_start
     for local_qpidx = 0:(qp_num-1)
@@ -5587,11 +5605,20 @@ function update_m_all_real!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
+    msa = ma + s * data.modpara.nelec
+    return _update_single_real!(msa, s, ele_idx, nothing, qp_start, qp_end, data, state)
+end
+
+# In FSZ the caller already supplies the global electron index, and spins
+# need not be grouped. Only the gather differs between the two layouts.
+function _update_single_real!(
+    msa::Int, s::Int, ele_idx::Vector{Int}, ele_spn::Union{Nothing,Vector{Int}},
+    qp_start::Int, qp_end::Int, data::ExpertModeData, state::VMCOptimizationState,
+)
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
     n_site2 = 2 * n_site
-    msa = ma + s * n_elec  # 0-based electron index
     rsa = ele_idx[msa+1] + s * n_site  # 0-based site index (ele_idx is 1-based)
 
     # Get array references
@@ -5620,8 +5647,8 @@ function update_m_all_real!(
         # Gather the Slater row once. `vec2` is reused as the row buffer and
         # overwritten below, so no extra per-thread allocation is needed.
         @inbounds for msj = 0:(n_size-1)
-            # rsj = eleIdx[msj] + (msj/Ne)*Nsite
-            rsj = msj < n_elec ? ele_idx[msj+1] : (ele_idx[msj+1] + n_site)
+            spin = isnothing(ele_spn) ? Int(msj >= n_elec) : ele_spn[msj+1]
+            rsj = ele_idx[msj+1] + spin * n_site
             vec2[msj+1] = slater_elm_real[slt_offset+rsa*n_site2+rsj+1]
         end
 
@@ -5734,62 +5761,7 @@ function update_m_all_fsz_real!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    n_site = data.modpara.nsite
-    n_elec = data.modpara.nelec
-    n_size = 2 * n_elec
-    n_site2 = 2 * n_site
-    msa = ma
-    rsa = ele_idx[msa+1] + s * n_site
-
-    slater_elm_real = state.slater_matrix.slater_elm_real
-    inv_m_real = state.slater_matrix.inv_m_real
-    pf_m_real = state.slater_matrix.pf_m_real
-
-    vec1 = Vector{Float64}(undef, n_size)
-    vec2 = Vector{Float64}(undef, n_size)
-
-    for qpidx = qp_start:(qp_end-1)
-        if qpidx < 1 || qpidx > length(pf_m_real)
-            continue
-        end
-        inv_offset = (qpidx - 1) * n_size * n_size
-        slt_offset = (qpidx - 1) * n_site2 * n_site2 + rsa * n_site2
-
-        fill!(vec1, 0.0)
-        @inbounds for msj = 0:(n_size-1)
-            rsj = ele_idx[msj+1] + ele_spn[msj+1] * n_site
-            slt_e_aj = slater_elm_real[slt_offset+rsj+1]
-            inv_base = inv_offset + msj * n_size
-            for msi = 0:(n_size-1)
-                vec1[msi+1] += -inv_m_real[inv_base+msi+1] * slt_e_aj
-            end
-        end
-
-        tmp = vec1[msa+1]
-        pf_m_real[qpidx] *= -tmp
-        inv_vec1_a = -1.0 / tmp
-
-        @inbounds for msi = 0:(n_size-1)
-            inv_m_ai = inv_m_real[inv_offset+msa*n_size+msi+1]
-            vec2[msi+1] = inv_m_ai * inv_vec1_a
-        end
-
-        @inbounds for msi = 0:(n_size-1)
-            vec1_i = vec1[msi+1]
-            vec2_i = vec2[msi+1]
-            base_i = inv_offset + msi * n_size
-            for msj = 0:(n_size-1)
-                inv_m_real[base_i+msj+1] +=
-                    vec1_i * vec2[msj+1] - vec1[msj+1] * vec2_i
-            end
-            inv_m_real[base_i+msa+1] -= vec2_i
-        end
-
-        inv_base_a = inv_offset + msa * n_size
-        @inbounds for msj = 0:(n_size-1)
-            inv_m_real[inv_base_a+msj+1] += vec2[msj+1]
-        end
-    end
+    return _update_single_real!(ma, s, ele_idx, ele_spn, qp_start, qp_end, data, state)
 end
 
 """
@@ -5831,10 +5803,7 @@ function update_m_all_two_fsz_real!(
     inv_m_real = state.slater_matrix.inv_m_real
     pf_m_real = state.slater_matrix.pf_m_real
 
-    vecP = Vector{Float64}(undef, n_size)
-    vecQ = Vector{Float64}(undef, n_size)
-    vecS = Vector{Float64}(undef, n_size)
-    vecT = Vector{Float64}(undef, n_size)
+    vecP, vecQ, vecS, vecT = _exchange_work_real(state.workspace, n_size)
 
     for qpidx = qp_start:(qp_end-1)
         if qpidx < 1 || qpidx > length(pf_m_real)
@@ -6356,6 +6325,7 @@ function vmc_make_sample_real!(
                     qp_end,
                     data,
                     state,
+                    state.workspace,
                 )
                 ctimer_stop!(c_timer, 66)
 
@@ -6920,6 +6890,7 @@ function vmc_make_sample_fsz_real!(
                     qp_end,
                     data,
                     state,
+                    state.workspace,
                 )
 
                 log_ip_new = calculate_log_ip_real(

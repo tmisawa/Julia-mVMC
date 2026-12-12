@@ -250,6 +250,7 @@ mutable struct SamplingWorkspace
     # vectors for every Sherman–Morrison update.
     hop_vec1_real::Vector{Float64}
     hop_vec2_real::Vector{Float64}
+    exchange_rows_real::NTuple{2,Vector{Float64}}
     complex_hop::NTuple{3,Vector{ComplexF64}}
     # Independent QP planes can update concurrently without sharing hop scratch.
     hop_thread_vec1_real::Vector{Vector{Float64}}
@@ -279,6 +280,7 @@ mutable struct SamplingWorkspace
             zeros(ComplexF64, n_qp_full),
             zeros(Float64, n_size),
             zeros(Float64, n_size),
+            (Float64[], Float64[]),
             ntuple(_ -> zeros(ComplexF64, n_size), 3),
             [zeros(Float64, n_size) for _ in 1:Threads.maxthreadid()],
             [zeros(Float64, n_size) for _ in 1:Threads.maxthreadid()],
