@@ -78,6 +78,11 @@ function exchange_counter_originals()
             "                state.electron_config.counter[3] += 1\n" => "",
             "                    state.electron_config.counter[4] += 1\n" => "")
         if name == "vmc_make_sample_real!"
+            # Reconstruct the allocating two-electron proposal call. Keep
+            # the original sampler hash and exercise its private-row path.
+            scratch_arg = "                    state.workspace,\n"
+            @test count(scratch_arg, old) == 1
+            old = replace(old, scratch_arg => "")
             # The pre-1.5 sampler had no real RBM weights.
             @test count("log_rbm_ratio(",old)==2
             @test count("copyto!(rbm_old, rbm_new)",old)==2
