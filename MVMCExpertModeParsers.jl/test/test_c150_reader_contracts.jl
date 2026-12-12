@@ -1,6 +1,30 @@
 using Test
 using MVMCExpertModeParsers
 
+@testset "C CheckWords ignores ModPara keyword case, preserving values" begin
+    parse_options = MVMCExpertModeParsers.parse_modpara_content
+    result = parse_options("""
+        nVmCcaLmOdE 1
+        nlanczosmode 1
+        NLANCZOSESTIMATORMODE 1
+        ndataqtysmp 2
+        RNDSEED 173
+        nexupdatepath 4
+        nsroptitrstep 17
+        dsroptstepdt 0.007
+        NSTORE 0
+        OutputDir MyRun
+        CDATAFILEHEAD MyData
+        """)
+    @test result.success
+    p = result.data
+    @test (p.vmc_calc_mode, p.lanczos_mode, p.stabilized_lanczos) == (1, 1, true)
+    @test (p.n_data_qty_smp, p.rnd_seed, p.nex_update_path) == (2, 173, 4)
+    @test (p.nsr_opt_itr_step, p.dsr_opt_step_dt, p.nstore_o) == (17, 0.007, 0)
+    @test (p.output_dir, p.c_data_file_head) == ("MyRun", "MyData")
+    @test !parse_options("nvmccalmode 1\nnlanczosmode 2\nDLanczosGuideEps 0.1").success
+end
+
 @testset "C 1.5 ModPara and electron counts" begin
     parse_options = MVMCExpertModeParsers.parse_modpara_content
     for row in ("NMPTrans 0", "NMPTrans -2147483648", "NMPTrans 2147483648",

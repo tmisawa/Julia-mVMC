@@ -206,6 +206,7 @@ Power-Lanczos 第2ステップの動作を確認した。
 
 | 対象 | 確認結果 |
 |---|---|
+| ModPara | C の `CheckWords` と同様にキーの大文字・小文字を区別しない。出力ディレクトリやファイル名の値は入力時の表記を保つ |
 | 射影入力 | `NMPTrans` の整数表記、`NQPTrans` の大文字小文字と範囲、置換の全単射・符号を検査。反周期境界の一般軌道は 6 列で上三角を過不足なく指定する。インデックスの逆写像も確認。[テスト](../MVMCExpertModeParsers.jl/test/test_c150_reader_contracts.jl) |
 | 相互作用入力 | CoulombIntra、CoulombInter、Hund、Exchange、PairHop もファイル欠落、件数、添字、列、非有限値を検査。PairHop は両方向に展開する |
 | SR と再開 | `NSRCG` は 0・1・2。直接法の失敗時は全ランクに非ゼロの status を返す。再開ファイルは全レコードの妥当性を確認して最終レコードを適用 |
