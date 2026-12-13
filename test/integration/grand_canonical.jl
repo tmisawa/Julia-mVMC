@@ -19,6 +19,13 @@ end
                 input = joinpath(dir, "inputs")
                 cp(joinpath(root, name, "inputs"), input)
                 list = joinpath(input, "namelist.def")
+                # At G=1 there is no spin projection. Compare a nonzero
+                # NSPStot to the same six reference files generated at S=0.
+                if name == "MomentumProjection" && rw == 1
+                    params = joinpath(input, "modpara.def")
+                    write(params, replace(read(params, String), r"NSPStot +0" => "NSPStot 1"))
+                    @test MVMCExpertModeParsers.parse_expert_mode_files(list).modpara.nsp_stot == 1
+                end
                 open(io -> println(io, "\nreweight $rw"), joinpath(input, "modpara.def"), "a")
                 opt_para = joinpath(input, "initial.def")
                 mode = name == "APBC_chain" ? :fsz : :cmp
@@ -39,6 +46,15 @@ end
                 parse_data() = MVMCExpertModeParsers.parse_expert_mode_files(list)
                 params = joinpath(input, "modpara.def")
                 original = read(params, String)
+                if name == "MomentumProjection" && rw == 0
+                    for line in ("Nsite 23171", "NSPGaussLeg 165191050", "NSPGaussLeg 0")
+                        write(params, original * line * "\n")
+                        @test_throws ErrorException parse_data()
+                        if external
+                            @test_throws ProcessFailedException run_mvmc_150(list; opt_para)
+                        end
+                    end
+                end
                 for line in ("NGCInitNelec 11", "NExUpdatePath 1", "2Sz 2", "NSRCG 1")
                     write(params, original*line*"\n")
                     @test_throws ErrorException parse_data()

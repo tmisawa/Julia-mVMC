@@ -71,7 +71,7 @@ function power_start(::Type{K}, c::GCPowerCache, rng; global_draw = false) where
     L=p.nsite
     m=2*((p.gc_init_nelec<0 ? L : p.gc_init_nelec)÷2)
     mask=zero(K)
-    !global_draw && p.nsp_stot>0 && return power_spin_start(c, rng, m)
+    !global_draw && gc_projected_spin(p)>0 && return power_spin_start(c, rng, m)
     if global_draw
         if c.gc.anti
             left=L
@@ -112,11 +112,11 @@ function power_neighbor(mask, c::GCPowerCache, rng)
     end
     if !c.gc.anti
         return mask ⊻ pair(2L)
-    elseif (c.gc.triplet || c.gc.data.modpara.nsp_stot>0) && k<=8
+    elseif (c.gc.triplet || gc_projected_spin(c.gc.data.modpara)>0) && k<=8
         L<2 && return mask
         flip=pair(L)|(pair(L)<<L)
         return count_ones(mask&flip) in (0, 4) ? mask ⊻ flip : mask
-    elseif c.gc.data.modpara.nsp_stot>0 && k<=10
+    elseif gc_projected_spin(c.gc.data.modpara)>0 && k<=10
         up=mask&((one(mask)<<L)-1)
         down=mask>>L
         singles=up ⊻ down

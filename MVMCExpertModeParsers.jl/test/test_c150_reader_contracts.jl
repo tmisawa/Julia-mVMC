@@ -33,6 +33,30 @@ end
     end
 end
 
+@testset "C 1.5 grand canonical spin and workspace bounds" begin
+    parse_options = MVMCExpertModeParsers.parse_modpara_content
+    for key in ("Nsite", "Ne")
+        @test parse_options("$key 1073741823").success
+        @test !parse_options("$key 1073741824").success
+    end
+    for r in (1, -4, 2147483647)
+        limit = typemax(Cint) ÷ (2Int64(abs(r)) + 5)
+        options(g) = parse_options("NSPGaussLeg $g\nNMPTrans $r\nNGrandCanonical 1")
+        @test !options(0).success
+        @test !options(limit + 1).success
+        limit > 0 && @test options(limit).success
+    end
+    for key in ("NSPGaussLeg", "NSPStot", "2Sz")
+        for value in ("1.0", "1 extra", "1 # comment", "= 1", "2147483648")
+            @test !parse_options("$key $value\nNGrandCanonical 1").success
+        end
+        @test parse_options("NGrandCanonical 1\n$key +1").success
+    end
+    canonical = parse_options("NSPGaussLeg 4.0\nNSPStot 1e0")
+    @test canonical.success
+    @test (canonical.data.nsp_gauss_leg, canonical.data.nsp_stot) == (4, 1)
+end
+
 @testset "C 1.5 ModPara and electron counts" begin
     parse_options = MVMCExpertModeParsers.parse_modpara_content
     for row in ("NMPTrans 0", "NMPTrans -2147483648", "NMPTrans 2147483648",

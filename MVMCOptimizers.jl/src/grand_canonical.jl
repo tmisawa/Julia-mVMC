@@ -2,6 +2,10 @@ include("gc_input_dump.jl")
 
 # Variable-particle-number VMC. Use canonical Fock order for amplitudes and
 # operator signs. Keep C's mutable electron labels separately for proposal draws.
+# With one quadrature point C uses beta=0 and unit weight for every
+# sector. Keep the supplied NSPStot in the input but ignore it in sampling.
+gc_projected_spin(p) = p.nsp_gauss_leg > 1 ? p.nsp_stot : 0
+
 function validate_grand_canonical(data)
     p = data.modpara
     get_all_complex_flag(data) &&
@@ -20,8 +24,6 @@ function validate_grand_canonical(data)
                 "Grand canonical spin projection requires antiparallel pairing and 0 ≤ S ≤ Nsite/2",
             ),
         )
-    elseif p.nsp_stot != 0
-        throw(ArgumentError("Nonzero spin requires NSPGaussLeg >= 2"))
     end
     p.two_sz == (data.i_flg_orbital_general == 0 ? 0 : -1) ||
         throw(ArgumentError("Invalid 2Sz for grand canonical pairing"))
@@ -125,7 +127,7 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     if cache.anti && 2count_ones(mask >> sites) != n
         return (zero(ComplexF64), 0.0)
     end
-    spin = data.modpara.nsp_stot
+    spin = gc_projected_spin(data.modpara)
     doubles = count_ones(mask & (mask >> sites))
     path = data.modpara.nex_update_path
     if (path in (4, 5) && doubles != 0) || (path == 6 && 2doubles != n)
@@ -193,7 +195,7 @@ function gc_start(cache::GrandCanonicalCache{K}, rng, labels) where {K}
     sites = p.nsite
     n = 2*((p.gc_init_nelec < 0 ? sites : p.gc_init_nelec) ÷ 2)
     fill!(labels, -1)
-    if p.nsp_stot > 0
+    if gc_projected_spin(p) > 0
         mask, weight = gc_spin_start(cache, rng, n)
         gc_sorted_labels!(labels, mask)
         return mask, weight
@@ -310,7 +312,7 @@ function gc_step!(
     anti = cache.anti
     if cache.data.modpara.nsp_gauss_leg > 1
         bridge = 64rng_real2(rng)
-        if bridge < (cache.data.modpara.nsp_stot > 0 ? 25 : 17)
+        if bridge < (gc_projected_spin(cache.data.modpara) > 0 ? 25 : 17)
             return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2, trace ? labels : nothing)
         end
     end

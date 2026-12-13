@@ -149,6 +149,12 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         opt_trans === false && file_type == "OptTrans" && continue
         try
             parse_file_by_type!(data, file_type, full_path)
+            if file_type == "ModPara" && data.modpara.grand_canonical &&
+               !any(pair -> first(pair) in ("OrbitalGeneral", "OrbitalParallel"), file_list)
+                # GCAntiReadHeader indexes the full spin-orbital matrix by C int.
+                0 < data.modpara.nsite <= isqrt(typemax(Cint)) ÷ 2 ||
+                    error("GC anti-parallel pairing requires 0 < Nsite and (2*Nsite)^2 <= INT_MAX")
+            end
         catch e
             file_type in _required_keys &&
                 error("Error parsing required $file_type file $full_path: $(sprint(showerror, e))")
