@@ -25,6 +25,14 @@ using MVMCExpertModeParsers
     @test !parse_options("nvmccalmode 1\nnlanczosmode 2\nDLanczosGuideEps 0.1").success
 end
 
+@testset "C 1.5 RBM ratio block size" begin
+    parse_options = MVMCExpertModeParsers.parse_modpara_content
+    @test parse_options("Nsite 4").data.nblock_size_rbm_ratio == 200
+    for (input, expected) in ((1, 8), (7, 8), (8, 8), (15, 8), (16, 16), (17, 16), (200, 200))
+        @test parse_options("NBlockSize_RBMRatio $input").data.nblock_size_rbm_ratio == expected
+    end
+end
+
 @testset "C 1.5 ModPara and electron counts" begin
     parse_options = MVMCExpertModeParsers.parse_modpara_content
     for row in ("NMPTrans 0", "NMPTrans -2147483648", "NMPTrans 2147483648",

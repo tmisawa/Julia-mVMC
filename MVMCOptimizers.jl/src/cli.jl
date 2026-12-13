@@ -14,45 +14,75 @@ Usage: vmc.jl [-b] [-o] [-F interval] [-e | -m N dirs | -s] input [initial.def]
   -o   use OptTrans weights specified by the namelist
   -b   write binary parameter records
   -F   maximum steps between flushes (Julia closes the files every step)
-  -v, --version   print compatibility version and source revision"""
+  -v, --version   print compatibility version and source revision
+Short options can be grouped, e.g. -beF2 or -om2 dirs input."""
 
 function options(args)
     count = nothing
     binary = false
     opt_trans = false
     standard = false
-    i = 1
-    while i <= length(args) && startswith(args[i], "-")
-        option = args[i]
-        if option == "-m"
-            i += 1
-            i <= length(args) || error("Expected -m N")
-            standard = false
-            count = tryparse(Int, args[i]; base=10)
-            isnothing(count) && error("Expected an integer group count for -m")
-        elseif option in ("-e", "-s")
-            standard = option == "-s"
-            count = nothing
-        elseif option == "-F"
-            i += 1
-            i <= length(args) && parse(Cint, args[i]; base=10) >= 1 ||
-                error("Expected -F with a positive interval")
-        elseif option == "-o"
-            opt_trans = true
-        elseif option == "-b"
-            binary = true
-        elseif option == "--"
-            i += 1
-            break
-        else
-            error("Unknown option $option")
-        end
-        i += 1
+    # C scans for --version up to -- before handing short options to getopt.
+    for arg in args
+        arg == "--" && break
+        arg == "--version" && return :version
     end
-    first_input = i + !isnothing(count)
-    first_input <= length(args) <= first_input+1 ||
-        error(USAGE)
-    list = args[first_input]
+    files = String[]
+    i = 1
+    while i <= length(args)
+        arg = args[i]
+        i += 1
+        if arg == "--"
+            append!(files, args[i:end])
+            break
+        elseif arg == "--help"
+            return :help
+        elseif arg == "-" || !startswith(arg, "-")
+            push!(files, arg)
+            continue
+        end
+
+        # getopt consumes the remainder of a group as the argument to -F or
+        # -m. Only when the option is last does it consume the next token.
+        flags = SubString(arg, 2)
+        for j in eachindex(flags)
+            flag = flags[j]
+            if flag in ('m', 'F')
+                if j == lastindex(flags)
+                    i <= length(args) || error("Expected an argument for -$flag")
+                    value = args[i]
+                    i += 1
+                else
+                    value = SubString(flags, nextind(flags, j))
+                end
+                number = tryparse(Cint, value; base=10)
+                isnothing(number) && error("Expected an integer for -$flag")
+                if flag == 'm'
+                    standard = false
+                    count = Int(number)
+                else
+                    number >= 1 || error("Expected -F with a positive interval")
+                end
+                break
+            elseif flag in ('e', 's')
+                standard = flag == 's'
+                count = nothing
+            elseif flag == 'o'
+                opt_trans = true
+            elseif flag == 'b'
+                binary = true
+            elseif flag == 'h'
+                return :help
+            elseif flag == 'v'
+                return :version
+            else
+                error("Unknown option -$flag")
+            end
+        end
+    end
+    first_input = isnothing(count) ? 1 : 2
+    first_input <= length(files) <= first_input+1 || error(USAGE)
+    list = files[first_input]
     if standard
         if MPI.Comm_rank(MPI.COMM_WORLD) == 0
             generator = get(ENV, "MVMC_150_DRY_BIN", "vmcdry.out")
@@ -61,8 +91,8 @@ function options(args)
         MPI.Barrier(MPI.COMM_WORLD)
         list = "namelist.def"
     end
-    return (; count, binary, opt_trans, dirs=isnothing(count) ? nothing : args[i],
-            list, initial=get(args,first_input+1,nothing))
+    return (; count, binary, opt_trans, dirs=isnothing(count) ? nothing : files[1],
+            list, initial=get(files, first_input+1, nothing))
 end
 
 function split_jobs(count, path)
@@ -127,12 +157,10 @@ function run_job(opt, group)
     return job.status
 end
 
-function main(args)
-    if args == ["-h"] || args == ["--help"]
+function print_info(action)
+    if action === :help
         println(USAGE)
-        return
-    end
-    if args == ["-v"] || args == ["--version"]
+    else
         root = dirname(dirname(@__DIR__))
         revision = try
             strip(read(pipeline(`git -C $root rev-parse --short=8 HEAD`; stderr=devnull), String))
@@ -140,12 +168,19 @@ function main(args)
             "unknown"
         end
         println("Julia-mVMC version 1.5.0 ($revision)")
-        return
     end
+end
+
+function main(args)
     MPI.Init()
     world_rank = MPI.Comm_rank(MPI.COMM_WORLD)
     failed = try
         opt = options(args)
+        if opt isa Symbol
+            world_rank == 0 && print_info(opt)
+            MPI.Finalize()
+            return nothing
+        end
         group = isnothing(opt.count) ? nothing : split_jobs(opt.count, opt.dirs)
         status = run_job(opt, group)
         # A solver status is collective within the group. Let the other

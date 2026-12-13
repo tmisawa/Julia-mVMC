@@ -4,6 +4,14 @@ using MVMCOptimizers, Test
     cli = MVMCOptimizers.ExpertCLI
     opts = cli.options(["-o", "-F", "2", "-b", "-m", "2", "dirs", "list", "restart"])
     @test opts == (count=2, binary=true, opt_trans=true, dirs="dirs", list="list", initial="restart")
+    @test cli.options(["-obF2", "-m2", "dirs", "list", "restart"]) == opts
+    @test cli.options(["-bF", "2", "-om", "2", "dirs", "list", "restart"]) == opts
+    @test cli.options(["-be", "list"]) == cli.options(["-b", "-e", "list"])
+    @test cli.options(["list", "-obF2", "restart"]) == cli.options(["-bo", "list", "restart"])
+    @test cli.options(["-be", "--", "-m2", "--version"]).initial == "--version"
+    @test cli.options(["-bv"]) === :version
+    @test cli.options(["-e", "list", "--version"]) === :version
+    @test cli.options(["-eh"]) === :help
     @test !cli.options(["-e", "list"]).opt_trans
     @test cli.options(["-m", "0", "-e", "list"]).count === nothing
     @test cli.options(["--", "-list"]).list == "-list"
@@ -11,6 +19,10 @@ using MVMCOptimizers, Test
     @test_throws ErrorException cli.options(["-m", "invalid", "dirs", "list"])
     @test_throws ErrorException cli.options(["-m", "2", "dirs"])
     @test_throws ErrorException cli.options(["-x", "list"])
+    @test_throws ErrorException cli.options(["-obx", "list"])
+    @test_throws ErrorException cli.options(["-bF0", "list"])
+    @test_throws ErrorException cli.options(["-em"])
+    @test_throws ErrorException cli.options(["-m2147483648", "dirs", "list"])
 end
 
 import MVMCExpertModeParsers

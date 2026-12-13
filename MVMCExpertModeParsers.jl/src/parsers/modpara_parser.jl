@@ -249,7 +249,10 @@ function parse_modpara_parameter!(
     elseif key == "nneuronspin"
         params.nneuron_spin = safe_parse_int(value, DEFAULT_NNEURON)
     elseif key == "nblocksize_rbmratio"
-        params.nblock_size_rbm_ratio = safe_parse_int(value, DEFAULT_NBLOCK_SIZE_RBM_RATIO)
+        # ReadDefFileNInt rounds positive sizes down to a multiple of eight
+        # with a minimum of one block. The partition affects LogRBMRatio.
+        block_size = safe_parse_int(value, DEFAULT_NBLOCK_SIZE_RBM_RATIO)
+        params.nblock_size_rbm_ratio = block_size > 0 ? max(8, 8 * (block_size ÷ 8)) : block_size
 
         # Lanczos parameters
     elseif key == "nonebodyg"
