@@ -129,3 +129,68 @@ end
         end
     end
 end
+
+@testset "GC anti-parallel orbital input" begin
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "mvmc150", "gc", "MomentumProjection", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        params = joinpath(input, "modpara.def")
+        path = joinpath(input, "orbitalidx.def")
+        initial = joinpath(input, "initial.def")
+        external = haskey(ENV, "MVMC_150_BIN")
+        parse_input() = MVMCExpertModeParsers.parse_expert_mode_files(list)
+        function reject()
+            @test_throws ErrorException parse_input()
+            if external
+                @test_throws ProcessFailedException run_mvmc_150(list; opt_para=initial)
+            end
+        end
+
+        original = readlines(path)
+        for (row, invalid) in (
+            (2, "NOrbitalIdx 0"), (2, "NOrbitalIdx 1073741824"), (3, "ComplexType 2"),
+            (3, "ComplexType 1 extra"), (6, ""), (6, "0 0 0 # comment"),
+            (6, "0 0 0 1 1"), (6, "0 0 18446744073709551616"), (6, "0 0 16"),
+            (6, "0 4 0"), (7, "0 0 1"), (22, "0 2"), (22, "0 0 0"),
+            (22, "16 0"), (23, "0 1"), (37, "15 1" * repeat(" ", 4091)),
+        )
+            lines = copy(original)
+            lines[row] = invalid
+            write(path, join(lines, "\n") * "\n")
+            reject()
+        end
+        for lines in (original[1:end-1], [original; "0 0"])
+            write(path, join(lines, "\n"))
+            reject()
+        end
+        # The two aliases are mutually exclusive. Either spelling is valid.
+        names = read(list, String)
+        write(path, join(original, "\n"))
+        write(list, names * "\nOrbital orbitalidx.def\n")
+        reject()
+        write(list, replace(names, "OrbitalAntiParallel" => "Orbital"))
+        lines = copy(original)
+        lines[2] = "Count 16"
+        lines[3] = "Complex 1"
+        lines[22], lines[37] = "15 1", "0 0"
+        lines[7] *= " -1"
+        write(path, join(lines, "\n") * "\n  \n")
+        data = parse_input()
+        @test data.orbital_terms[2].sign == 1
+        @test all(data.optimization_flags[end-1:end])
+        external && run_mvmc_150(list; opt_para=initial)
+
+        write(params, replace(read(params, String), r"NMPTrans +4" => "NMPTrans -4"))
+        reject() # Three columns are not enough for anti-periodic input.
+        for row in 6:21
+            row == 7 || (lines[row] *= " 1")
+        end
+        write(path, join(lines, "\n"))
+        @test parse_input().orbital_terms[2].sign == -1
+        external && run_mvmc_150(list; opt_para=initial)
+        lines[7] = "0 1 1 0"
+        write(path, join(lines, "\n"))
+        reject()
+    end
+end
