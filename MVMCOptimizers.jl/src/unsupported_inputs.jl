@@ -29,7 +29,7 @@ Currently rejected:
   (`MVMCExpertModeParsers.normalize_sr_cg_modpara!`: `NSRCG 2` means
   `NSRCG 1` + `useDiagScale 1`): `RescaleSmat != 0` requires `NSRCG == 1`, and
   SR-CG (`NSRCG != 0`) cannot be combined with `DSROptStepDt < 0`;
-- Reweighting cannot be combined with GC, guided or stabilized sampling or step 2.
+- Reweighting cannot be combined with GC Lanczos, guided or stabilized sampling or step 2.
 
 `NSplitSize >= 1` and `NLanczosMode = 0/1/2` are the globally valid settings;
 `NSRCG` accepts 0, 1 and 2. Entry-point-
@@ -77,9 +77,10 @@ function validate_supported_modpara(modpara::ModParaParameters)
             "with SR-CG, or DSROptStepDt < 0 with NSRCG=0.",
         )
     end
-    if sr.reweight == 1 && (sr.grand_canonical || sr.stabilized_lanczos ||
+    if sr.reweight == 1 && ((sr.grand_canonical && sr.lanczos_mode != 0) ||
+                            sr.stabilized_lanczos ||
                             sr.lanczos_step == 2 || sr.lanczos_guide_eps > 0)
-        throw(ArgumentError("reweight = 1 is not supported with GC, guide or stabilized sampling or NLanczosStep=2"))
+        throw(ArgumentError("reweight = 1 is not supported with GC Lanczos, guide or stabilized sampling or NLanczosStep=2"))
     end
     return nothing
 end

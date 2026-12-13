@@ -108,19 +108,19 @@ function gc_opt_step!(
         psi, proj = gc_amplitude!(cache, mask)
         logold = log(abs(psi))+proj
     end
-    visits = Dict{K,Int}()
+    visits = Dict{K,Float64}()
     mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step)
     clear_phys_quantity!(state)
     orbital, sign =
         cache.anti ? build_orbital_idx_sgn_matrices(d) :
         (d.orbital_idx_matrix, d.orbital_sgn)
     trans, _, phase = build_qp_trans_matrices(d)
-    number = zeros(2)
+    # Reduce the weight sum with the two particle-number moments.
+    number = zeros(3)
     sr = state.sr_opt
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
-    for (config, count) in visits
-        w = Float64(count)
+    for (config, w) in visits
         amplitude = gc_amplitude!(cache, config)
         energy = gc_local_energy(cache, config, amplitude)
         gc_accumulate_energy!(state, config, p.nsite, w, number, energy)
@@ -139,9 +139,11 @@ function gc_opt_step!(
         )
         calculate_oo!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o, w, energy, sr.sr_opt_size)
     end
+    number[3] = real(state.energy.wc)
     reduce_sum_to_root!(ctx, number)
     if is_output_rank(ctx)
-        number ./= p.nvmc_sample * ctx.size0
+        number[1] /= number[3]
+        number[2] /= number[3]
         output_gc(d, number, ComplexF64[], step, dir)
     end
     return mask, labels

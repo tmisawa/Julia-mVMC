@@ -2,15 +2,24 @@ using Test
 using MVMCOptimizers
 using MVMCExpertModeParsers
 
+@testset "Grand canonical weights include the sampling amplitude" begin
+    weight = MVMCOptimizers.gc_reweight
+    @test weight((3im, log(2.0)), log(3.0)) ≈ 4.0
+    @test weight((2.0, 0.0), log(4.0)) ≈ 0.25
+    @test_throws ErrorException weight((0im, 0.0), 0.0)
+    @test_throws ErrorException weight((1.0, 0.0), -Inf)
+end
+
 @testset "mVMC 1.5.0 grand canonical measurements" begin
     root = joinpath(@__DIR__, "reference", "mvmc150", "gc")
     for name in
         ("AntiParallel", "MomentumProjection", "APBC_chain", "SpinProjection", "S1", "S2")
-        @testset "$name" begin
+        @testset "$name, reweight=$rw" for rw in (0, 1)
             mktempdir() do dir
                 input = joinpath(dir, "inputs")
                 cp(joinpath(root, name, "inputs"), input)
                 list = joinpath(input, "namelist.def")
+                open(io -> println(io, "\nreweight $rw"), joinpath(input, "modpara.def"), "a")
                 opt_para = joinpath(input, "initial.def")
                 mode = name == "APBC_chain" ? :fsz : :cmp
                 output_dir = joinpath(dir, "julia")
@@ -55,7 +64,7 @@ using MVMCExpertModeParsers
 end
 
 @testset "mVMC 1.5.0 grand canonical SR" begin
-    for (name, mode) in (("S1", :cmp), ("APBC_chain", :fsz))
+    for (name, mode) in (("S1", :cmp), ("APBC_chain", :fsz)), rw in (0, 1)
         root = joinpath(@__DIR__, "reference", "mvmc150", "gc", name)
         mktempdir() do dir
             input = joinpath(dir, "inputs")
@@ -72,6 +81,7 @@ end
                     r"DSROptStepDt +[^\n]+"=>"DSROptStepDt 0.002",
                 ),
             )
+            open(io -> println(io, "\nreweight $rw"), params, "a")
             if name=="S1"
                 write(
                     list,

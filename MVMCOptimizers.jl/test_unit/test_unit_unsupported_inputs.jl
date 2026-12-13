@@ -236,6 +236,7 @@ end
             ModParaParameters(nsrcg = 2, rescale_smat = 1),     # NSRCG 2 -> 1
             ModParaParameters(nsrcg = 1, nsrcg_fallback = 1, nsrcg_abort_on_fail = 0),
             ModParaParameters(nsrcg = 0, dsr_opt_step_dt = -0.01),
+            ModParaParameters(reweight = 1, grand_canonical = true),
             ModParaParameters(reweight = 2),                    # only 1 enables C reweighting
         )
             @test MVMCOptimizers.validate_supported_modpara(modpara) === nothing
@@ -256,7 +257,7 @@ end
              "SR-CG (NSRCG=1) cannot be combined with diagonalization mode"),
             (ModParaParameters(nsrcg = 2, dsr_opt_step_dt = -0.01),
              "SR-CG (NSRCG=1) cannot be combined with diagonalization mode"),
-            (ModParaParameters(reweight = 1, grand_canonical = true), "reweight = 1 is not supported"),
+            (ModParaParameters(reweight = 1, grand_canonical = true, lanczos_mode = 1), "reweight = 1 is not supported"),
         )
             threw, msg = capture_error_message(
                 () -> MVMCOptimizers.validate_supported_modpara(modpara),

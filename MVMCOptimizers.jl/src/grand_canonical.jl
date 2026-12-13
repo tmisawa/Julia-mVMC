@@ -485,15 +485,15 @@ function gc_measure_bins!(
     p = d.modpara
     labels = zeros(Int, 2p.nsite)
     mask, logold = gc_start(cache, rng, labels)
-    visits = Dict{K,Int}()
+    visits = Dict{K,Float64}()
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
         mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
         number = zeros(2)
         anomalous = zeros(ComplexF64, length(d.anomalous_g))
-        for (config, count) in visits
-            gc_measure!(cache, config, Float64(count), state, number, anomalous)
+        for (config, weight) in visits
+            gc_measure!(cache, config, weight, state, number, anomalous)
         end
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
@@ -524,6 +524,16 @@ function gc_accumulate_energy!(state, mask, n, w, number, energy, canonical = fa
     number[2] += w*particles^2
 end
 
+# The sampler tracks log(abs(psi)) + log(projection). Use the same full
+# amplitude as the measurement, including when the cache had to evict it.
+function gc_reweight(amplitude, log_sampled)
+    psi, projection = amplitude
+    isfinite(psi) && !iszero(psi) || error("Invalid grand canonical measurement amplitude")
+    weight = exp(2 * (log(abs(psi)) + projection) - 2 * log_sampled)
+    isfinite(weight) || error("Nonfinite grand canonical sample weight")
+    return weight
+end
+
 function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
     p=cache.data.modpara
     empty!(visits)
@@ -533,7 +543,9 @@ function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
             mask, logold = gc_step!(cache, mask, logold, labels, rng)
         end
         sweep <= warmup && continue
-        visits[mask] = get(visits, mask, 0)+1
+        # Sum weights before grouping repeated visits to the same configuration.
+        w = p.reweight == 1 ? gc_reweight(gc_amplitude!(cache, mask), logold) : 1.0
+        visits[mask] = get(visits, mask, 0.0) + w
     end
     return mask, logold
 end
