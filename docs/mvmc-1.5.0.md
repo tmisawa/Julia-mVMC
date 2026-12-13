@@ -25,7 +25,7 @@
 | BackFlow | 符号付き近接結合、全行指定と `BFCompact 1`、運動量射影、実数・複素数・一般軌道の物理量測定、直接法 SR、第1ステップの Power-Lanczos |
 | Power-Lanczos の安定化推定 | 電子数固定の電子系と純スピン系で第1・第2ステップ。別演算子 `LsTrans` と `LsInterAll` は実数・電子数固定の第1ステップで使用可能 |
 | 実数 RBM | ホッピングと交換の受理判定に RBM 因子を反映。一般軌道では全 RBM、実数 RBM では Lanczos と更新経路 2 を拒否。10 サイトの GeneralRBM でエネルギー、Green 関数、SR 3 ステップと再開ファイルを比較 |
-| 再重み付け | 粒子数固定の通常計算で `reweight 1` に対応。グランドカノニカル、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
+| 再重み付け | 粒子数固定の通常計算で `reweight 1` に対応。実数・複素数ともに各配置の保存時に対数重みを記録する。[2 電子のサイト 0 二重占有と再重み付けのテスト](../test/integration/sample_weights.jl)。グランドカノニカル、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
 | SpinJastrow | `SpinJastrow` と `InSpinJastrow` を読み、実数パラメータでスピン密度の積を指数に加える。SR と再開ファイルでは Jastrow の直後に置く。[テスト](../test/integration/spinjastrow.jl) |
 | Twist | `Lattice` と `Twist` を使った期待値測定。実部、虚部、絶対値、偏角を `zvo_twist_001.dat` などに出力する。[テスト](../test/integration/twist.jl) |
 | greenr2k | 一体相関、密度・スピン構造因子の Fourier 変換と標準誤差、FermiSurfer 向けデータの出力 |
