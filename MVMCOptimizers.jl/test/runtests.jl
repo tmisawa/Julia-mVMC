@@ -91,6 +91,7 @@ end
     include("../test_unit/test_unit_lanczos_pfaffians.jl")
     include("../test_unit/test_unit_fsz_native_contract.jl")
     include("../test_unit/test_unit_full_skew.jl")
+    include("../test_unit/test_unit_ordinary_pivot.jl")
     include("../test_unit/test_unit_ordinary_real_rank2.jl")
     include("../test_unit/test_unit_ordinary_real_inverse.jl")
     include("../test_unit/test_unit_real_qp_threading.jl")
