@@ -67,3 +67,32 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters, QuantumProjectio
         @test transpose(mat)*A ≈ I
     end
 end
+
+@testset "Initial configuration screening across projections" begin
+    M = MVMCOptimizers
+    idx = [0, 1, 0, 1]
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite=2, nelec=2)
+    state = M.VMCOptimizationState(2, 2, 0, 0, 2, 1, false, false)
+    sm = state.slater_matrix
+    first_plane = ComplexF64[0 1 2 3; -1 0 4 5; -2 -4 0 6; -3 -5 -6 0]
+    @test M._ordinary_zsktf2_c_order!(copy(first_plane), zeros(Int32,4)) == 0
+    sm.slater_elm[1:16] .= vec(transpose(first_plane))
+    for a in (2.0, 0.0, nextfloat(0.0))
+        # The second plane reports a zero link between pairs. A tiny paired
+        # pivot can still overflow the inverse even when the Pfaffian is finite.
+        second_plane = ComplexF64[0 a 0 0; -a 0 0 0; 0 0 0 3; 0 0 -3 0]
+        sm.slater_elm[17:32] .= vec(transpose(second_plane))
+        fill!(sm.pf_m, 17)
+        fill!(sm.inv_m, 19)
+        status = M.calculate_m_all_fcmp!(idx, 1, 3, data, state; check_only=true)
+        @test all(==(17), sm.pf_m)
+        @test all(==(19), sm.inv_m)
+        @test status == M.calculate_m_all_fcmp!(idx, 1, 3, data, state)
+        @test status == (a == 2 ? 0 : iszero(a) ? 2 : 1)
+        if status == 0
+            @test transpose(reshape(sm.inv_m[1:16],4,4))*first_plane ≈ I
+            @test transpose(reshape(sm.inv_m[17:32],4,4))*second_plane ≈ I
+        end
+    end
+end

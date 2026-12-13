@@ -1317,7 +1317,9 @@ function make_initial_sample!(
     ele_proj_cnt::Vector{Int},
     data::ExpertModeData,
     state::VMCOptimizationState,
-    rng::AbstractRNG = Random.GLOBAL_RNG,
+    rng::AbstractRNG = Random.GLOBAL_RNG;
+    check_only::Bool = false,
+    ctx::ParallelContext = serial_context(),
 )::Int
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -1330,6 +1332,7 @@ function make_initial_sample!(
     loop = 0
     max_loops = 100
 
+    qp_start, qp_end = qp_split_range(length(state.slater_matrix.pf_m), ctx)
     while flag > 0 && loop < max_loops
         place_local_spins!(ele_idx, ele_cfg, nothing, loc_spn, n_elec, 0, rng)
 
@@ -1358,20 +1361,16 @@ function make_initial_sample!(
         # Calculate projection counts
         make_proj_cnt!(ele_proj_cnt, ele_num, data)
 
-        # Calculate Pfaffian and check validity (similar to C implementation)
-        # C: flag = CalculateMAll_fcmp(eleIdx, qpStart, qpEnd);
-        # Get QP range from state
-        n_qp_full = length(state.slater_matrix.pf_m)
-        qp_start = 1
-        qp_end = n_qp_full + 1
-
-        # Call calculate_m_all_fcmp! to check Pfaffian validity
-        flag = calculate_m_all_fcmp!(ele_idx, qp_start, qp_end, data, state)
+        # Follow vmcmake.c makeInitialSample: each rank checks its local
+        # projections. Even empty slices must join the vote before retrying
+        # so the chain consumes the same random numbers on every rank.
+        flag = calculate_m_all_fcmp!(ele_idx, qp_start, qp_end, data, state; check_only)
+        flag = _comm1_max_status(ctx, flag)
 
         loop += 1
     end
 
-    if loop >= max_loops
+    if flag != 0
         @error "make_initial_sample!: Too many loops"
         return 1
     end
@@ -1429,6 +1428,7 @@ function calculate_m_all_fcmp!(
     state::VMCOptimizationState,
     ;
     threaded::Bool = false,
+    check_only::Bool = false,
 )::Int
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -1480,11 +1480,12 @@ function calculate_m_all_fcmp!(
             qp_num + 1,  # qp_end relative to the subset (exclusive)
             n_site,
             n_size,  # n_elec in PfaPack = total electrons (2*Ne)
-            pfapack_workspace,  # Pre-allocated workspace
+            pfapack_workspace;
+            check_only,
         )
     end
 
-    if info != 0
+    if check_only || info != 0
         return info
     end
 
@@ -2746,9 +2747,9 @@ function vmc_make_sample!(
             tmp_ele_proj_cnt,
             data,
             state,
-            rng,
+            rng;
+            ctx,
         )
-        result = _comm1_max_status(ctx, result)
         if result != 0
             @error "Failed to generate initial sample"
             return
@@ -2781,7 +2782,7 @@ function vmc_make_sample!(
     # Retry loop for initial Pfaffian calculation (similar to C implementation)
     max_retries = 100
     retry_count = 0
-    result = 1
+    result = burn_flag ? 1 : 0  # Fresh samples already have their local complex inverses.
     while result != 0 && retry_count < max_retries
         # Debug: Check tmp_ele_idx before calculate_m_all_fcmp!
         if retry_count == 0 && !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
@@ -2803,9 +2804,9 @@ function vmc_make_sample!(
                 tmp_ele_proj_cnt,
                 data,
                 state,
-                rng,
+                rng;
+                ctx,
             )
-            result_init = _comm1_max_status(ctx, result_init)
             if result_init != 0
                 @error "Failed to regenerate initial sample after Pfaffian calculation failure"
                 return
@@ -2840,9 +2841,9 @@ function vmc_make_sample!(
             tmp_ele_proj_cnt,
             data,
             state,
-            rng,
+            rng;
+            ctx,
         )
-        result = _comm1_max_status(ctx, result)
         if result != 0
             @error "Failed to regenerate initial sample"
             return
@@ -5899,9 +5900,9 @@ function vmc_make_sample_real!(
             tmp_ele_proj_cnt,
             data,
             state,
-            rng,
+            rng;
+            check_only=true, ctx,
         )
-        info = _comm1_max_status(ctx, info)
         if info != 0
             @error "make_initial_sample! failed with info=$info"
             return
@@ -5963,9 +5964,9 @@ function vmc_make_sample_real!(
                 tmp_ele_proj_cnt,
                 data,
                 state,
-                rng,
+                rng;
+                check_only=true, ctx,
             )
-            result_init = _comm1_max_status(ctx, result_init)
             if result_init != 0
                 @error "Failed to regenerate initial sample after Pfaffian calculation failure"
                 return
@@ -5997,9 +5998,9 @@ function vmc_make_sample_real!(
             tmp_ele_proj_cnt,
             data,
             state,
-            rng,
+            rng;
+            check_only=true, ctx,
         )
-        info = _comm1_max_status(ctx, info)
         if info != 0
             return
         end
