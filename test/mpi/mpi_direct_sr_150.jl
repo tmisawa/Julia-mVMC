@@ -219,10 +219,43 @@ function compare_split_fsz_lanczos(rank, split_size, samples, energies)
     end
 end
 
+# Four ranks share one chain, so its measurements and updates must match
+# the single-chain C fixtures, including the normalization of N and N².
+function compare_split_gc(rank)
+    root = joinpath(@__DIR__, "..", "integration", "reference", "mvmc150", "gc", "APBC_chain")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        initial = joinpath(input, "initial.def")
+        para = joinpath(input, "modpara.def")
+        text = replace(read(para, String), r"NSplitSize +1"=>"NSplitSize 4") * "\nreweight 1\n"
+        write(para, text)
+        phys = joinpath(dir, "phys")
+        opt = joinpath(dir, "opt")
+        @test run_phys_cal_from_namelist(list; mode=:fsz, opt_para=initial, output_dir=phys).status == 0
+        write(para, replace(text, r"NVMCCalMode +1"=>"NVMCCalMode 0",
+            r"NSROptItrStep +\d+"=>"NSROptItrStep 3", r"NSROptItrSmp +\d+"=>"NSROptItrSmp 1",
+            r"DSROptStepDt +[^\n]+"=>"DSROptStepDt 0.002"))
+        @test run_para_opt_from_namelist(list; mode=:fsz, initial_def=initial, output_dir=opt, nsteps=3).status == 0
+        rank == 0 || return
+        numbers(path) = parse.(Float64, split(read(path, String)))
+        for f in readdir(joinpath(root, "expected"))
+            @test numbers(joinpath(phys, f)) ≈ numbers(joinpath(root, "expected", f)) atol=1e-9 rtol=0
+        end
+        for (file, ref) in (("zvo_gc.dat", "gc.dat"), ("zqp_opt.dat", "opt.dat"))
+            @test numbers(joinpath(opt, file)) ≈ numbers(joinpath(root, "sr", ref)) atol=1e-9 rtol=0
+        end
+    end
+end
+
 MPI.Init()
 try
     rank = MPI.Comm_rank(MPI.COMM_WORLD)
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
+    @testset "Grand canonical split and reweighting" begin
+        compare_split_gc(rank)
+    end
     @testset "FSZ split Lanczos" begin
         compare_split_fsz_lanczos(rank, 4, 31, [-3.989670398289592, -3.967935518508868])
         compare_split_fsz_lanczos(rank, 4, 2, [-4.592756456640235])

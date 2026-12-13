@@ -25,7 +25,7 @@
 | BackFlow | 符号付き近接結合、全行指定と `BFCompact 1`、運動量射影、実数・複素数・一般軌道の物理量測定、直接法 SR、第1ステップの Power-Lanczos |
 | Power-Lanczos の安定化推定 | 電子数固定の電子系と純スピン系で第1・第2ステップ。別演算子 `LsTrans` と `LsInterAll` は実数・電子数固定の第1ステップで使用可能 |
 | 実数 RBM | ホッピングと交換の受理判定に RBM 因子を反映。一般軌道では全 RBM、実数 RBM では Lanczos と更新経路 2 を拒否。10 サイトの GeneralRBM でエネルギー、Green 関数、SR 3 ステップと再開ファイルを比較 |
-| 再重み付け | 粒子数固定の通常計算で `reweight 1` に対応。実数・複素数ともに各配置の保存時に対数重みを記録する。[2 電子のサイト 0 二重占有と再重み付けのテスト](../test/integration/sample_weights.jl)。グランドカノニカル、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
+| 再重み付け | 粒子数固定およびグランドカノニカルの通常計算で `reweight 1` に対応。実数・複素数ともに各配置の保存時に対数重みを記録する。[2 電子のサイト 0 二重占有と再重み付けのテスト](../test/integration/sample_weights.jl)。グランドカノニカルの Lanczos、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
 | SpinJastrow | `SpinJastrow` と `InSpinJastrow` を読み、実数パラメータでスピン密度の積を指数に加える。SR と再開ファイルでは Jastrow の直後に置く。[テスト](../test/integration/spinjastrow.jl) |
 | Twist | `Lattice` と `Twist` を使った期待値測定。実部、虚部、絶対値、偏角を `zvo_twist_001.dat` などに出力する。[テスト](../test/integration/twist.jl) |
 | greenr2k | 一体相関、密度・スピン構造因子の Fourier 変換と標準誤差、FermiSurfer 向けデータの出力 |
@@ -106,11 +106,12 @@ Julia の物理量測定で別のディレクトリに出力した場合は `out
 `output_dir`、入力の `OutputDir`、一時ディレクトリの順。相対パスは Julia の作業ディレクトリ基準。
 入力例は [N 体演算子と更新重みのテスト](../test/integration/mvmc150.jl) にある。
 
-`NGrandCanonical=1` では `NExUpdatePath=0`、`NSplitSize=1`、`NSRCG=0`、
+`NGrandCanonical=1` では `NExUpdatePath=0`、`NSRCG=0`、
 複素変分パラメータを使用する。最適化と通常測定には `NLanczosMode=0` を指定する。局在スピン、RBM、OptTrans は対象外。
 `OrbitalAntiParallel` では `2Sz=0`、`OrbitalGeneral` では `2Sz=-1` を指定する。
 後者はスピン軌道の上三角をサイト・スピンの組で与える。全スピン射影は前者で
 `NSPGaussLeg>=2`、`0<=NSPStot<=Nsite/2` のときに利用できる。
+通常測定と直接法 SR は `NSplitSize>1` でグループごとに 1 本の連鎖を生成し、配置ごとの重みを合算して測定を分担する。
 初期粒子数の目安は `NGCInitNelec` で与える。`Ncond` は粒子数を拘束しない。
 最適化ではペア関数の倍率を保持し、射影前の成分が特異な場合も小行列の
 Pfaffian から勾配を求める。Julia は `zvo_gc.dat`（平均粒子数、二乗平均、分散）

@@ -101,7 +101,9 @@ function gc_opt_step!(
     d = cache.data
     p = d.modpara
     labels = burn === nothing ? zeros(Int, 2p.nsite) : burn[2]
-    if burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
+    if ctx.rank1 != 0
+        mask, logold = zero(K), 0.0
+    elseif burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
         mask, logold = gc_start(cache, rng, labels)
     else
         mask = burn[1]
@@ -109,7 +111,9 @@ function gc_opt_step!(
         logold = log(abs(psi))+proj
     end
     visits = Dict{K,Float64}()
-    mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step)
+    if ctx.rank1 == 0
+        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step)
+    end
     clear_phys_quantity!(state)
     orbital, sign =
         cache.anti ? build_orbital_idx_sgn_matrices(d) :
@@ -120,7 +124,7 @@ function gc_opt_step!(
     sr = state.sr_opt
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
-    for (config, w) in visits
+    for (config, w) in local_visits(visits, ctx)
         amplitude = gc_amplitude!(cache, config)
         energy = gc_local_energy(cache, config, amplitude)
         gc_accumulate_energy!(state, config, p.nsite, w, number, energy)

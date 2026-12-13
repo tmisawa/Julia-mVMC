@@ -8,7 +8,6 @@ function validate_grand_canonical(data)
     p.nsrcg == 0 &&
     (p.lanczos_mode == 0 || (p.stabilized_lanczos && p.lanczos_mode==1)) &&
     p.nsp_gauss_leg >= 1 &&
-    p.nsplit_size == 1 &&
     !has_rbm_terms(data) &&
     isempty(data.opt_trans) &&
     data.update_weights === nothing ||
@@ -473,6 +472,15 @@ function grand_canonical_phys!(data, state, rng, ctx, dir, callback)
     )
 end
 
+# One chain per comm1. Assign each distinct mask and its entire accumulated
+# weight to one rank, including when the group is larger than the histogram.
+function local_visits(visits::Dict{K,Float64}, ctx) where {K}
+    ctx.size1 == 1 && return visits
+    pairs = MPI.bcast(collect(visits), 0, ctx.comm1)::Vector{Pair{K,Float64}}
+    lo, hi = split_loop(length(pairs), ctx.rank1, ctx.size1)
+    return @view pairs[lo+1:hi]
+end
+
 function gc_measure_bins!(
     cache::GrandCanonicalCache{K},
     state,
@@ -484,15 +492,17 @@ function gc_measure_bins!(
     d = cache.data
     p = d.modpara
     labels = zeros(Int, 2p.nsite)
-    mask, logold = gc_start(cache, rng, labels)
+    mask, logold = ctx.rank1 == 0 ? gc_start(cache, rng, labels) : (zero(K), 0.0)
     visits = Dict{K,Float64}()
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
-        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
+        if ctx.rank1 == 0
+            mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
+        end
         number = zeros(2)
         anomalous = zeros(ComplexF64, length(d.anomalous_g))
-        for (config, weight) in visits
+        for (config, weight) in local_visits(visits, ctx)
             gc_measure!(cache, config, weight, state, number, anomalous)
         end
         weight_average_we!(ctx, state)
