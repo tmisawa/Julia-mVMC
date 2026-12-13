@@ -7,8 +7,6 @@ function validate_backflow(data)
     p.nsp_gauss_leg==1 &&
     p.nlocspin==0 &&
     p.nex_update_path in (0, 1) &&
-    p.nsrcg==0 &&
-    p.nsplit_size==1 &&
     p.lanczos_mode in (0, 1) &&
     p.lanczos_step == 1 &&
     p.lanczos_guide_eps==0 &&
@@ -20,7 +18,7 @@ function validate_backflow(data)
         )
     ) &&
     !has_rbm_terms(data) &&
-    isempty(data.opt_trans) &&
+    (isempty(data.opt_trans) || (data.i_flg_orbital_general != 0 && length(data.opt_trans) == 1)) &&
     data.update_weights===nothing ||
         throw(ArgumentError("Unsupported BackFlow combination. Use run_mvmc_150"))
     if !isempty(data.nbody_g) || !isempty(data.nbody_inter_all)
@@ -73,7 +71,7 @@ function BackflowBasis(data)
             v[term.idx+1]=term.value
         end
     end
-    trans, _, phase=build_qp_trans_matrices(data)
+    trans, phase = canonical_translations(data)
     m=(isqrt(1+8length(data.bf_params))-1)÷2
     channels=zeros(Int, m, m)
     k=0

@@ -64,6 +64,7 @@ struct GrandCanonicalCache{K,B}
     anti::Bool
     triplet::Bool
     amplitudes::Dict{K,Tuple{ComplexF64,Float64}}
+    envelopes::Dict{K,Float64}
     config::LanczosElectronConfig
     matrix::Matrix{ComplexF64}
     pivots::Vector{Int}
@@ -89,6 +90,7 @@ function GrandCanonicalCache(::Type{K}, data, state) where {K}
         data.i_flg_orbital_general == 0,
         triplet,
         Dict{K,Tuple{ComplexF64,Float64}}(),
+        Dict{K,Float64}(),
         cfg,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
@@ -135,6 +137,7 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     matrix = view(cache.matrix, 1:n, 1:n)
     weights = data.qp_weights.qp_full_weight
     amplitude = zero(ComplexF64)
+    envelope = 0.0
     for q in eachindex(weights)
         offset = (q-1)*(2sites)^2
         for j = 1:n, i = 1:n
@@ -143,12 +146,18 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
         if n == 0
             amplitude += weights[q]
         elseif _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix)
-            amplitude += weights[q]*utu2pfa(n, matrix, n, cache.pivots)
+            term = weights[q]*utu2pfa(n, matrix, n, cache.pivots)
+            amplitude += term
+            data.modpara.lanczos_guide_eps > 0 && (envelope += abs(term))
         end
     end
     isfinite(amplitude) && isfinite(projection) ||
         error("Nonfinite grand canonical amplitude")
-    length(cache.amplitudes) >= 65536 && empty!(cache.amplitudes)
+    if length(cache.amplitudes) >= 65536
+        empty!(cache.amplitudes)
+        empty!(cache.envelopes)
+    end
+    data.modpara.lanczos_guide_eps > 0 && (cache.envelopes[mask] = envelope)
     return cache.amplitudes[mask] = (amplitude, projection)
 end
 

@@ -60,6 +60,21 @@ function gc_gradient!(o, cache, mask, psi, orbital, sign, trans, phase, weights,
         ss = weights.spgl_sin_sin[beta+1]
         factor = weights.qp_full_weight[q]/psi
         pf = gc_inverse_component!(cache, cfg.ele_idx, n, q, L, work, vt)
+        if !isempty(d.opt_trans)
+            opt, fixed = divrem(q-1, length(weights.qp_fix_weight))
+            component = pf
+            if component === nothing
+                # Expand the first row when the inverse was unavailable.
+                component = zero(ComplexF64)
+                offset = (q-1)*(2L)^2 + 2L*cfg.ele_idx[1]
+                for j in 2:n
+                    component += cache.slater[offset+cfg.ele_idx[j]+1] *
+                        gc_cofactor!(cache, cfg.ele_idx, n, 1, j, q, L)
+                end
+            end
+            k = length(o) - 2length(d.opt_trans) + 2opt + 1
+            o[k] += weights.qp_fix_weight[fixed+1]*component/psi
+        end
         for j = 2:n, i = 1:(j-1)
             s, x = divrem(cfg.ele_idx[i], L)
             r, y = divrem(cfg.ele_idx[j], L)

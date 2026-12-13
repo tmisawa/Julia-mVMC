@@ -17,7 +17,7 @@ function validate_lanczos2(data)
         p.nsite == p.nlocspin == 2p.nelec &&
         p.two_sz == 0 &&
         isempty(data.transfer_terms) &&
-        get_n_qp_full(data) == 1 || throw(
+        (p.lanczos_step == 1 || get_n_qp_full(data) == 1) || throw(
             ArgumentError("Lanczos2 Exchange requires pure spins, 2Sz=0 and NQPFull=1"),
         )
     elseif !isempty(data.exchange_terms)

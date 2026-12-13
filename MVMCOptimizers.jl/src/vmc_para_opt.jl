@@ -173,7 +173,8 @@ function vmc_para_opt!(
     grand_canonical = data.modpara.grand_canonical
     gc_burn = nothing
     histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
-    n_vmc_sample = histogram_sampling ? 1 : data.modpara.nvmc_sample
+    # SR-CG uses one derivative column per sample, even for repeated masks.
+    n_vmc_sample = histogram_sampling && n_sr_cg == 0 ? 1 : data.modpara.nvmc_sample
 
     state = VMCOptimizationState(
         n_site,
@@ -237,7 +238,7 @@ function vmc_para_opt!(
             cache = GrandCanonicalCache(K, data, state)
             gc_burn = grand_canonical ?
                 gc_opt_step!(cache, state, rng, ctx, step, gc_burn, output_dir) :
-                canonical_opt_step!(cache, state, rng, step, gc_burn)
+                canonical_opt_step!(cache, state, rng, ctx, step, gc_burn)
         elseif !all_complex  # real
             # Convert to real arrays if needed ([69] MAll: real/complex copy)
             if !isempty(state.slater_matrix.slater_elm_real)
