@@ -57,6 +57,26 @@ end
     @test (canonical.data.nsp_gauss_leg, canonical.data.nsp_stot) == (4, 1)
 end
 
+@testset "C 1.5 optimization step contract" begin
+    parse_options = MVMCExpertModeParsers.parse_modpara_content
+    for (step, sample) in ((0, 1), (-1, 1), (10, 0), (10, -1), (10, 11))
+        result = parse_options(
+            "NVMCCalMode 0\nNSROptItrStep $step\nNSROptItrSmp $sample",
+        )
+        @test !result.success
+    end
+    @test parse_options(
+        "NVMCCalMode 0\nNSROptItrStep 10\nNSROptItrSmp 10",
+    ).success
+    @test parse_options(
+        "NVMCCalMode 0\nNSROptItrStep 10\nNSROptItrSmp 1",
+    ).success
+    # readdef.c applies these checks only when NVMCCalMode=0.
+    @test parse_options(
+        "NVMCCalMode 1\nNSROptItrStep 0\nNSROptItrSmp 0",
+    ).success
+end
+
 @testset "C 1.5 ModPara and electron counts" begin
     parse_options = MVMCExpertModeParsers.parse_modpara_content
     for row in ("NMPTrans 0", "NMPTrans -2147483648", "NMPTrans 2147483648",

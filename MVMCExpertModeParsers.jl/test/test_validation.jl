@@ -25,6 +25,33 @@ using MVMCExpertModeParsers: validate_orbital_terms, validate_expert_mode_data
     @test any(contains(e, "NSite must be positive") for e in result.errors)
     @test any(contains(e, "NElec must be non-negative") for e in result.errors)
     @test any(contains(e, "NLocSpin must be non-negative") for e in result.errors)
+
+    # C 1.5 readdef.c:1708-1726: the averaging window cannot exceed the run.
+    bad_window = ModParaParameters(
+        nsite = 4,
+        vmc_calc_mode = 0,
+        nsr_opt_itr_step = 10,
+        nsr_opt_itr_smp = 11,
+    )
+    result = validate_modpara_params(bad_window)
+    @test !result.is_valid
+    @test any(contains(e, "NSROptItrSmp must satisfy") for e in result.errors)
+    @test validate_modpara_params(
+        ModParaParameters(
+            nsite = 4,
+            vmc_calc_mode = 0,
+            nsr_opt_itr_step = 10,
+            nsr_opt_itr_smp = 10,
+        ),
+    ).is_valid
+    @test validate_modpara_params(
+        ModParaParameters(
+            nsite = 4,
+            vmc_calc_mode = 1,
+            nsr_opt_itr_step = 10,
+            nsr_opt_itr_smp = 11,
+        ),
+    ).is_valid
 end
 
 @testset "Transfer Terms Validation" begin
