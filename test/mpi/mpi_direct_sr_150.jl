@@ -4,6 +4,41 @@
 using MPI
 using MVMCOptimizers
 using Test
+using Random
+using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
+
+struct InitialSites <: AbstractRNG
+    draws::Vector{UInt32}
+end
+Random.rand(rng::InitialSites, ::Type{UInt32}) = popfirst!(rng.draws)
+
+# Two projections and four ranks. Only rank 1 sees the singular first
+# proposal. Both empty ranks must redraw too, without touching a QP plane.
+function check_initial_vote(rank)
+    M = MVMCOptimizers
+    ctx = M.build_parallel_context(4)
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite=2, nelec=1, nsplit_size=4)
+    for check_only in (false, true)
+        state = M.VMCOptimizationState(2, 1, 0, 0, 2, 1, !check_only, false)
+        sm = state.slater_matrix
+        for (q, a) in enumerate((1, 0))
+            A = ComplexF64[0 0 a 0; 0 0 0 2; -a 0 0 0; 0 -2 0 0]
+            sm.slater_elm[(q-1)*16+1:q*16] .= vec(transpose(A))
+        end
+        fill!(sm.pf_m, 17)
+        idx = zeros(Int, 2)
+        # The real sampler also exercises a valid final (100th) attempt.
+        rejected = check_only ? 99 : 1
+        rng = InitialSites([zeros(UInt32, 2rejected); UInt32[1, 1]])
+        status = M.make_initial_sample!(idx, zeros(Int, 4), zeros(Int, 4), Int[],
+                                       data, state, rng; check_only, ctx)
+        @test status == 0
+        @test idx == [1, 1]
+        @test isempty(rng.draws)
+        @test findall(!=(17), sm.pf_m) == (check_only || rank >= 2 ? Int[] : [rank+1])
+    end
+end
 
 function compare_split_sr(model, mode, samples, rank)
     mktempdir() do dir
@@ -277,6 +312,9 @@ MPI.Init()
 try
     rank = MPI.Comm_rank(MPI.COMM_WORLD)
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
+    @testset "Collective initial sample validation" begin
+        check_initial_vote(rank)
+    end
     @testset "Projected split SR" begin
         compare_projected_sr(rank)
     end
