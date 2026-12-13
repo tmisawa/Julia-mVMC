@@ -119,7 +119,7 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     bf_files = Dict{String,String}()
     spin_file = nothing
     gc_anti = false
-    gc_orbitals = nothing
+    gc_orbital_path = nothing
     for (name, file_path) in file_list
         key = lowercase(name)
         if key in ("bf","bfrange")
@@ -136,8 +136,8 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         file_type = name
         full_path = joinpath(base_dir, file_path)
         if gc_anti && file_type in ("Orbital", "OrbitalAntiParallel")
-            isnothing(gc_orbitals) || error("Duplicate GC anti-parallel orbital definitions")
-            gc_orbitals = read_gc_antiparallel!(data, full_path)
+            isnothing(gc_orbital_path) || error("Duplicate GC anti-parallel orbital definitions")
+            gc_orbital_path = full_path
             continue
         end
         if file_type == "SpinJastrow"
@@ -181,11 +181,17 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         read_backflow(bf_files["bfrange"],bf_files["bf"],data)
     # Apply flags after resolving all projection-family offsets.
     isnothing(spin_file) || read_spinjastrow!(data, spin_file)
+    # C rejects incompatible spin projection before reading the pair block.
+    if data.modpara.grand_canonical && data.modpara.nsp_gauss_leg > 1 &&
+       !isempty(data.spinjastrow_params)
+        error("GC spin projection does not support SpinJastrow")
+    end
     set_dh_opt_flags!(data)
     apply_rbm_opt_flags_from_files!(data, file_list, base_dir)
-    if isnothing(gc_orbitals)
+    if isnothing(gc_orbital_path)
         apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
     else
+        gc_orbitals = read_gc_antiparallel!(data, gc_orbital_path)
         set_orbital_opt_flags!(data, gc_orbitals.flags; orbital_complex=gc_orbitals.is_complex)
     end
     set_opt_trans_opt_flags!(data)
@@ -202,8 +208,6 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
 
     if data.modpara.grand_canonical
         p = data.modpara
-        p.nsp_gauss_leg > 1 && !isempty(data.spinjastrow_params) &&
-            error("GC spin projection does not support SpinJastrow")
         -1 <= p.gc_init_nelec <= 2p.nsite || error("NGCInitNelec outside physical range")
         p.nlocspin == 0 && p.nex_update_path == 0 && p.nsrcg == 0 ||
             error("Grand canonical sampling requires itinerant electrons, NExUpdatePath=0 and direct SR")
