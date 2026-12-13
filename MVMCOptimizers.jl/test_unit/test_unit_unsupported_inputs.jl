@@ -224,6 +224,43 @@ end
     end
 end
 
+@testset "unit/unsupported_inputs: optimization step contract (C 1.5)" begin
+    @testset "programmatic ModPara cannot bypass the parser" begin
+        for (step, sample, label) in (
+            (0, 1, "NSROptItrStep must be positive"),
+            (-1, 1, "NSROptItrStep must be positive"),
+            (10, 0, "NSROptItrSmp must satisfy"),
+            (10, 11, "NSROptItrSmp must satisfy"),
+        )
+            modpara = ModParaParameters(
+                vmc_calc_mode = 0,
+                nsr_opt_itr_step = step,
+                nsr_opt_itr_smp = sample,
+            )
+            threw, msg = capture_error_message(
+                () -> MVMCOptimizers.validate_supported_modpara(modpara),
+            )
+            @test threw
+            @test occursin(label, msg)
+        end
+        for (step, sample) in ((10, 1), (10, 10))
+            modpara = ModParaParameters(
+                vmc_calc_mode = 0,
+                nsr_opt_itr_step = step,
+                nsr_opt_itr_smp = sample,
+            )
+            @test MVMCOptimizers.validate_supported_modpara(modpara) === nothing
+        end
+        # C readdef.c only applies the contract to optimization.
+        modpara = ModParaParameters(
+            vmc_calc_mode = 1,
+            nsr_opt_itr_step = 0,
+            nsr_opt_itr_smp = 0,
+        )
+        @test MVMCOptimizers.validate_supported_modpara(modpara) === nothing
+    end
+end
+
 @testset "unit/unsupported_inputs: SR-CG option contract (C 1.4.0)" begin
     @testset "direct, CG and DiagScale CG solvers are accepted" begin
         for modpara in (

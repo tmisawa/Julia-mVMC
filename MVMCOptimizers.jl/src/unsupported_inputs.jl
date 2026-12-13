@@ -56,6 +56,20 @@ function validate_supported_modpara(modpara::ModParaParameters)
     if modpara.lanczos_step == 2 && (modpara.vmc_calc_mode != 1 || modpara.lanczos_mode != 1)
         throw(ArgumentError("NLanczosStep=2 requires NVMCCalMode=1 and NLanczosMode=1"))
     end
+    # C 1.5 readdef.c:1708-1726 applies this contract only to optimization.
+    # Keep the same guard at the runtime entry points so programmatic
+    # ExpertModeData cannot bypass the parser.
+    if modpara.vmc_calc_mode == 0
+        modpara.nsr_opt_itr_step >= 1 ||
+            throw(ArgumentError("NSROptItrStep must be positive when NVMCCalMode=0"))
+        1 <= modpara.nsr_opt_itr_smp <= modpara.nsr_opt_itr_step ||
+            throw(
+                ArgumentError(
+                    "NSROptItrSmp must satisfy 1 <= NSROptItrSmp <= NSROptItrStep " *
+                    "when NVMCCalMode=0",
+                ),
+            )
+    end
     if modpara.lanczos_mode < 0 || modpara.lanczos_mode > 2
         error(
             "NLanczosMode must be 0, 1, or 2; got NLanczosMode = " *

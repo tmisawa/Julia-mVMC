@@ -128,6 +128,20 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
        (params.vmc_calc_mode != 1 || params.lanczos_mode != 1 || params.lanczos_step != 1)
         push!(context.errors, "DLanczosGuideEps requires PhysCal, NLanczosMode=1 and NLanczosStep=1")
     end
+    # C 1.5 readdef.c:1708-1726 rejects these only for optimization. A
+    # negative step count or an averaging window larger than the run would
+    # otherwise reach the sampler as a no-op or a zero-padded average.
+    if params.vmc_calc_mode == 0
+        params.nsr_opt_itr_step >= 1 ||
+            push!(context.errors, "NSROptItrStep must be positive when NVMCCalMode=0")
+        if params.nsr_opt_itr_step >= 1
+            (1 <= params.nsr_opt_itr_smp <= params.nsr_opt_itr_step) ||
+                push!(
+                    context.errors,
+                    "NSROptItrSmp must satisfy 1 <= NSROptItrSmp <= NSROptItrStep when NVMCCalMode=0",
+                )
+        end
+    end
     success = length(context.errors) == 0
     success && normalize_sr_cg_modpara!(params)
     return ParseResult{ModParaParameters}(
