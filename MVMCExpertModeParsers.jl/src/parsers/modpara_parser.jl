@@ -28,6 +28,9 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
     params = ModParaParameters()
 
     lines = split(content, '\n')
+    # NGrandCanonical may follow the spin inputs. Keep the last definition
+    # of each field until the required numeric format is known.
+    spin_inputs = Dict{String,Tuple{Int,String,String}}()
 
     for (line_num, line) in enumerate(lines)
         context.line_number = line_num
@@ -66,6 +69,10 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
             param_value = tokens[2]
         end
 
+        if key in ("nspgaussleg", "nspstot", "2sz")
+            spin_inputs[key] = (line_num, line, param_value)
+            continue
+        end
         try
             parse_modpara_parameter!(params, param_name, param_value, context)
         catch e
@@ -76,6 +83,34 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
         end
     end
 
+    for (key, (line_num, line, value)) in spin_inputs
+        try
+            if params.grand_canonical
+                occursin(r"^\s*\S+\s+[+-]?[0-9]+\s*$", line) ||
+                    error("expected one decimal integer")
+            elseif key != "2sz"
+                # C StoreModParaInt retains the legacy cast in canonical mode.
+                number = parse(Float64, value)
+                typemin(Cint) <= number <= typemax(Cint) || error("outside C int range")
+                value = string(trunc(Cint, number))
+            end
+            parse_modpara_parameter!(params, key, value, context)
+        catch e
+            push!(context.errors, "Line $line_num: Error parsing parameter '$key': $e")
+        end
+    end
+    if params.nsite > typemax(Cint) ÷ 2 || params.nelec > typemax(Cint) ÷ 2
+        push!(context.errors, "2*Nsite and 2*Ne must fit in a C int")
+    end
+    if params.grand_canonical
+        # GCProjectionWorkspaceFitsInt checks 2GR + 5G before allocation.
+        r = abs(Int64(params.nmp_trans))
+        if params.nsp_gauss_leg <= 0
+            push!(context.errors, "GC NSPGaussLeg must be positive")
+        elseif r > 0 && params.nsp_gauss_leg > typemax(Cint) ÷ (2r + 5)
+            push!(context.errors, "GC NSPGaussLeg workspace exceeds int range")
+        end
+    end
     # C appends a slash, the head, up to 64 suffix bytes and a terminating NUL.
     dir = isempty(params.output_dir) ? "output" : params.output_dir
     if ncodeunits(dir) + 1 + max(ncodeunits(params.c_data_file_head),

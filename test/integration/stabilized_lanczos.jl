@@ -49,11 +49,19 @@ isdefined(@__MODULE__, :prepare_lanczos2) || include("lanczos2_inputs.jl")
 end
 
 @testset "Grand canonical first-step Power-Lanczos" begin
-    for name in ("FirstLanczos", "FiniteSpin", "APBC")
+    for (name, inactive_spin) in (("FirstLanczos", false), ("FirstLanczos", true),
+                                 ("FiniteSpin", false), ("APBC", false))
         mktempdir() do dir
             ref=joinpath(@__DIR__, "reference", "mvmc150", "gc", "PL$name")
             input=joinpath(dir, "inputs")
             cp(joinpath(ref, "inputs"), input)
+            if inactive_spin
+                params = joinpath(input, "modpara.def")
+                text = read(params, String)
+                @test occursin(r"NSPGaussLeg +1\b", text)
+                @test occursin(r"NSPStot +0\b", text)
+                write(params, replace(text, r"NSPStot +0" => "NSPStot 1"))
+            end
             list=joinpath(input, "namelist.def")
             opt_para=joinpath(input, "initial.def")
             output_dir=joinpath(dir, "native")
