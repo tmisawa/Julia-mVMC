@@ -14,6 +14,7 @@ function build_options(args)
     # A filtered build must start from a fresh base. Let the requested
     # packages load their dependencies instead of forcing the entire graph.
     return (sysimage_path=abspath(destination),
+            script=VERSION < v"1.12" ? joinpath(@__DIR__, "io_111.jl") : nothing,
             precompile_execution_file=joinpath(@__DIR__, workload),
             sysimage_build_args=compact ? `--strip-metadata` : ``,
             incremental=!filtered, filter_stdlibs=filtered,
