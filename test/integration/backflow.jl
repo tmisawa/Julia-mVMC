@@ -253,13 +253,14 @@ end
     mktempdir() do dir
         (; input, list, initial, mode) = prepare_backflow(dir, "real", 0)
         params = joinpath(input, "modpara.def")
-        write(params, replace(read(params, String), r"NSRCG +0" => "NSRCG 1"),
-              "\nNSROptCGMaxIter 1000\nDSROptCGTol 0.0000001\n")
+        write(params, replace(read(params, String), r"NSRCG +0" => "NSRCG 1",
+                              r"DSROptStaDel +[0-9.]+" => "DSROptStaDel 0.5"),
+              "\nNSROptCGMaxIter 4000\nDSROptCGTol 1e-10\n")
         output_dir = joinpath(dir, "native")
         result = run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
         @test result.status == 0
         energies = [parse(Float64, first(split(row))) for row in readlines(joinpath(output_dir, "zvo_out.dat"))]
         # Iterative SR stops at a residual threshold and can differ in iteration count.
-        @test energies ≈ [-2.976513665654313, -3.087579104122313, -3.24073724756052] atol=2e-6 rtol=0
+        @test energies ≈ [-2.976513665654313, -3.087577562058266, -3.240738409341258] atol=1e-7 rtol=0
     end
 end
