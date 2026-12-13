@@ -205,6 +205,12 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     # Standalone file fragments can be parsed without a ModPara record.
     if any(pair -> first(pair) == "ModPara", file_list)
         p = data.modpara
+        # Like readdef.c, check the complete OptFlag array, including orbitals
+        # and correlation factors. The BackFlow coefficients alone may be fixed.
+        if p.vmc_calc_mode == 0 && data.i_flg_orbital_general != 0 &&
+           !isempty(data.bf_params) && !any(data.optimization_flags)
+            error("BackFlow FSZ optimization requires at least one optimized variational parameter")
+        end
         if !p.grand_canonical
             p.nelec > 0 || error("Ne must be positive when NGrandCanonical=0")
             0 <= 2p.nelec - p.nlocspin <= 2*(p.nsite - p.nlocspin) ||

@@ -4,6 +4,43 @@ using MVMCExpertModeParsers
 
 include("backflow_inputs.jl")
 
+@testset "General-orbital BackFlow optimization flags" begin
+    for cal in (0, 1)
+        mktempdir() do dir
+            (; input, list, initial) = prepare_backflow(dir, "fsz", cal)
+            # Use a single OrbitalGeneral block to control both spin sectors.
+            write(list, replace(read(list, String),
+                r"(?m)^ +Orbital(Parallel)? +.*$" => "",
+                "# OrbitalGeneral" => "OrbitalGeneral"))
+            files = ("gutzwilleridx.def", "jastrowidx.def", "orbitalidxgen.def", "bf.def")
+            for file in files
+                path = joinpath(input, file)
+                write(path, replace(read(path, String),
+                    r"(?m)^([ \t]*\d+[ \t]+)1[ \t]*$" => s"\g<1>0"))
+            end
+            parse_input() = MVMCExpertModeParsers.parse_expert_mode_files(list)
+            external = haskey(ENV, "MVMC_150_BIN")
+            if cal == 1
+                @test !any(parse_input().optimization_flags)
+                external && run_mvmc_150(list; opt_para=initial)
+            else
+                @test_throws "BackFlow FSZ optimization requires" parse_input()
+                if external
+                    @test_throws ProcessFailedException run_mvmc_150(list; opt_para=initial)
+                end
+                for file in ("bf.def", "orbitalidxgen.def")
+                    path = joinpath(input, file)
+                    fixed = read(path, String)
+                    write(path, replace(fixed, r"(?m)^([ \t]*9[ \t]+)0[ \t]*$" => s"\g<1>1"))
+                    @test count(parse_input().optimization_flags) == 2
+                    external && run_mvmc_150(list; opt_para=initial)
+                    write(path, fixed)
+                end
+            end
+        end
+    end
+end
+
 @testset "BackFlow signed bonds, compact groups and SR" begin
     for name in ("real", "cmp", "mom", "fsz", "fixed"), cal in (0, 1)
         mktempdir() do dir
