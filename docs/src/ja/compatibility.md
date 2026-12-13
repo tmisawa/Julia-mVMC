@@ -52,6 +52,9 @@ BackFlow は電子数固定の系で物理量測定、直接法 SR、第1ステ�
 反平行ペアリングで t-J と二重占有のみの系の更新経路 4〜6 を使用できます。
 電子数固定の安定化 Power-Lanczos は `NLanczosEstimatorMode=1` で実行します。第1ステップはグランドカノニカルと、実数系の別演算子にも対応します。GMP/MPFR による再計算は
 `MVMC_150_BIN` に外部の C 版 1.5.0 を指定して `run_mvmc_150` で実行できます。
+Standard モードは native 実装ではありません。`tool/vmc.jl -s` は C 版 mVMC の
+`vmcdry.out` を呼ぶため、Standard モードの入力生成には別途ビルドした C 版
+（または `MVMC_150_DRY_BIN`）が必要です。
 
 従来の回帰テストの基準は mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
 BLIS `a32257ee`, PFAPACK `ebaa11b7` は 1.3.0 と同じ pin) です。C-native fixture は

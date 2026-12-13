@@ -51,6 +51,9 @@ supported electron or pure spin models. Grand-canonical measurements and direct 
 optimization support complex general and antiparallel pairing. BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
 Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator. For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
 `MVMC_150_BIN` pointing to the external 1.5.0 executable.
+Standard mode is not implemented natively: `tool/vmc.jl -s` calls C mVMC's
+`vmcdry.out`, so a separate C mVMC build (or `MVMC_150_DRY_BIN`) is required
+for Standard-mode input generation.
 
 The previous regression baseline is mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
 BLIS `a32257ee`, PFAPACK `ebaa11b7`, the same pins as 1.3.0). C-native fixtures

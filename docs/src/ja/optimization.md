@@ -31,6 +31,10 @@ result = run_para_opt_from_namelist(
 | `seed` | SFMT19937 seed override |
 | `initial_def` | `:auto`, `:none`, または明示的な `initial.def` path |
 
+`NVMCCalMode = 0` では C mVMC 1.5 の契約を parser と runtime entry point で
+検査します: `NSROptItrStep >= 1` かつ
+`1 <= NSROptItrSmp <= NSROptItrStep`。
+
 ## 検証済み model
 
 strict public integration gate では、最初の 10 SR step を committed C-mVMC
@@ -50,7 +54,7 @@ reference と比較します。
 
 MPI 並列実行で利用できる設定は次のとおりです。
 
-- `NQPFull = 1` の direct SR (`NSRCG = 0`) with `NSplitSize >= 1`;
+- direct SR (`NSRCG = 0`) with `NSplitSize >= 1`;
 - スピン保存系と一般軌道の直接法 SR では複数の OptTrans を含む射影成分も分割可能。
 - `NSplitSize = 1` の standard SR-CG (`NSRCG = 1`)。
 
@@ -64,6 +68,8 @@ Smoke gate では rank0-only output、comm0 reduction、direct-SR
 
 - `NSplitSize > 1` with SR-CG;
 - `RescaleSmat != 0` without `NSRCG = 1`, and SR-CG with `DSROptStepDt < 0` (C 1.4.0);
+- `NVMCCalMode = 0` で `NSROptItrStep < 1`、または `NSROptItrSmp` が
+  `[1, NSROptItrStep]` の外にある入力 (C 1.5);
 - 一般軌道ではスピン射影を適用できない。通常計算で `NSPGaussLeg > 1` を指定すると警告して 1 に補正する。
 
 未対応の stochastic / MPI semantics が C-compatible path に混ざることを避けるためです。

@@ -6,17 +6,19 @@ Julia-mVMC reads C-mVMC expert-mode `.def` files. The entry point is
 `namelist.def`, and paths listed there are resolved relative to the directory
 containing `namelist.def`.
 
-This page summarizes the Julia-mVMC v0.5.0 support status. For detailed input
-syntax and keyword definitions, see the C-mVMC manual:
+This page summarizes the current v0.5.0 support status, which includes partial
+C mVMC 1.5.0 compatibility. For detailed input syntax and keyword definitions,
+see the C-mVMC manual:
 [Input files for Expert mode](https://issp-center-dev.github.io/mVMC/docs/expert.html)
 and [Input files for Standard mode](https://issp-center-dev.github.io/mVMC/docs/standard.html).
 Julia-mVMC consumes expert-mode `.def` files directly; Standard-mode files can
-be converted with C-mVMC's `vmcdry.out` workflow when needed.
+be converted with C-mVMC's `vmcdry.out` workflow when needed. A native StdFace
+implementation is not included yet.
 
 ## Core files
 
-| File / keyword | Purpose | v0.5.0 status |
-|----------------|---------|---------------|
+| File / keyword | Purpose | Status |
+|----------------|---------|--------|
 | `namelist.def` | Lists all other input files | Supported |
 | `modpara.def` (`ModPara`) | system size, sampling, SR settings, RNG seed | Supported |
 | `locspn.def` (`LocSpin`) | local-spin site flags | Supported |
@@ -27,25 +29,37 @@ be converted with C-mVMC's `vmcdry.out` workflow when needed.
 | `exchange.def` (`Exchange`) | spin exchange | Supported |
 | `interall.def` (`InterAll`) | general four-fermion interaction | Supported with documented spin-metadata fallback |
 | `pairhop.def` / `pairhopp.def` (`PairHop`) | pair hopping | Supported for non-FSZ and FSZ paths |
+| `nbodyg.def` (`NBodyG`) | N-body correlation measurement | Supported; C 1.5 combination restrictions apply |
+| `nbodyinterall.def` (`NBodyInterAll`) | N-body interaction | Supported with complex variational parameters and `NLanczosMode = 0` |
+| `anomalousterm.def` (`AnomalousTerm`) | pair creation/annihilation Hamiltonian terms | Supported in grand-canonical runs |
+| `anomalousg.def` (`AnomalousG`) | anomalous correlation measurement | Supported in grand-canonical measurement |
+| `rangebf.def` (`BFRange`) and `bf.def` (`BF`) | BackFlow range and parameter groups | Supported on CPU, fixed particle number |
+| `lstrans.def` (`LsTrans`) and `lsinterall.def` (`LsInterAll`) | independent Lanczos operator | Supported for the stabilized first step |
+| `Lattice` + `Twist` | twist operator and boundary phases | Supported on CPU |
 
 ## Variational-parameter and projection files
 
-| File / keyword | Purpose | v0.5.0 status |
-|----------------|---------|---------------|
+| File / keyword | Purpose | Status |
+|----------------|---------|--------|
 | `gutzwilleridx.def` (`Gutzwiller`) | Gutzwiller correlator indexing | Supported |
 | `jastrowidx.def` (`Jastrow`) | Jastrow correlator indexing | Supported |
+| `spinjastrowidx.def` (`SpinJastrow`) | spin-density Jastrow correlator | Supported with real parameters |
 | `dh2.def`, `dh4.def` (`DH2`, `DH4`) | doublon-holon projection slices | Supported |
 | `orbitalidx.def` (`Orbital`) | Slater orbital indexing | Supported |
 | `orbitalidxgen.def` (`OrbitalGeneral`) | FSZ/generalized orbital indexing | Supported |
 | `orbitalidxpara.def` (`OrbitalParallel`) | parallel-orbital block | Supported |
+| `OrbitalAntiParallel` | anti-parallel pairing for grand-canonical runs | Supported |
 | `qptransidx.def` (`TransSym`) | quantum-number projection symmetry | Supported |
 | `opttrans.def` (`OptTrans`) | OptTrans mapping and weights | MPI splitting for direct SR, normal Green measurements and spin-conserving Lanczos |
+| `updateweight.def` (`InUpdateWeight`) | relative weights for `NExUpdatePath = 2` updates | Supported |
 | `initial.def` | initial variational parameters, including RBM triples | Auto-detected when present |
+| `ChargeRBM_*`, `SpinRBM_*`, `GeneralRBM_*` | RBM layers and hidden/visible couplings | Supported; real RBM is supported on CPU |
+| `InChargeRBM_*`, `InSpinRBM_*`, `InGeneralRBM_*` | RBM parameter overlays | Supported |
 
 ## Measurement files
 
-| File / keyword | Output | v0.5.0 status |
-|----------------|--------|---------------|
+| File / keyword | Output | Status |
+|----------------|--------|--------|
 | `greenone.def` (`OneBodyG`) | `zvo_cisajs_*.dat` | Supported |
 | `greentwo.def` (`TwoBodyG`) | `zvo_cisajscktalt_*.dat` | Supported |
 | `greentwoex.def` (`TwoBodyGEx`) | `zvo_cisajscktaltex_*.dat` | Supported for verified PhysCal paths |

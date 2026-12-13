@@ -2,8 +2,8 @@
 
 [English](../en/physics_calc.md)
 
-`VMCPhysCal` (`NVMCCalMode = 1`) は v0.5.0 の対応 path で C reference と検証済みです。
-file-based workflow では `run_phys_cal_from_namelist` を使います。
+`VMCPhysCal` (`NVMCCalMode = 1`) は現在の release の対応 path で C reference と
+検証済みです。file-based workflow では `run_phys_cal_from_namelist` を使います。
 
 ## Green functions
 
@@ -23,14 +23,20 @@ G_{\mathrm{ex}} =
 
 ## Full Lanczos PhysCal
 
-`NLanczosMode = 1/2` output は sz-conserved `NSplitSize = 1` PhysCal run で
-support されています。gate は次を比較します。
+`NLanczosMode = 1/2` output は sz-conserved PhysCal run で support されています。
+厳密な C-reference gate は `NSplitSize = 1` で次を比較します。
 
 - `zvo_ls_out_001.dat`;
 - `zvo_ls_qqqq_001.dat`;
 - `zvo_ls_cisajs_001.dat`;
 - `zvo_ls_cisajscktalt_001.dat`;
 - `TwoBodyGEx` がある場合の `zvo_ls_cisajscktaltex_001.dat`。
+
+スピン保存系の Lanczos は `NSplitSize > 1` と複数 OptTrans sector の分割にも
+対応します。`OrbitalGeneral` / FSZ では Lanczos は第1ステップのエネルギー測定
+のみ (`NLanczosMode = 1`, `NLanczosStep = 1`) で、対角項と Transfer の
+ハミルトニアンを使います。OptTrans、Twist、再重み付け、スピン射影との併用は
+できません。
 
 ## MPI PhysCal
 
@@ -43,6 +49,8 @@ support されています。gate は次を比較します。
 
 次の組み合わせには対応していません。
 
-- 一般軌道の Lanczos とスピン射影または OptTrans の併用。
+- 一般軌道の Lanczos における第2ステップ以降。
+- 一般軌道の Lanczos とスピン射影、OptTrans、Twist、再重み付け、
+  `PairHop` / `Exchange` / `InterAll` / N 体ハミルトニアン項の併用。
 
 未対応の組合せは、静かに output を出すのではなく error になります。
