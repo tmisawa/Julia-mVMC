@@ -20,9 +20,11 @@ mktempdir() do dir
             cli = MVMCOptimizers.ExpertCLI
             args = ["-e", "namelist.def"]
             mode == "phys" && push!(args, joinpath(source, "zqp_opt.dat"))
-            cli.run_job(cli.options(args), nothing)
+            iszero(cli.run_job(cli.options(args), nothing)) || error("Workload failed for $mode")
         end
     end
 end
-MPI.Barrier(MPI.COMM_WORLD)
-MPI.Finalize()
+if abspath(PROGRAM_FILE) == (@__FILE__)
+    MPI.Barrier(MPI.COMM_WORLD)
+    MPI.Finalize()
+end
