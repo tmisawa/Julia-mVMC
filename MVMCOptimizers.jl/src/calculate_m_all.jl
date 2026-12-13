@@ -15,6 +15,7 @@ using PfaPack: cimpl_utu2inv!, utu2pfa, utu2inv!
 using PfaPack: julia_zsktf2!, julia_dsktf2!, julia_zsktf2_turbo!
 using Base.Threads
 
+include("ordinary_pivot.jl")
 include("ordinary_real_factor.jl")
 include("ordinary_real_inverse.jl")
 include("ordinary_complex_inverse.jl")

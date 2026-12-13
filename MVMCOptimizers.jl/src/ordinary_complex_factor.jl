@@ -10,39 +10,14 @@ function _ordinary_zsktf2_c_order!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{<
     end
     info = 0
     @inbounds for k in n:-1:2
-        # IZAMAX uses abs(real)+abs(imag), with the first maximum retained.
-        kp = 1
-        pivot_score = abs(real(A[1,k])) + abs(imag(A[1,k]))
-        for i in 2:k-1
-            score = abs(real(A[i,k])) + abs(imag(A[i,k]))
-            if score > pivot_score
-                kp = i
-                pivot_score = score
-            end
-        end
+        kp, _ = _ordinary_pivot(A, k)
         zero_pivot = iszero(A[kp,k])
         kk = k - 1
         if zero_pivot
             info == 0 && (info = kk)
             kp = kk
         end
-        if kp != kk
-            for i in 1:kp-1
-                A[i,kk], A[i,kp] = A[i,kp], A[i,kk]
-            end
-            for i in kp+1:kk-1
-                A[i,kk], A[kp,i] = A[kp,i], A[i,kk]
-            end
-            for j in k:n
-                A[kk,j], A[kp,j] = A[kp,j], A[kk,j]
-            end
-            for i in kp:kk-1
-                A[i,kk] = (-1.0+0.0im) * A[i,kk]
-            end
-            for j in kp+1:kk-1
-                A[kp,j] = (-1.0+0.0im) * A[kp,j]
-            end
-        end
+        kp == kk || _swap_skew_pivot!(A, kp, kk, k, n)
         if !zero_pivot
             # The received ZSKR2 alpha is GNU/LLVM C division, not inv(pivot).
             alpha = _ordinary_complex_divide(1.0+0.0im, A[kk,k])

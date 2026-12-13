@@ -16,37 +16,13 @@ function _ordinary_dsktf2_c_order!(A::AbstractMatrix{Float64}, ipiv::Vector{<:In
     end
     info = 0
     @inbounds for k in n:-1:2
-        kp = 1
-        colmax = abs(A[1, k])
-        for j in 2:k-1
-            candidate = abs(A[j, k])
-            if candidate > colmax
-                kp = j
-                colmax = candidate
-            end
-        end
+        kp, colmax = _ordinary_pivot(A, k)
         kk = k - 1
         if colmax == 0.0
             info == 0 && (info = kk)
             kp = kk
         end
-        if kp != kk
-            for j in 1:kp-1
-                A[j, kk], A[j, kp] = A[j, kp], A[j, kk]
-            end
-            for j in kp+1:kk-1
-                A[j, kk], A[kp, j] = A[kp, j], A[j, kk]
-            end
-            for j in k:n
-                A[kk, j], A[kp, j] = A[kp, j], A[kk, j]
-            end
-            for j in kp:kk-1
-                A[j, kk] = -A[j, kk]
-            end
-            for j in kp+1:kk-1
-                A[kp, j] = -A[kp, j]
-            end
-        end
+        kp == kk || _swap_skew_pivot!(A, kp, kk, k, n)
         if colmax != 0.0
             alpha = 1.0 / A[kk, k]
             # Update two adjacent columns per pass. They share every load of
