@@ -116,6 +116,7 @@ function gc_opt_step!(
     d = cache.data
     p = d.modpara
     labels = burn === nothing ? zeros(Int, 2p.nsite) : burn[2]
+    dump = gc_state_dump(ctx, cache, labels, burn === nothing ? zero(K) : burn[1], step)
     if ctx.rank1 != 0
         mask, logold = zero(K), 0.0
     elseif burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
@@ -127,8 +128,9 @@ function gc_opt_step!(
     end
     visits = Dict{K,Float64}()
     if ctx.rank1 == 0
-        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step)
+        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step, dump)
     end
+    dump === nothing || finish_gc_dump!(dump, ctx)
     clear_phys_quantity!(state)
     orbital, sign =
         cache.anti ? build_orbital_idx_sgn_matrices(d) :
@@ -166,4 +168,34 @@ function gc_opt_step!(
         output_gc(d, number, ComplexF64[], step, dir)
     end
     return mask, labels
+end
+
+# C vmcmain.c DumpGCSROpt reads the normalized first row and HO before
+# the solver modifies them. The first two entries are the constant operator.
+function dump_gc_sr(ctx, step, sr, n_proj, n_store)
+    gc_root_output(ctx, "MVMC_GC_SR_DUMP") do path
+        n_para = sr.sr_opt_size - 1
+        open(path, "a") do io
+            println(
+                io,
+                "STEP $step NPARA $n_para SROPTSIZE $(sr.sr_opt_size) NPROJ $n_proj STOREO $n_store",
+            )
+            energy = real(sr.sr_opt_ho[1])
+            for i = 3:(2 * sr.sr_opt_size)
+                o = sr.sr_opt_oo[i]
+                oh = sr.sr_opt_ho[i]
+                gradient = 2 * (real(oh) - energy * real(o))
+                @printf(
+                    io,
+                    "P %d %.17e %.17e %.17e %.17e %.17e\n",
+                    i - 3,
+                    real(o),
+                    imag(o),
+                    real(oh),
+                    imag(oh),
+                    gradient,
+                )
+            end
+        end
+    end
 end

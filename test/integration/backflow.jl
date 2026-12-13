@@ -264,3 +264,20 @@ end
         @test energies ≈ [-2.976513665654313, -3.087577562058266, -3.240738409341258] atol=1e-7 rtol=0
     end
 end
+
+@testset "BackFlow canonical sampler switch" begin
+    mktempdir() do dir
+        (; bf, list, initial, mode) = prepare_backflow(dir, "real", 1)
+        output_dir = joinpath(dir, "native")
+        measure() = run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+        withenv("MVMC_BF_FORCE_CANONICAL_NONFSZ" => "invalid") do
+            @test_throws "MVMC_BF_FORCE_CANONICAL_NONFSZ accepts only 0 or 1" measure()
+        end
+        withenv("MVMC_BF_FORCE_CANONICAL_NONFSZ" => "1") do
+            @test measure().status == 0
+            numbers(path) = parse.(Float64, split(read(path, String)))
+            @test numbers(joinpath(output_dir, "zvo_out_001.dat")) ≈
+                  numbers(joinpath(bf, "real1_out.dat")) atol=1e-9 rtol=0
+        end
+    end
+end

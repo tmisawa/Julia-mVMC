@@ -168,6 +168,11 @@ FSZ supports first-step energy measurements with transfer and diagonal terms.
 """
 function validate_supported_phys_cal_data(data::ExpertModeData)
     validate_real_coefficients(data)
+    # FSZ restrictions also apply to the specialized sector and BackFlow paths.
+    if data.i_flg_orbital_general != 0 && data.modpara.lanczos_mode > 0 &&
+       (data.modpara.nex_update_path != 0 || !isempty(data.opt_trans))
+        throw(ArgumentError("FSZ Lanczos requires NExUpdatePath=0 and no OptTrans"))
+    end
     isempty(data.bf_params) || return validate_backflow(data)
     data.modpara.nex_update_path in 4:6 && return validate_sector(data)
     data.modpara.grand_canonical && return validate_grand_canonical(data)

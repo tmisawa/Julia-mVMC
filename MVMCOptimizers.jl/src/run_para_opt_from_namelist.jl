@@ -135,6 +135,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # v0.4: MPI context は seed / init_parameter! より前に作る（spec §4.2, F3）。
     ctx = build_parallel_context(data.modpara.nsplit_size, _group)
+    data.modpara.grand_canonical && gc_input_audit(data, ctx)
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
 
     effective_nsteps = Int(nsteps)
@@ -212,6 +213,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # 7. Quantum projection weights (C's InitQPWeight, vmcmain.c:281).
     init_qp_weight!(data)
+    data.modpara.grand_canonical && gc_spin_qp_dump(data, ctx)
     ctimer_stop!(c_timer, 1)   # end [1] Initialization
 
     # Cap the optimisation length at nsteps so that test/example runs stay

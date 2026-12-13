@@ -207,3 +207,15 @@ function bf_gradient!(o, cache, mask, psi, gradient, work, vt)
         k==1 || (o[2*(np+k)+2]=im*val)
     end
 end
+
+# The native sampler builds the full Slater matrix on each cache miss.
+# The C fallback is therefore also the default path here.
+function backflow_sampler_path(data, ctx)
+    isempty(data.bf_params) && return
+    force = sampler_switch("MVMC_BF_FORCE_CANONICAL_NONFSZ", ctx) == 1
+    if is_output_rank(ctx) && data.i_flg_orbital_general == 0
+        reason = force ? "forced_canonical" : "full_rebuild"
+        ap = Int(data.modpara.nmp_trans < 0)
+        println("BackFlow non-FSZ path: canonical (reason=$reason, force_canonical=$(Int(force)), APFlag=$ap)")
+    end
+end

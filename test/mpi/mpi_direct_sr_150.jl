@@ -235,9 +235,15 @@ function compare_split_fsz_lanczos(rank, split_size, samples, energies)
         end
         write(para, text * "\nNLanczosSupportMode 1\n")
         output_dir = joinpath(dir, "native")
-        result = run_phys_cal_from_namelist(joinpath(input, "namelist.def");
-            mode=:fsz, opt_para=joinpath(input, "initial.def"), output_dir)
+        path = joinpath(dir, "samples.dat")
+        result = withenv("MVMC_LANCZOS_ORACLE_DUMP" => path) do
+            run_phys_cal_from_namelist(joinpath(input, "namelist.def");
+                mode=:fsz, opt_para=joinpath(input, "initial.def"), output_dir)
+        end
         @test result.status == 0
+        rows = readlines(path * ".rank" * lpad(string(rank), 4, '0'))
+        lo, hi = MVMCOptimizers.split_loop(samples, rank % split_size, split_size)
+        @test [parse(Int, split(row)[2]) for row in rows] == collect(lo:(hi-1))
         rank == 0 || return
         for (bin, expected) in enumerate(energies)
             suffix = lpad(string(bin), 3, '0') * ".dat"
@@ -268,12 +274,30 @@ function compare_split_gc(rank)
         write(para, text)
         phys = joinpath(dir, "phys")
         opt = joinpath(dir, "opt")
-        @test run_phys_cal_from_namelist(list; mode=:fsz, opt_para=initial, output_dir=phys).status == 0
+        audit, spin, samples, sr = (joinpath(dir, f) for f in ("audit", "spin", "samples", "sr"))
+        withenv("MVMC_GC_INPUT_AUDIT" => (rank == 0 ? audit : nothing),
+                "MVMC_GC_SPIN_QP_DUMP" => (rank == 0 ? spin : nothing),
+                "MVMC_GC_STATE_DUMP" => (rank == 1 ? nothing : samples),
+                "MVMC_GC_STATE_AMPLITUDE" => (rank == 2 ? "1" : "0")) do
+            @test run_phys_cal_from_namelist(list; mode=:fsz, opt_para=initial, output_dir=phys).status == 0
+        end
+        @test isfile(audit) == isfile(spin) == (rank == 0)
+        path = samples * ".rank$rank"
+        @test isfile(path) == (rank != 1)
+        if rank != 1
+            rows = readlines(path)
+            @test length(rows) == 1001
+            @test count(contains(" | LOGIP "), rows) == (rank == 2 ? 1000 : 0)
+        end
         write(para, replace(text, r"NVMCCalMode +1"=>"NVMCCalMode 0",
             r"NSROptItrStep +\d+"=>"NSROptItrStep 3", r"NSROptItrSmp +\d+"=>"NSROptItrSmp 1",
             r"DSROptStepDt +[^\n]+"=>"DSROptStepDt 0.002"))
-        @test run_para_opt_from_namelist(list; mode=:fsz, initial_def=initial, output_dir=opt, nsteps=3).status == 0
+        withenv("MVMC_GC_SR_DUMP" => (rank == 0 ? sr : nothing)) do
+            @test run_para_opt_from_namelist(list; mode=:fsz, initial_def=initial, output_dir=opt, nsteps=3).status == 0
+        end
+        @test isfile(sr) == (rank == 0)
         rank == 0 || return
+        @test count(startswith("STEP "), readlines(sr)) == 3
         numbers(path) = parse.(Float64, split(read(path, String)))
         for f in readdir(joinpath(root, "expected"))
             @test numbers(joinpath(phys, f)) ≈ numbers(joinpath(root, "expected", f)) atol=1e-9 rtol=0

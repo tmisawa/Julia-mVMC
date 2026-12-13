@@ -60,6 +60,7 @@ function vmc_phys_cal!(
     validate_supported_modpara(data.modpara)
     validate_supported_phys_cal_modpara(data.modpara)
     validate_supported_phys_cal_data(data)
+    backflow_sampler_path(data, ctx)
     # Factored Green support hook. Currently all supported PhysCal modes pass;
     # keep the call here so future unsupported combinations fail before RNG use.
     validate_factored_green_supported(data)
@@ -156,6 +157,7 @@ function vmc_phys_cal!(
     # Initialize quantum projection weights FIRST
     # C: InitQPWeight() is called in main() before VMCPhysCal()
     init_qp_weight!(data)
+    data.modpara.grand_canonical && gc_spin_qp_dump(data, ctx)
 
     # Update Slater matrix elements
     # C: UpdateSlaterElm_fcmp() is called at the start of VMCPhysCal()
@@ -277,6 +279,7 @@ function vmc_phys_cal!(
             vmc_main_cal_fsz!(data, state, timer, ctx)
         end
         ctimer_stop!(timer, 4)
+        data.modpara.lanczos_mode > 0 && dump_lanczos_oracle!(data, state, ctx, sampling)
         if sampling !== nothing
             finish_lanczos_sampling!(sampling, data, ctx, ismp, output_dir)
         end
