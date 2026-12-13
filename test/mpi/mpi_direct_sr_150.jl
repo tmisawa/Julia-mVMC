@@ -249,10 +249,37 @@ function compare_split_gc(rank)
     end
 end
 
+# A single projected chain on four ranks, compared with C 1.5.0.
+function compare_projected_sr(rank)
+    mktempdir() do dir
+        input = joinpath(dir, "input")
+        cp(joinpath(@__DIR__, "..", "integration", "reference", "hubbard_chain_real", "inputs"), input)
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String), r"Ncond +[0-9]+" => "Ncond 4",
+            r"NExUpdatePath +[0-9]+" => "NExUpdatePath 5",
+            r"NSplitSize +[0-9]+" => "NSplitSize 4",
+            r"NSROptItrStep +[0-9]+" => "NSROptItrStep 3",
+            r"NSROptItrSmp +[0-9]+" => "NSROptItrSmp 1"))
+        output_dir = joinpath(dir, "native")
+        result = run_para_opt_from_namelist(joinpath(input, "namelist.def"); mode=:real,
+            nsteps=3, initial_def=joinpath(input, "initial.def"), output_dir)
+        @test result.status == 0
+        if rank == 0
+            energies = [parse(Float64, first(split(row))) for row in readlines(joinpath(output_dir, "zvo_out.dat"))]
+            @test energies ≈ [0.16417273641724406, 0.08057614765743792, 0.03209239440616199] atol=1e-9 rtol=0
+            row = split(readlines(joinpath(output_dir, "zvo_time_001.dat"))[2])
+            @test row[5:7] == ["344", "316", "0"]
+        end
+    end
+end
+
 MPI.Init()
 try
     rank = MPI.Comm_rank(MPI.COMM_WORLD)
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
+    @testset "Projected split SR" begin
+        compare_projected_sr(rank)
+    end
     @testset "Grand canonical split and reweighting" begin
         compare_split_gc(rank)
     end

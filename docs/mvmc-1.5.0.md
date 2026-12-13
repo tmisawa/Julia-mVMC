@@ -11,7 +11,7 @@
 | `InUpdateWeight` | `NExUpdatePath=2` の Exchange、LocalSpinFlip、PairSpinFlip の相対重み。スピン反転は一般軌道で `2Sz=-1`、同時反転は全サイトに局在スピン 1/2 がある系に限定 |
 | 入出力と検査 | 演算子の行数・列数・添字・有限値、サンプル数、近藤系の総粒子数の偶奇を検査。`OutputDir` に対応。再開用の三つ組に虚部を保持。複素 Gutzwiller・Jastrow、実数波動関数での複素 Trans・InterAll を拒否。複素局所エネルギーを使う一般軌道 BackFlow の `NLanczosMode=0` は例外 |
 | 近藤系の初期状態 | 残りの電子を置けないスピン配置を再抽選し、100 回失敗したら配置可能な範囲から局在スピン数を選ぶ |
-| t-J と二重占有のみの系 | 反平行ペアリングで `NExUpdatePath=4,5,6` の物理量測定と直接法 SR。電子数は経路 4 でサイト数未満、5 でサイト数以下。6 はペア数が 1 以上サイト数未満。第1ステップの Lanczos 測定にも対応。一般軌道、RBM、局在スピン、分割は対象外 |
+| t-J と二重占有のみの系 | 反平行ペアリングで `NExUpdatePath=4,5,6`、一般軌道で `4,5` の物理量測定と SR。電子数は経路 4 でサイト数未満、5 でサイト数以下。6 はペア数が 1 以上サイト数未満。反平行ペアリングでは第1ステップの Lanczos 測定、Green 関数、実数のガイドにも対応。通常測定と直接法 SR では MPI 分割が可能。RBM、局在スピンは対象外 |
 | 全行列の歪対称分解（[上流 #188](https://github.com/issp-center-dev/mVMC/issues/188)） | 正の `INFO` が返っても、Pfaffian に必要な全ピボットが有限かつ非ゼロなら計算を継続する。逆行列を求める経路では、復旧時にその全要素が有限であることも確認する。[回帰テスト](../MVMCOptimizers.jl/test_unit/test_unit_full_skew.jl) |
 | OptTrans の MPI 分割 | スピン保存系と一般軌道の直接法 SR・通常測定、スピン保存系の Lanczos で複数の OptTrans を分割できる。一般軌道では第 2 の並進以降も軌道微分に含める。実数・複素数の最適化から再開後の測定までを 4 ランクで検証 |
 | 一般軌道の MPI 分割 | 第 1 ステップの Lanczos ではグループごとに 1 本の連鎖を生成し、サンプルを分担してエネルギーとモーメントを計算する。対角項と Transfer に対応。OptTrans、RBM、Twist、再重み付けは併用不可 |
@@ -59,6 +59,9 @@ MPI.jl と同じ MPI の `mpiexec` を使う。最後の例では空白区切り
 Standard モードは `julia --project=. tool/vmc.jl -s StdFace.def` で実行できる。
 入力生成に上流 1.5.0 の `vmcdry.out` を使い、生成後の求解は Julia が行う。
 実行ファイルは PATH または `MVMC_150_DRY_BIN` で指定する。
+`zvo_time_001.dat` などに更新ごとの試行回数と受理率を記録する。
+`InUpdateWeight` 指定時には同時反転の `acc_psf` と `n_psf` も MPI 集計する。
+
 CLI で `OptTrans` の射影重みを使うには C 版と同様に `-o` を指定する。
 省略時は定義があっても無効になる。Julia API は既定で定義があれば使用し、
 `opt_trans=false` で無効にできる。
@@ -120,7 +123,8 @@ Pfaffian から勾配を求める。Julia は `zvo_gc.dat`（平均粒子数、�
 [入力と SR の例](../test/integration/grand_canonical.jl) を参照。
 
 BackFlow には `BFRange` と `BF` を組で指定する。グループ番号は 0。
-`NSPGaussLeg=1`、`NSplitSize=1`、`NSRCG=0` とし、局在スピン、RBM、OptTrans は併用できない。
+`NSPGaussLeg=1` とし、局在スピンと RBM は併用できない。一般軌道では 1 成分の OptTrans を指定できる。
+直接法 SR と測定は MPI 分割に対応する。SR-CG では `NSplitSize=1` とする。
 反平行ペアリングは `NExUpdatePath=0,1`、一般軌道は `0` で使用する。
 Lanczos は `NLanczosMode=1` で使用する。BackFlow と `NBodyG`・`NBodyInterAll` の併用には複素パラメータと `NLanczosMode=0` が必要。
 [入力例](../test/integration/backflow_inputs.jl) では相関因子と軌道の間に BackFlow パラメータを挿入している。
@@ -157,6 +161,9 @@ Julia では最終連鎖で候補の重みがゼロまたは極小、受理境�
 スピンの z 成分保存を満たすように入力する。エルミート性の保証は入力側で行う。
 `NExUpdatePath=0`、`NLanczosStep=1` とし、Green 関数の指定は外す。
 [テスト](../test/integration/stabilized_lanczos.jl) は最終列の演算子適用数まで比較する。
+
+非 FSZ BackFlow では `NSplitSize=1` のとき、第1ステップの Lanczos でドリフトを既定で記録する。
+通常測定では `MVMC_SAMPLER_DRIFT_LOG=1` で有効にできる。BackFlow の射影成分の修復は対象外。
 
 射影成分の修復は `MVMC_SAMPLER_REPAIR=0`、ドリフト記録は
 `MVMC_SAMPLER_DRIFT_LOG=0` で無効化できる。Julia はランク別の記録

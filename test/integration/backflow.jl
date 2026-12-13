@@ -248,3 +248,18 @@ end
     @test drift.lanczos_rejects == [0, 0]
     @test drift.samples == drift.nonfinite == drift.max_drift == 0
 end
+
+@testset "BackFlow SR-CG" begin
+    mktempdir() do dir
+        (; input, list, initial, mode) = prepare_backflow(dir, "real", 0)
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String), r"NSRCG +0" => "NSRCG 1"),
+              "\nNSROptCGMaxIter 1000\nDSROptCGTol 0.0000001\n")
+        output_dir = joinpath(dir, "native")
+        result = run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+        @test result.status == 0
+        energies = [parse(Float64, first(split(row))) for row in readlines(joinpath(output_dir, "zvo_out.dat"))]
+        # Iterative SR stops at a residual threshold and can differ in iteration count.
+        @test energies ≈ [-2.976513665654313, -3.087579104122313, -3.24073724756052] atol=2e-6 rtol=0
+    end
+end

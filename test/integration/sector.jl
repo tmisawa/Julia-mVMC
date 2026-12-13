@@ -81,3 +81,84 @@ using MVMCOptimizers
         end
     end
 end
+
+# C v1.5.0 fbe4d1da, fixed initial parameters and RndSeed=1.
+@testset "Projected Lanczos guide and Green functions" begin
+    mktempdir() do dir
+        ref = joinpath(@__DIR__, "reference", "hubbard_chain_real")
+        input = joinpath(dir, "input")
+        cp(joinpath(ref, "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        params = joinpath(input, "modpara.def")
+        opt_para = joinpath(input, "initial.def")
+        output_dir = joinpath(dir, "native")
+        text = replace(read(params, String), r"Ncond +\d+" => "Ncond 4",
+            r"NExUpdatePath +\d+" => "NExUpdatePath 4",
+            r"NVMCCalMode +\d+" => "NVMCCalMode 1",
+            r"NVMCSample +\d+" => "NVMCSample 256")
+        numbers(file) = parse.(Float64, split(read(file, String)))
+        for mode in (1, 2)
+            write(params, replace(text, r"NLanczosMode +0" => "NLanczosMode $mode"),
+                "\nNLanczosSupportMode 1\n")
+            if mode == 1
+                open(io -> println(io, "DLanczosGuideEps 0.001"), params, "a")
+            else
+                cp(joinpath(ref, "physcal_ref", "inputs", "greentwoex.def"),
+                   joinpath(input, "greentwoex.def"))
+                open(io -> println(io, "\nTwoBodyGEx greentwoex.def"), list, "a")
+            end
+            run_phys_cal_from_namelist(list; mode=:real, opt_para, output_dir)
+            if mode == 1
+                @test numbers(joinpath(output_dir, "zvo_nzguide_001.dat")) ≈
+                    [0.001, 256, 0, 0, 0, 256, 256, 1, 1.6799757810975284]
+            else
+                @test numbers(joinpath(output_dir, "zvo_ls_cisajscktaltex_001.dat")) ≈
+                    [0, 0, 0.007970382780224678, 0, 0.18162097396172253, 0]
+            end
+            if haskey(ENV, "MVMC_150_BIN")
+                run_mvmc_150(list; opt_para)
+                for name in (mode == 1 ? ("nzguide",) :
+                              ("ls_cisajs", "ls_cisajscktalt", "ls_cisajscktaltex"))
+                    file = "zvo_$(name)_001.dat"
+                    @test numbers(joinpath(output_dir, file)) ≈
+                        numbers(joinpath(input, "output", file)) atol=1e-9 rtol=0
+                end
+            end
+        end
+    end
+end
+
+@testset "Projected t-J optimization with FSZ or OptTrans" begin
+    for mode in (:fsz, :real)
+        mktempdir() do dir
+            input = joinpath(dir, "input")
+            cp(joinpath(@__DIR__, "reference", "hubbard_chain_$mode", "inputs"), input)
+            list = joinpath(input, "namelist.def")
+            params = joinpath(input, "modpara.def")
+            initial_def = joinpath(input, "initial.def")
+            output_dir = joinpath(dir, "native")
+            opt_trans = mode == :real
+            path = opt_trans ? 4 : 5
+            write(params, replace(read(params, String), r"Ncond +\d+" => "Ncond 4",
+                r"NExUpdatePath +\d+" => "NExUpdatePath $path",
+                r"NSROptItrStep +\d+" => "NSROptItrStep 3",
+                r"NSROptItrSmp +\d+" => "NSROptItrSmp 1"))
+            if opt_trans
+                open(io -> println(io, "\nOptTrans qpopttrans.def"), list, "a")
+                open(joinpath(input, "qpopttrans.def"), "w") do io
+                    println(io, "=====\nNQPOptTrans 2\n=====\n=====\n=====\n0 1.0\n1 0.35")
+                    for t in 0:1, i in 0:5
+                        println(io, "$t $i $(mod(i+t,6)) 1")
+                    end
+                end
+                write(initial_def, strip(read(initial_def, String)), " 1 0 0 0.35 0 0\n")
+            end
+            result = run_para_opt_from_namelist(list; nsteps=3, mode, initial_def, output_dir, opt_trans)
+            @test result.status == 0
+            energies = [parse(Float64, first(split(row))) for row in readlines(joinpath(output_dir, "zvo_out.dat"))]
+            expected = opt_trans ? [-0.009269362534933918, 0.01648103546832779, 0.02980009650400777] :
+                                   [-4.335553644765468, -4.416142057027993, -4.396915199347629]
+            @test energies ≈ expected atol=1e-9 rtol=0
+        end
+    end
+end
