@@ -85,6 +85,7 @@ function canonical_sample!(
     burn,
     sequence = nothing,
     samples = nothing,
+    drift = nothing,
 ) where {K}
     p=cache.data.modpara
     L, m=p.nsite, p.nelec
@@ -182,10 +183,15 @@ function canonical_sample!(
         sweep<=warmup && continue
         sequence===nothing || push!(sequence, mask)
         weight=1.0
-        if p.reweight==1
+        if p.reweight==1 || drift !== nothing
             # The histogram sampler already uses full Fock amplitudes.
             psi, x=gc_amplitude!(cache,mask)
-            weight=exp(2*(log(abs(psi))+x-logold))
+            logip = log(abs(psi))
+            if drift !== nothing
+                drift.stored[sweep-warmup] = 2logold
+                record_drift!(drift, logip, x, 2logold)
+            end
+            p.reweight==1 && (weight=exp(2*(logip+x-logold)))
             isfinite(weight) || error("Nonfinite measurement weight")
         end
         if samples === nothing
@@ -207,13 +213,15 @@ function canonical_phys!(
 ) where {K}
     d=cache.data
     burn=nothing
+    drift = cache.backflow === nothing ? nothing : sampler_repair(d, ctx; backflow = true)
     for bin = 0:(d.modpara.n_data_qty_smp-1)
+        drift === nothing || reset_repair_bin!(drift, bin)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
         sequence=d.modpara.lanczos_mode>0 ? K[] : nothing
         visits = Dict{K,Float64}()
         if ctx.rank1 == 0
-            visits, burn = canonical_sample!(cache, rng, bin, burn, sequence)
+            visits, burn = canonical_sample!(cache, rng, bin, burn, sequence, nothing, drift)
         end
         if sequence === nothing
             visits = local_visits(visits, ctx)
@@ -224,7 +232,18 @@ function canonical_phys!(
             lo, hi = split_loop(length(sequence), ctx.rank1, ctx.size1)
             guide = d.modpara.lanczos_guide_eps > 0 ? lanczos_sampling(d, ctx) : nothing
             empty!(visits)
-            canonical_lanczos!(cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide)
+            checked, rejected = canonical_lanczos!(
+                cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift,
+            )
+            if cache.backflow !== nothing && cache.anti
+                counts = allreduce_sum!(ctx, [checked, rejected])
+                try
+                    check_backflow_rejections(counts[1], counts[2], is_output_rank(ctx))
+                catch
+                    drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, dir; failed=true)
+                    rethrow()
+                end
+            end
             guide === nothing || finish_lanczos_sampling!(guide, d, ctx, bin, dir)
         end
         number=zeros(2)
@@ -234,6 +253,7 @@ function canonical_phys!(
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
         is_output_rank(ctx) && output_data_phys!(d, state, bin; output_dir = dir)
+        drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, dir)
         callback===nothing || callback(bin, d, state.energy.etot, 0)
     end
     return 0
@@ -349,8 +369,18 @@ function fock_power!(cache, tables, mask, order)::ComplexF64
     return table[mask]=value
 end
 
-function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, guide) where {K}
+function check_backflow_rejections(checked, rejected, report)
+    checked > 0 || error("BackFlow Lanczos checked zero samples")
+    100rejected <= checked ||
+        error("BackFlow Lanczos rejected $rejected/$checked samples (>1%)")
+    if report && rejected > 0
+        @warn "BackFlow Lanczos rejected $rejected/$checked samples"
+    end
+end
+
+function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, guide, drift) where {K}
     tables=ntuple(_->Dict{K,ComplexF64}(), 3)
+    checked = rejected = 0
     rows=resize!(phys.lanczos_samples, 4length(sequence))
     all_complex=get_all_complex_flag(cache.data)
     # The support estimator gathers equal-size arrays and skips zero weights.
@@ -372,6 +402,28 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
         psi=fock_power!(cache, tables, mask, 0)
         h1=fock_power!(cache, tables, mask, 1)/psi
         h2=fock_power!(cache, tables, mask, 2)/psi
+        checked += isfinite(h1)
+        if cache.backflow !== nothing && cache.anti && !(isfinite(h1) && isfinite(h2))
+            # The Fock evaluator has no candidate rebuild. A nonfinite energy
+            # precedes evaluation of the Lanczos vector in the C sampler.
+            rejected += isfinite(h1)
+            if drift !== nothing
+                ip, proj = gc_amplitude!(cache, mask)
+                if isfinite(h1)
+                    drift.lanczos_rejects[2] += 1
+                    action = "skip-lanczos-nonfinite"
+                else
+                    drift.events[11] += 1
+                    action = "skip-energy"
+                end
+                repair_event!(drift, "measure", -1, 0,
+                    (log(abs(ip)), proj, drift.stored[i], 1.0, real(h1), i-1), 2, action)
+            end
+            visits[mask] -= 1.0
+            iszero(visits[mask]) && delete!(visits, mask)
+            fill!(view(rows, 4i-3:4i), 0)
+            continue
+        end
         accumulate_lanczos_qqqq!(phys, weight, h1, h2; all_complex)
         cache.data.modpara.lanczos_mode == 2 &&
             canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
@@ -380,6 +432,7 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
         rows[4i-1]=h2
         rows[4i]=0
     end
+    return checked, rejected
 end
 
 # The two rows are <ψ|G|x> and <ψ|HG|x>, normalized by <ψ|x>.
