@@ -1392,6 +1392,15 @@ function make_initial_sample!(
     return 0
 end
 
+# Site labels are zero-based. [0, 0] is a valid up/down pair if both
+# spin orbitals are occupied. Empty sample buffers also contain zeros.
+@inline function _valid_sample_sites(idx, num, nsite)
+    if all(iszero, idx)
+        return length(idx) == 2 && num[1] == 1 && num[nsite+1] == 1
+    end
+    return all(site -> 0 <= site < nsite, idx)
+end
+
 # ============================================================================
 # Pfaffian Calculation Functions (Stub Implementation)
 # ============================================================================
@@ -2687,7 +2696,6 @@ function vmc_make_sample!(
 
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
-    n_proj = MVMCExpertModeParsers.projection_layout(data).n_proj
     n_vmc_sample = data.modpara.nvmc_sample
     n_vmc_warmup = data.modpara.nvmc_warmup
     n_vmc_interval = data.modpara.nvmc_interval
@@ -2747,10 +2755,10 @@ function vmc_make_sample!(
         end
 
         @debug "After make_initial_sample!: tmp_ele_idx[1:10] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
-        invalid_sample = all(x -> x == 0 || x == -1, tmp_ele_idx)
+        invalid_sample = !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
         if _comm1_any(ctx, invalid_sample)
             invalid_sample &&
-                @error "tmp_ele_idx is invalid after make_initial_sample! (all zeros or -1)"
+                @error "tmp_ele_idx is invalid after make_initial_sample!"
             invalid_sample &&
                 @error "  tmp_ele_idx[1:min(20, length(tmp_ele_idx))] = $(tmp_ele_idx[1:min(20, length(tmp_ele_idx))])"
             return
@@ -2776,8 +2784,8 @@ function vmc_make_sample!(
     result = 1
     while result != 0 && retry_count < max_retries
         # Debug: Check tmp_ele_idx before calculate_m_all_fcmp!
-        if retry_count == 0 && all(x -> x == 0 || x == -1, tmp_ele_idx)
-            @error "tmp_ele_idx is invalid before calculate_m_all_fcmp! (all zeros or -1). First 10 values: $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
+        if retry_count == 0 && !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
+            @error "Invalid sites before calculate_m_all_fcmp!" tmp_ele_idx
         end
 
         result = calculate_m_all_fcmp!(tmp_ele_idx, qp_start, qp_end, data, state)
@@ -2862,6 +2870,7 @@ function vmc_make_sample!(
     ctimer_stop!(c_timer, 30)
 
     # Main sampling loop
+    n_saved_samples = 0
     n_out_step = burn_flag ? n_vmc_sample + 1 : n_vmc_warmup + n_vmc_sample
     n_in_step = n_vmc_interval * n_site
 
@@ -3224,78 +3233,22 @@ function vmc_make_sample!(
         if out_step >= save_start
             sample = out_step - save_start
             if sample >= 0 && sample < n_vmc_sample
-                # Validate tmp_ele_idx before saving
-                if all(x -> x == 0, tmp_ele_idx)
-                    @error "tmp_ele_idx is all zeros at sample=$sample, out_step=$out_step, n_vmc_warmup=$n_vmc_warmup. Skipping save for this sample."
-                    @error "  This indicates the electron configuration was corrupted during sampling. tmp_ele_idx[1:min(10, length(tmp_ele_idx))] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
-                    continue  # Skip saving this invalid sample
-                end
-
-                if all(x -> x < 0, tmp_ele_idx)
-                    @error "tmp_ele_idx is all negative at sample=$sample, out_step=$out_step. Skipping save for this sample."
-                    @error "  tmp_ele_idx[1:min(10, length(tmp_ele_idx))] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
-                    continue  # Skip saving this invalid sample
-                end
-
-                # Save electron configuration
-                n_size = 2 * n_elec
-                n_site2 = 2 * n_site
-                offset_idx = sample * n_size
-                offset_cfg = sample * n_site2
-                offset_num = sample * n_site2
-                offset_proj = sample * n_proj
-
-                # Debug: Check ele_idx size before saving
-                ele_idx_size = length(state.electron_config.ele_idx)
-                expected_size = n_vmc_sample * n_size
-                if ele_idx_size != expected_size
-                    @error "ele_idx size mismatch at sample=$sample: expected=$expected_size, actual=$ele_idx_size. offset_idx=$offset_idx, max_index=$(offset_idx + n_size)"
-                end
-
-                # Debug: Check tmp_ele_idx before saving
-                if sample == 0
-                    @debug "Before saving sample=$sample: tmp_ele_idx[1:10] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))]), offset_idx=$offset_idx, ele_idx_size=$ele_idx_size"
-                end
-
-                # Check bounds before accessing
-                if offset_idx + n_size > ele_idx_size
-                    @error "BoundsError: offset_idx + n_size = $(offset_idx + n_size) > ele_idx_size = $ele_idx_size at sample=$sample, out_step=$out_step"
+                if !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
+                    @error "Invalid electron configuration at sample=$sample"
                     continue
                 end
 
-                # [35] save electron config (after the validation/bounds `continue`s)
                 ctimer_start!(c_timer, 35)
-                for i = 1:n_size
-                    state.electron_config.ele_idx[offset_idx+i] = tmp_ele_idx[i]
-                end
-
-                # Debug: Check saved ele_idx after saving
-                if sample == 0
-                    saved_ele_idx =
-                        state.electron_config.ele_idx[(offset_idx+1):(offset_idx+min(
-                            10,
-                            n_size,
-                        ))]
-                    @debug "After saving sample=$sample: saved_ele_idx[1:10] = $saved_ele_idx"
-                end
-
+                n_site2 = 2 * n_site
                 # Debug: Check tmp_ele_num consistency before saving
                 # Note: Half-filling check (n0 + n1 == 1 for each site) only applies to pure spin models
                 # (e.g., Heisenberg) where nlocspin > 0 and there are no conduction electrons.
                 # For itinerant electron models (Hubbard: nlocspin == 0) or Kondo (ncond > 0),
                 # sites can be empty or doubly occupied, so disable this check.
                 if data.modpara.nlocspin > 0 && data.modpara.ncond <= 0
-                    n_violations = 0
-                    violation_sites = Int[]
-                    for ri = 0:(n_site-1)
-                        n0_i = tmp_ele_num[ri+1]
-                        n1_i = tmp_ele_num[ri+n_site+1]
-                        if n0_i + n1_i != 1
-                            n_violations += 1
-                            push!(violation_sites, ri)
-                        end
-                    end
-                    if n_violations > 0
+                    if any(i -> tmp_ele_num[i] + tmp_ele_num[i+n_site] != 1, 1:n_site)
+                        violation_sites = [i-1 for i in 1:n_site if tmp_ele_num[i] + tmp_ele_num[i+n_site] != 1]
+                        n_violations = length(violation_sites)
                         @error "Sample $sample: tmp_ele_num violates half-filling at $n_violations sites: $violation_sites"
                         @error "  tmp_ele_num n0[0:$(n_site-1)] = $(tmp_ele_num[1:n_site])"
                         @error "  tmp_ele_num n1[0:$(n_site-1)] = $(tmp_ele_num[n_site+1:2*n_site])"
@@ -3329,43 +3282,16 @@ function vmc_make_sample!(
                     @debug "Sample 0: Before saving, tmp_ele_num[1:$n_site2] = $(tmp_ele_num[1:n_site2])"
                 end
 
-                for i = 1:n_site2
-                    state.electron_config.ele_cfg[offset_cfg+i] = tmp_ele_cfg[i]
-                    state.electron_config.ele_num[offset_num+i] = tmp_ele_num[i]
-                end
-
-                # Debug: Verify saved ele_num for sample 0
-                if sample == 0
-                    saved_ele_num =
-                        state.electron_config.ele_num[(offset_num+1):(offset_num+n_site2)]
-                    @debug "Sample 0: After saving, saved_ele_num = $saved_ele_num"
-                    if saved_ele_num != tmp_ele_num[1:n_site2]
-                        @error "Sample 0: Mismatch between tmp_ele_num and saved ele_num!"
-                    end
-                end
-                for i = 1:n_proj
-                    state.electron_config.ele_proj_cnt[offset_proj+i] = tmp_ele_proj_cnt[i]
-                end
+                _save_sample!(sample, log_ip_old, tmp_ele_idx, tmp_ele_cfg, tmp_ele_num,
+                              tmp_ele_proj_cnt, data, state)
+                n_saved_samples += 1
                 ctimer_stop!(c_timer, 35)
             end
         end
     end
 
-    # Debug: Verify that samples were saved
-    n_saved_samples = 0
-    if length(state.electron_config.ele_idx) > 0
-        n_size = 2 * n_elec
-        for s = 0:(n_vmc_sample-1)
-            offset = s * n_size
-            sample_ele_idx = state.electron_config.ele_idx[(offset+1):(offset+n_size)]
-            if !all(x -> x == 0, sample_ele_idx)
-                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)
-                n_saved_samples += 1
-            end
-        end
-        if n_saved_samples == 0
-            @error "After vmc_make_sample!, no samples were saved. n_vmc_warmup=$n_vmc_warmup, n_vmc_sample=$n_vmc_sample, n_out_step=$n_out_step"
-        end
+    if n_saved_samples == 0
+        @error "After vmc_make_sample!, no samples were saved" n_vmc_warmup n_vmc_sample n_out_step
     end
 
     # Copy to burn sample (for next step)
@@ -4888,26 +4814,21 @@ function save_ele_config_fsz!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    n_size = length(ele_idx)
-    n_site2 = length(ele_cfg)
-    n_proj = length(ele_proj_cnt)
+    _save_sample!(sample, log_ip, ele_idx, ele_cfg, ele_num, ele_proj_cnt, data, state)
+    copyto!(state.electron_config.ele_spn, sample * length(ele_idx) + 1, ele_spn, 1, length(ele_idx))
+    return nothing
+end
 
-    # Save to state arrays
-    # ele_idx already stores 0-based site indices
-    offset = sample * n_size
-    copyto!(state.electron_config.ele_idx, offset + 1, ele_idx, 1, n_size)
-
-    offset = sample * n_site2
-    copyto!(state.electron_config.ele_cfg, offset + 1, ele_cfg, 1, n_site2)
-    copyto!(state.electron_config.ele_num, offset + 1, ele_num, 1, n_site2)
-
-    offset = sample * n_proj
-    copyto!(state.electron_config.ele_proj_cnt, offset + 1, ele_proj_cnt, 1, n_proj)
-
-    offset = sample * n_size
-    copyto!(state.electron_config.ele_spn, offset + 1, ele_spn, 1, n_size)
-
-    data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip, ele_proj_cnt, ele_num, data)
+# Each buffer has one contiguous slice per sample. Record the running weight
+# here while log_ip and the occupations still refer to this configuration.
+function _save_sample!(sample, log_ip, idx, cfg, num, counts, data, state)
+    saved = state.electron_config
+    copyto!(saved.ele_idx, sample * length(idx) + 1, idx, 1, length(idx))
+    copyto!(saved.ele_cfg, sample * length(cfg) + 1, cfg, 1, length(cfg))
+    copyto!(saved.ele_num, sample * length(num) + 1, num, 1, length(num))
+    copyto!(saved.ele_proj_cnt, sample * length(counts) + 1, counts, 1, length(counts))
+    data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip, counts, num, data)
+    return nothing
 end
 
 function update_m_all_two_fsz!(
@@ -5926,8 +5847,6 @@ function vmc_make_sample_real!(
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
-    n_site2 = 2 * n_site
-    n_proj = MVMCExpertModeParsers.projection_layout(data).n_proj
     n_qp_full = length(state.slater_matrix.pf_m)
     n_vmc_warmup = data.modpara.nvmc_warmup
     n_vmc_sample = data.modpara.nvmc_sample
@@ -5988,10 +5907,10 @@ function vmc_make_sample_real!(
 
         # Debug: Check tmp_ele_idx after make_initial_sample!
         @debug "vmc_make_sample_real!: After make_initial_sample!, tmp_ele_idx[1:10] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
-        invalid_sample = all(x -> x == 0 || x == -1, tmp_ele_idx)
+        invalid_sample = !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
         if _comm1_any(ctx, invalid_sample)
             invalid_sample &&
-                @error "vmc_make_sample_real!: tmp_ele_idx is invalid after make_initial_sample! (all zeros or -1)"
+                @error "vmc_make_sample_real!: tmp_ele_idx is invalid after make_initial_sample!"
             return
         end
     else
@@ -6456,50 +6375,16 @@ function vmc_make_sample_real!(
             sample = out_step - (n_out_step - n_vmc_sample)
             if sample >= 0 && sample < n_vmc_sample
                 # Validate tmp_ele_idx before saving
-                if all(x -> x == 0, tmp_ele_idx)
-                    @error "tmp_ele_idx is all zeros at sample=$sample"
+                if !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
+                    @error "Invalid electron configuration at sample=$sample"
                     continue
                 end
 
                 # [35] save electron config (after the validation `continue`)
                 ctimer_start!(c_timer, 35)
-                # Save electron configuration
-                offset_idx = sample * n_size
-                offset_cfg = sample * n_site2
-                offset_num = sample * n_site2
-                offset_proj = sample * n_proj
-
-                # Debug: Check ele_idx size before saving
-                ele_idx_size = length(state.electron_config.ele_idx)
-                expected_size = n_vmc_sample * n_size
-                if ele_idx_size != expected_size
-                    @error "vmc_make_sample_real!: ele_idx size mismatch at sample=$sample: expected=$expected_size, actual=$ele_idx_size. offset_idx=$offset_idx, max_index=$(offset_idx + n_size)"
-                end
-
-                for i = 1:n_size
-                    if offset_idx + i <= length(state.electron_config.ele_idx)
-                        state.electron_config.ele_idx[offset_idx+i] = tmp_ele_idx[i]
-                    else
-                        @error "vmc_make_sample_real!: BoundsError: offset_idx + i = $(offset_idx + i) > ele_idx_size = $ele_idx_size at sample=$sample, i=$i"
-                    end
-                end
-                for i = 1:n_site2
-                    if offset_cfg + i <= length(state.electron_config.ele_cfg)
-                        state.electron_config.ele_cfg[offset_cfg+i] = tmp_ele_cfg[i]
-                    end
-                    if offset_num + i <= length(state.electron_config.ele_num)
-                        state.electron_config.ele_num[offset_num+i] = tmp_ele_num[i]
-                    end
-                end
-                for i = 1:n_proj
-                    if offset_proj + i <= length(state.electron_config.ele_proj_cnt)
-                        state.electron_config.ele_proj_cnt[offset_proj+i] =
-                            tmp_ele_proj_cnt[i]
-                    end
-                end
-
+                _save_sample!(sample, log_ip_old, tmp_ele_idx, tmp_ele_cfg, tmp_ele_num,
+                              tmp_ele_proj_cnt, data, state)
                 sampling === nothing || save_sampling_weight!(sampling, sample, log_ip_old, tmp_ele_proj_cnt, data)
-                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)
                 n_saved_samples += 1
                 ctimer_stop!(c_timer, 35)
             end

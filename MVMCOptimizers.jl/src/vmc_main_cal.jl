@@ -4112,25 +4112,6 @@ function vmc_main_cal!(
             length(ele_idx) == n_size || resize!(ele_idx, n_size)
             copyto!(ele_idx, 1, worker_state.electron_config.ele_idx, ele_idx_start, n_size)
 
-            # Validate ele_idx: check if it's all zeros (uninitialized)
-            if all(x -> x == 0, ele_idx)
-                @error "VMCMainCal: sample=$sample has invalid ele_idx (all zeros). This sample was not properly saved by vmc_make_sample!. Skipping this sample."
-                @error "  ele_idx_start=$ele_idx_start, ele_idx_end=$ele_idx_end, n_size=$n_size"
-                @error "  ele_idx[1:min(10, length(ele_idx))] = $(ele_idx[1:min(10, length(ele_idx))])"
-                ctimer_stop!(maincal_diag_timer, 942)
-                ctimer_stop!(maincal_diag_timer, 940)
-                continue
-            end
-
-            # Validate ele_idx: check if it contains invalid values (all -1 or negative)
-            if all(x -> x < 0, ele_idx)
-                @error "VMCMainCal: sample=$sample has invalid ele_idx (all negative). This sample was not properly initialized. Skipping this sample."
-                @error "  ele_idx[1:min(10, length(ele_idx))] = $(ele_idx[1:min(10, length(ele_idx))])"
-                ctimer_stop!(maincal_diag_timer, 942)
-                ctimer_stop!(maincal_diag_timer, 940)
-                continue
-            end
-
             ele_cfg_start = sample * sample_n_site2 + 1
             ele_cfg_end = ele_cfg_start + sample_n_site2 - 1
             if ele_cfg_end > length(worker_state.electron_config.ele_cfg)
@@ -4154,6 +4135,13 @@ function vmc_main_cal!(
             ele_num = sample_scratch.sample_ele_num
             length(ele_num) == sample_n_site2 || resize!(ele_num, sample_n_site2)
             copyto!(ele_num, 1, worker_state.electron_config.ele_num, ele_num_start, sample_n_site2)
+
+            if !_valid_sample_sites(ele_idx, ele_num, n_site)
+                @error "VMCMainCal: invalid electron configuration" sample
+                ctimer_stop!(maincal_diag_timer, 942)
+                ctimer_stop!(maincal_diag_timer, 940)
+                continue
+            end
 
             # Debug: Validate ele_num for half-filling on localized spin sites only
             # Note: Half-filling check (n0[ri] + n1[ri] == 1) only applies to

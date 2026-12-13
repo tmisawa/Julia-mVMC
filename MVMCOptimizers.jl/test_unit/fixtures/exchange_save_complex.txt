@@ -1,0 +1,151 @@
+        # Save sample
+        # C implementation: saveEleConfig is called for each sample after warmup
+        # C: if(outStep >= nOutStep-NVMCSample) where nOutStep = NVMCWarmUp+NVMCSample
+        # So: outStep >= NVMCWarmUp, sample = outStep - NVMCWarmUp
+        save_start = burn_flag ? 1 : n_vmc_warmup
+        if out_step >= save_start
+            sample = out_step - save_start
+            if sample >= 0 && sample < n_vmc_sample
+                # Validate tmp_ele_idx before saving
+                if all(x -> x == 0, tmp_ele_idx)
+                    @error "tmp_ele_idx is all zeros at sample=$sample, out_step=$out_step, n_vmc_warmup=$n_vmc_warmup. Skipping save for this sample."
+                    @error "  This indicates the electron configuration was corrupted during sampling. tmp_ele_idx[1:min(10, length(tmp_ele_idx))] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
+                    continue  # Skip saving this invalid sample
+                end
+
+                if all(x -> x < 0, tmp_ele_idx)
+                    @error "tmp_ele_idx is all negative at sample=$sample, out_step=$out_step. Skipping save for this sample."
+                    @error "  tmp_ele_idx[1:min(10, length(tmp_ele_idx))] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])"
+                    continue  # Skip saving this invalid sample
+                end
+
+                # Save electron configuration
+                n_size = 2 * n_elec
+                n_site2 = 2 * n_site
+                offset_idx = sample * n_size
+                offset_cfg = sample * n_site2
+                offset_num = sample * n_site2
+                offset_proj = sample * n_proj
+
+                # Debug: Check ele_idx size before saving
+                ele_idx_size = length(state.electron_config.ele_idx)
+                expected_size = n_vmc_sample * n_size
+                if ele_idx_size != expected_size
+                    @error "ele_idx size mismatch at sample=$sample: expected=$expected_size, actual=$ele_idx_size. offset_idx=$offset_idx, max_index=$(offset_idx + n_size)"
+                end
+
+                # Debug: Check tmp_ele_idx before saving
+                if sample == 0
+                    @debug "Before saving sample=$sample: tmp_ele_idx[1:10] = $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))]), offset_idx=$offset_idx, ele_idx_size=$ele_idx_size"
+                end
+
+                # Check bounds before accessing
+                if offset_idx + n_size > ele_idx_size
+                    @error "BoundsError: offset_idx + n_size = $(offset_idx + n_size) > ele_idx_size = $ele_idx_size at sample=$sample, out_step=$out_step"
+                    continue
+                end
+
+                # [35] save electron config (after the validation/bounds `continue`s)
+                ctimer_start!(c_timer, 35)
+                for i = 1:n_size
+                    state.electron_config.ele_idx[offset_idx+i] = tmp_ele_idx[i]
+                end
+
+                # Debug: Check saved ele_idx after saving
+                if sample == 0
+                    saved_ele_idx =
+                        state.electron_config.ele_idx[(offset_idx+1):(offset_idx+min(
+                            10,
+                            n_size,
+                        ))]
+                    @debug "After saving sample=$sample: saved_ele_idx[1:10] = $saved_ele_idx"
+                end
+
+                # Debug: Check tmp_ele_num consistency before saving
+                # Note: Half-filling check (n0 + n1 == 1 for each site) only applies to pure spin models
+                # (e.g., Heisenberg) where nlocspin > 0 and there are no conduction electrons.
+                # For itinerant electron models (Hubbard: nlocspin == 0) or Kondo (ncond > 0),
+                # sites can be empty or doubly occupied, so disable this check.
+                if data.modpara.nlocspin > 0 && data.modpara.ncond <= 0
+                    n_violations = 0
+                    violation_sites = Int[]
+                    for ri = 0:(n_site-1)
+                        n0_i = tmp_ele_num[ri+1]
+                        n1_i = tmp_ele_num[ri+n_site+1]
+                        if n0_i + n1_i != 1
+                            n_violations += 1
+                            push!(violation_sites, ri)
+                        end
+                    end
+                    if n_violations > 0
+                        @error "Sample $sample: tmp_ele_num violates half-filling at $n_violations sites: $violation_sites"
+                        @error "  tmp_ele_num n0[0:$(n_site-1)] = $(tmp_ele_num[1:n_site])"
+                        @error "  tmp_ele_num n1[0:$(n_site-1)] = $(tmp_ele_num[n_site+1:2*n_site])"
+                        @error "  tmp_ele_idx = $(tmp_ele_idx[1:n_size])"
+                        # Dump detailed info for debugging
+                        for vi in violation_sites[1:min(5, length(violation_sites))]
+                            n0_vi = tmp_ele_num[vi+1]
+                            n1_vi = tmp_ele_num[vi+n_site+1]
+                            cfg0_vi = tmp_ele_cfg[vi+1]
+                            cfg1_vi = tmp_ele_cfg[vi+n_site+1]
+                            @error "  Site $vi: n0=$n0_vi, n1=$n1_vi, cfg0=$cfg0_vi, cfg1=$cfg1_vi (n0+n1=$(n0_vi+n1_vi))"
+                        end
+                    end
+                end
+
+                # Debug: Verify consistency between tmp_ele_num and tmp_ele_cfg
+                cfg_num_mismatch = 0
+                for rsi = 0:(n_site2-1)
+                    expected_num = tmp_ele_cfg[rsi+1] < 0 ? 0 : 1
+                    if tmp_ele_num[rsi+1] != expected_num
+                        cfg_num_mismatch += 1
+                    end
+                end
+                if cfg_num_mismatch > 0
+                    @error "Sample $sample: tmp_ele_num and tmp_ele_cfg inconsistent at $cfg_num_mismatch positions!"
+                    @error "  tmp_ele_cfg[1:8] = $(tmp_ele_cfg[1:min(8, n_site2)])"
+                    @error "  tmp_ele_num[1:8] = $(tmp_ele_num[1:min(8, n_site2)])"
+                end
+
+                if sample == 0
+                    @debug "Sample 0: Before saving, tmp_ele_num[1:$n_site2] = $(tmp_ele_num[1:n_site2])"
+                end
+
+                for i = 1:n_site2
+                    state.electron_config.ele_cfg[offset_cfg+i] = tmp_ele_cfg[i]
+                    state.electron_config.ele_num[offset_num+i] = tmp_ele_num[i]
+                end
+
+                # Debug: Verify saved ele_num for sample 0
+                if sample == 0
+                    saved_ele_num =
+                        state.electron_config.ele_num[(offset_num+1):(offset_num+n_site2)]
+                    @debug "Sample 0: After saving, saved_ele_num = $saved_ele_num"
+                    if saved_ele_num != tmp_ele_num[1:n_site2]
+                        @error "Sample 0: Mismatch between tmp_ele_num and saved ele_num!"
+                    end
+                end
+                for i = 1:n_proj
+                    state.electron_config.ele_proj_cnt[offset_proj+i] = tmp_ele_proj_cnt[i]
+                end
+                ctimer_stop!(c_timer, 35)
+            end
+        end
+    end
+
+    # Debug: Verify that samples were saved
+    n_saved_samples = 0
+    if length(state.electron_config.ele_idx) > 0
+        n_size = 2 * n_elec
+        for s = 0:(n_vmc_sample-1)
+            offset = s * n_size
+            sample_ele_idx = state.electron_config.ele_idx[(offset+1):(offset+n_size)]
+            if !all(x -> x == 0, sample_ele_idx)
+                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)
+                n_saved_samples += 1
+            end
+        end
+        if n_saved_samples == 0
+            @error "After vmc_make_sample!, no samples were saved. n_vmc_warmup=$n_vmc_warmup, n_vmc_sample=$n_vmc_sample, n_out_step=$n_out_step"
+        end
+    end
