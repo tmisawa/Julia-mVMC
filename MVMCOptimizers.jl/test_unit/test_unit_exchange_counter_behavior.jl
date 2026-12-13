@@ -71,8 +71,26 @@ function exchange_counter_originals()
         # Before InUpdateWeight the ordinary path never passed optional weights.
         weighted = "get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)"
         @test count(weighted, body) == 1
-        @test count("save_log_weight!(",body)==1
-        old = replace(body,
+        # The current samplers share _save_sample!. Restore the previous
+        # save blocks from 0c4a959 without changing the proposal or RNG code.
+        @test count("_save_sample!(", body) == 1
+        real_mode = name == "vmc_make_sample_real!"
+        kind = real_mode ? "real" : "complex"
+        saved = read(joinpath(@__DIR__, "fixtures", "exchange_save_$kind.txt"), String)
+        restored = replace(body,
+            r"(?s)        # Save sample\n.*?(?=    # Copy to burn sample)" => saved * "\n",
+            "!_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)" =>
+                "all(x -> x == 0 || x == -1, tmp_ele_idx)",
+            "is invalid after make_initial_sample!" =>
+                "is invalid after make_initial_sample! (all zeros or -1)",
+            raw"""@error "Invalid sites before calculate_m_all_fcmp!" tmp_ele_idx""" =>
+                raw"""@error "tmp_ele_idx is invalid before calculate_m_all_fcmp! (all zeros or -1). First 10 values: $(tmp_ele_idx[1:min(10, length(tmp_ele_idx))])\"""",
+            "    # Main sampling loop\n    n_saved_samples = 0\n" => "    # Main sampling loop\n")
+        proj = "    n_proj = MVMCExpertModeParsers.projection_layout(data).n_proj\n"
+        anchor = real_mode ? "    n_size = 2 * n_elec\n" : "    n_elec = data.modpara.nelec\n"
+        restored = replace(restored, anchor => anchor * (real_mode ? "    n_site2 = 2 * n_site\n" : "") * proj; count=1)
+        @test count("save_log_weight!(", restored) == 1
+        old = replace(restored,
             "                data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip_old, tmp_ele_proj_cnt, tmp_ele_num, data)\n" => "",
             weighted => "get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng)",
             "                state.electron_config.counter[3] += 1\n" => "",
@@ -152,6 +170,14 @@ end
         @test rng.raw[(rng.cursor + 1):end] == old_rng.raw[(old_rng.cursor + 1):end]
         for field in fieldnames(typeof(state.electron_config))
             field == :counter && continue
+            # The rejected candidate stays doubly occupied at site zero.
+            # The old sampler skipped saving both arrays for this pair.
+            if case == :candidate_reject && field in (:ele_cfg, :ele_num)
+                @test getfield(old_state.electron_config, field) == zeros(Int, 4)
+                expected = field == :ele_cfg ? [0, -1, 0, -1] : [1, 0, 1, 0]
+                @test getfield(state.electron_config, field) == expected
+                continue
+            end
             @test getfield(state.electron_config, field) == getfield(old_state.electron_config, field)
         end
         @test state.electron_config.ele_idx == (case == :candidate_reject ? [0, 0] : [0, 1])
