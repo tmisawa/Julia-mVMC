@@ -82,6 +82,13 @@ function validate_modpara_params(params::ModParaParameters)::ValidationResult
         push!(errors, "NSROptItrSmp must be positive")
     end
 
+    if params.vmc_calc_mode == 0 && params.nsr_opt_itr_smp > params.nsr_opt_itr_step
+        push!(
+            errors,
+            "NSROptItrSmp must satisfy 1 <= NSROptItrSmp <= NSROptItrStep when NVMCCalMode=0",
+        )
+    end
+
     if params.dsr_opt_red_cut < 0
         push!(errors, "DSROptRedCut must be non-negative")
     end
