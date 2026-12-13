@@ -342,6 +342,7 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
         )
         power_stage!(ctx, Int[]) do
             is_output_rank(ctx) || return
+            output_time!(data, state, bin + 1, dir)
             if p.grand_canonical
                 number_file=@sprintf("%s_gc_pl_number_%03d.dat", p.c_data_file_head, index)
                 gc_power_number(

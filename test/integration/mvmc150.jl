@@ -118,6 +118,13 @@ end
         ref = parse.(Float64, split(read(joinpath(oracle, "weighted_out.dat"), String)))
         got = parse.(Float64, split(read(joinpath(output_dir, "zvo_out_001.dat"), String)))
         @test got ≈ ref atol = 1e-9 rtol = 0
+        # Compare C 1.5.0 OutputTime fields up to the wall-clock timestamp.
+        timing = readlines(joinpath(output_dir, "zvo_time_001.dat"))
+        @test length(timing) == 2
+        @test split(first(split(timing[1], ':'))) ==
+              split("00000 acc_hop acc_ex acc_lsf n_hop n_ex n_lsf acc_psf n_psf")
+        @test split(first(split(timing[2], ':'))) ==
+              split("00001 0.00000 0.40169 0.18717 0 356 187 0.01674 717")
         for rows in (
             "Exchange 1\nExchange 1",
             "Exchange 0\nPairSpinFlip 0",
@@ -276,6 +283,10 @@ end
         @test result.status == 0
         @test result.zvo_first_n == strip.(readlines(joinpath(output, "density_out.dat")))
         @test isfile(joinpath(output, "restart_opt.dat"))
+        timing = readlines(joinpath(output, "density_time_001.dat"))
+        @test length(timing) == 2
+        @test split(first(split(timing[1], ':'))) ==
+              split("00000 acc_hop acc_ex acc_lsf n_hop n_ex n_lsf")
         @test !isfile(joinpath(output, "zvo_out.dat"))
     end
 end

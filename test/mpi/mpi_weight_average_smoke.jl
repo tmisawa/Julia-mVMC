@@ -12,6 +12,19 @@ try
     ctx = MVMCOptimizers.build_parallel_context(1)
     state = MVMCOptimizers.VMCOptimizationState(1, 1, 0, 1, 1, 1, true, false)
 
+    # Only the comm2 root receives totals. The extra two counters belong to
+    # weighted updates, and the burn flag at index 11 always stays local.
+    for weighted in (false, true)
+        counters = collect(1:11) .* (ctx.rank0 + 1)
+        expected = copy(counters)
+        if ctx.rank2 == 0
+            n = weighted ? 8 : 6
+            expected[1:n] .= (1:n) .* sum(1:ctx.size0)
+        end
+        MVMCOptimizers.reduce_counter!(ctx, counters; weighted)
+        @assert counters == expected
+    end
+
     # Rank-local sums. After allreduce, Wc=sum(1:size), and all average fields
     # normalize to the known constants below.
     local_weight = ComplexF64(ctx.rank0 + 1, 0.0)
