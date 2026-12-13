@@ -93,11 +93,14 @@ function canonical_sample!(
     idx, cfg, num, loc, spin=chain
     logold = canonical_log_amplitude(cache, mask)
     visits=Dict{K,Float64}()
+    counter = cache.counter
+    fill!(@view(counter[1:6]), 0)
     warmup=step==0 ? p.nvmc_warmup : 1
     for sweep = 1:(warmup+p.nvmc_sample)
         for _ = 1:(p.nvmc_interval*L)
             if !cache.anti
                 if p.nex_update_path == 5 && rng_real2(rng) < 0.5
+                    counter[3] += 1
                     a, i, j, s, reject = make_candidate_exchange_fsz(idx, cfg, num, spin, loc, L, 2m, rng)
                     reject && continue
                     t = 1 - s
@@ -106,13 +109,16 @@ function canonical_sample!(
                     proposed = xor(mask, change | (change<<L))
                     lognew = canonical_log_amplitude(cache, proposed)
                     if log(rng_real2(rng)) < 2*(lognew-logold)
+                        counter[4] += 1
                         update_ele_config_fsz!(a, i, j, s, s, idx, cfg, num, spin, L)
                         update_ele_config_fsz!(b, j, i, t, t, idx, cfg, num, spin, L)
                         mask, logold = proposed, lognew
                     end
                     continue
                 end
-                if p.two_sz == -1 && rng_real2(rng)>=0.5
+                flip = p.two_sz == -1 && rng_real2(rng)>=0.5
+                counter[flip ? 5 : 1] += 1
+                if flip
                     a, i, j, s, t, reject=make_candidate_local_spin_flip_conduction(
                         idx,
                         cfg,
@@ -141,6 +147,7 @@ function canonical_sample!(
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
                 lognew = canonical_log_amplitude(cache, proposed)
                 if log(rng_real2(rng)) < 2*(lognew-logold)
+                    counter[flip ? 6 : 2] += 1
                     update_ele_config_fsz!(a, i, j, s, t, idx, cfg, num, spin, L)
                     mask, logold=proposed, lognew
                 end
@@ -151,6 +158,8 @@ function canonical_sample!(
             hop=path==4 ||
                 (path==5 && rng_real2(rng)>=0.5) ||
                 (path<4 && get_update_type(path, 0, rng)==HOPPING)
+            # C counts doublon moves as exchanges. Include rejected proposals.
+            counter[hop ? 1 : 3] += 1
             if pair || (hop && path>=4)
                 a=rng_mod(rng, m)
                 s=pair || rng_real2(rng)<0.5 ? 0 : 1
@@ -171,6 +180,7 @@ function canonical_sample!(
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
             lognew = canonical_log_amplitude(cache, proposed)
             if log(rng_real2(rng)) < 2*(lognew-logold)
+                counter[hop ? 2 : 4] += 1
                 update_ele_config!(a, i, j, s, idx, cfg, num, L, m)
                 if pair
                     update_ele_config!(b, i, j, t, idx, cfg, num, L, m)
@@ -252,6 +262,7 @@ function canonical_phys!(
         end
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
+        reduce_counter!(ctx, state)
         is_output_rank(ctx) && output_data_phys!(d, state, bin; output_dir = dir)
         drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, dir)
         callback===nothing || callback(bin, d, state.energy.etot, 0)

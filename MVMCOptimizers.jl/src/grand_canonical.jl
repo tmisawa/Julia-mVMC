@@ -66,6 +66,7 @@ struct GrandCanonicalCache{K,B}
     amplitudes::Dict{K,Tuple{ComplexF64,Float64}}
     envelopes::Dict{K,Float64}
     config::LanczosElectronConfig
+    counter::Vector{Int}
     matrix::Matrix{ComplexF64}
     pivots::Vector{Int}
     backflow::B
@@ -92,6 +93,7 @@ function GrandCanonicalCache(::Type{K}, data, state) where {K}
         Dict{K,Tuple{ComplexF64,Float64}}(),
         Dict{K,Float64}(),
         cfg,
+        state.electron_config.counter,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
         isempty(data.bf_params) ? nothing : BackflowBasis(data),
