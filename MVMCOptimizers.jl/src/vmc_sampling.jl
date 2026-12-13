@@ -1317,7 +1317,8 @@ function make_initial_sample!(
     ele_proj_cnt::Vector{Int},
     data::ExpertModeData,
     state::VMCOptimizationState,
-    rng::AbstractRNG = Random.GLOBAL_RNG,
+    rng::AbstractRNG = Random.GLOBAL_RNG;
+    check_only::Bool = false,
 )::Int
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -1365,8 +1366,9 @@ function make_initial_sample!(
         qp_start = 1
         qp_end = n_qp_full + 1
 
-        # Call calculate_m_all_fcmp! to check Pfaffian validity
-        flag = calculate_m_all_fcmp!(ele_idx, qp_start, qp_end, data, state)
+        # Screen every projection before choosing local QP slices. The real
+        # sampler only needs the status and builds its own working inverse.
+        flag = calculate_m_all_fcmp!(ele_idx, qp_start, qp_end, data, state; check_only)
 
         loop += 1
     end
@@ -1429,6 +1431,7 @@ function calculate_m_all_fcmp!(
     state::VMCOptimizationState,
     ;
     threaded::Bool = false,
+    check_only::Bool = false,
 )::Int
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -1480,11 +1483,12 @@ function calculate_m_all_fcmp!(
             qp_num + 1,  # qp_end relative to the subset (exclusive)
             n_site,
             n_size,  # n_elec in PfaPack = total electrons (2*Ne)
-            pfapack_workspace,  # Pre-allocated workspace
+            pfapack_workspace;
+            check_only,
         )
     end
 
-    if info != 0
+    if check_only || info != 0
         return info
     end
 
@@ -2781,7 +2785,7 @@ function vmc_make_sample!(
     # Retry loop for initial Pfaffian calculation (similar to C implementation)
     max_retries = 100
     retry_count = 0
-    result = 1
+    result = burn_flag ? 1 : 0  # Fresh samples already have every complex inverse.
     while result != 0 && retry_count < max_retries
         # Debug: Check tmp_ele_idx before calculate_m_all_fcmp!
         if retry_count == 0 && !_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)
@@ -5899,7 +5903,8 @@ function vmc_make_sample_real!(
             tmp_ele_proj_cnt,
             data,
             state,
-            rng,
+            rng;
+            check_only=true,
         )
         info = _comm1_max_status(ctx, info)
         if info != 0
@@ -5963,7 +5968,8 @@ function vmc_make_sample_real!(
                 tmp_ele_proj_cnt,
                 data,
                 state,
-                rng,
+                rng;
+                check_only=true,
             )
             result_init = _comm1_max_status(ctx, result_init)
             if result_init != 0
@@ -5997,7 +6003,8 @@ function vmc_make_sample_real!(
             tmp_ele_proj_cnt,
             data,
             state,
-            rng,
+            rng;
+            check_only=true,
         )
         info = _comm1_max_status(ctx, info)
         if info != 0

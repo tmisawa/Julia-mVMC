@@ -77,7 +77,12 @@ function exchange_counter_originals()
         real_mode = name == "vmc_make_sample_real!"
         kind = real_mode ? "real" : "complex"
         saved = read(joinpath(@__DIR__, "fixtures", "exchange_save_$kind.txt"), String)
+        # The historical implementation materialized all initial inverses
+        # twice. Restore its initialization calls before checking its SHA.
+        @test count("check_only=true,", body) == (real_mode ? 3 : 0)
         restored = replace(body,
+            r"rng;\n +check_only=true," => "rng,",
+            "result = burn_flag ? 1 : 0  # Fresh samples already have every complex inverse." => "result = 1",
             r"(?s)        # Save sample\n.*?(?=    # Copy to burn sample)" => saved * "\n",
             "!_valid_sample_sites(tmp_ele_idx, tmp_ele_num, n_site)" =>
                 "all(x -> x == 0 || x == -1, tmp_ele_idx)",

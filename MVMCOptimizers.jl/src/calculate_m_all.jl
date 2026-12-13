@@ -88,7 +88,8 @@ function calculate_m_all_child_fcmp!(
     v_t::Vector{ComplexF64},
     m_work::Matrix{ComplexF64},
     n_site::Int,
-    n_elec::Int
+    n_elec::Int;
+    check_only::Bool = false,
 )::Int
     n_size = n_elec  # Nsize = 2*Ne (total electrons)
     n_site2 = 2 * n_site
@@ -141,7 +142,11 @@ function calculate_m_all_child_fcmp!(
         return 1  # Error: non-finite Pfaffian
     end
 
+    # The initial configuration is screened before the sampler calculates
+    # its own inverse. A positive INFO still requires the finite-inverse
+    # check below, even when every paired pivot is usable (mVMC #188).
     info == 0 && (pf_m[] = pfaff)
+    check_only && info == 0 && return 0
 
     # Calculate inverse matrix using utu2inv! on the LTL-decomposed matrix
     # C++: utu2inv(n, invM, lda, iPiv, vT, bufM, lda)
@@ -234,7 +239,8 @@ function calculate_m_all_fcmp!(
     qp_end::Int,
     n_site::Int,
     n_elec::Int,
-    workspace::PfaPackWorkspace
+    workspace::PfaPackWorkspace;
+    check_only::Bool = false,
 )::Int
     qp_num = qp_end - qp_start
     n_size = n_elec
@@ -266,7 +272,7 @@ function calculate_m_all_fcmp!(
 
         # Get inverse matrix for this QP index
         # inv_m_array has shape (n_size, n_size, qp_num) - Julia column-major
-        inv_m = view(inv_m_array, :, :, qpidx)
+        inv_m = view(inv_m_array, :, :, check_only ? 1 : qpidx)
         # Pfaffian value (as Ref for in-place modification)
         pf_m = workspace.pf_complex
         pf_m[] = pf_m_array[qpidx]
@@ -282,7 +288,8 @@ function calculate_m_all_fcmp!(
             v_t,
             m_work,
             n_site,
-            n_elec
+            n_elec;
+            check_only,
         )
 
         if my_info != 0
