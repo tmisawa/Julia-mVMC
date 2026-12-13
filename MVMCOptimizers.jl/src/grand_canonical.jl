@@ -8,7 +8,6 @@ function validate_grand_canonical(data)
     p.nsrcg == 0 &&
     (p.lanczos_mode == 0 || (p.stabilized_lanczos && p.lanczos_mode==1)) &&
     p.nsp_gauss_leg >= 1 &&
-    p.nsplit_size == 1 &&
     !has_rbm_terms(data) &&
     isempty(data.opt_trans) &&
     data.update_weights === nothing ||
@@ -65,7 +64,9 @@ struct GrandCanonicalCache{K,B}
     anti::Bool
     triplet::Bool
     amplitudes::Dict{K,Tuple{ComplexF64,Float64}}
+    envelopes::Dict{K,Float64}
     config::LanczosElectronConfig
+    counter::Vector{Int}
     matrix::Matrix{ComplexF64}
     pivots::Vector{Int}
     backflow::B
@@ -90,7 +91,9 @@ function GrandCanonicalCache(::Type{K}, data, state) where {K}
         data.i_flg_orbital_general == 0,
         triplet,
         Dict{K,Tuple{ComplexF64,Float64}}(),
+        Dict{K,Float64}(),
         cfg,
+        state.electron_config.counter,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
         isempty(data.bf_params) ? nothing : BackflowBasis(data),
@@ -136,6 +139,7 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     matrix = view(cache.matrix, 1:n, 1:n)
     weights = data.qp_weights.qp_full_weight
     amplitude = zero(ComplexF64)
+    envelope = 0.0
     for q in eachindex(weights)
         offset = (q-1)*(2sites)^2
         for j = 1:n, i = 1:n
@@ -144,12 +148,18 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
         if n == 0
             amplitude += weights[q]
         elseif _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix)
-            amplitude += weights[q]*utu2pfa(n, matrix, n, cache.pivots)
+            term = weights[q]*utu2pfa(n, matrix, n, cache.pivots)
+            amplitude += term
+            data.modpara.lanczos_guide_eps > 0 && (envelope += abs(term))
         end
     end
     isfinite(amplitude) && isfinite(projection) ||
         error("Nonfinite grand canonical amplitude")
-    length(cache.amplitudes) >= 65536 && empty!(cache.amplitudes)
+    if length(cache.amplitudes) >= 65536
+        empty!(cache.amplitudes)
+        empty!(cache.envelopes)
+    end
+    data.modpara.lanczos_guide_eps > 0 && (cache.envelopes[mask] = envelope)
     return cache.amplitudes[mask] = (amplitude, projection)
 end
 
@@ -473,6 +483,15 @@ function grand_canonical_phys!(data, state, rng, ctx, dir, callback)
     )
 end
 
+# One chain per comm1. Assign each distinct mask and its entire accumulated
+# weight to one rank, including when the group is larger than the histogram.
+function local_visits(visits::Dict{K,Float64}, ctx) where {K}
+    ctx.size1 == 1 && return visits
+    pairs = MPI.bcast(collect(visits), 0, ctx.comm1)::Vector{Pair{K,Float64}}
+    lo, hi = split_loop(length(pairs), ctx.rank1, ctx.size1)
+    return @view pairs[lo+1:hi]
+end
+
 function gc_measure_bins!(
     cache::GrandCanonicalCache{K},
     state,
@@ -484,16 +503,18 @@ function gc_measure_bins!(
     d = cache.data
     p = d.modpara
     labels = zeros(Int, 2p.nsite)
-    mask, logold = gc_start(cache, rng, labels)
-    visits = Dict{K,Int}()
+    mask, logold = ctx.rank1 == 0 ? gc_start(cache, rng, labels) : (zero(K), 0.0)
+    visits = Dict{K,Float64}()
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
-        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
+        if ctx.rank1 == 0
+            mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
+        end
         number = zeros(2)
         anomalous = zeros(ComplexF64, length(d.anomalous_g))
-        for (config, count) in visits
-            gc_measure!(cache, config, Float64(count), state, number, anomalous)
+        for (config, weight) in local_visits(visits, ctx)
+            gc_measure!(cache, config, weight, state, number, anomalous)
         end
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
@@ -524,6 +545,16 @@ function gc_accumulate_energy!(state, mask, n, w, number, energy, canonical = fa
     number[2] += w*particles^2
 end
 
+# The sampler tracks log(abs(psi)) + log(projection). Use the same full
+# amplitude as the measurement, including when the cache had to evict it.
+function gc_reweight(amplitude, log_sampled)
+    psi, projection = amplitude
+    isfinite(psi) && !iszero(psi) || error("Invalid grand canonical measurement amplitude")
+    weight = exp(2 * (log(abs(psi)) + projection) - 2 * log_sampled)
+    isfinite(weight) || error("Nonfinite grand canonical sample weight")
+    return weight
+end
+
 function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
     p=cache.data.modpara
     empty!(visits)
@@ -533,7 +564,9 @@ function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
             mask, logold = gc_step!(cache, mask, logold, labels, rng)
         end
         sweep <= warmup && continue
-        visits[mask] = get(visits, mask, 0)+1
+        # Sum weights before grouping repeated visits to the same configuration.
+        w = p.reweight == 1 ? gc_reweight(gc_amplitude!(cache, mask), logold) : 1.0
+        visits[mask] = get(visits, mask, 0.0) + w
     end
     return mask, logold
 end

@@ -173,7 +173,8 @@ function vmc_para_opt!(
     grand_canonical = data.modpara.grand_canonical
     gc_burn = nothing
     histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
-    n_vmc_sample = histogram_sampling ? 1 : data.modpara.nvmc_sample
+    # SR-CG uses one derivative column per sample, even for repeated masks.
+    n_vmc_sample = histogram_sampling && n_sr_cg == 0 ? 1 : data.modpara.nvmc_sample
 
     state = VMCOptimizationState(
         n_site,
@@ -205,6 +206,7 @@ function vmc_para_opt!(
     # Optimization loop
     mpi_timing = ctx.is_mpi && get(ENV, "JULIA_MVMC_MPI_TIMING", "0") == "1"
     for step = 0:(n_steps-1)
+        is_output_rank(ctx) && output_time!(data, state, step, output_dir)
         # Progress output (rank0 のみ; C の CLI 出力は rank0 限定。plan review F5)
         if is_output_rank(ctx) &&
            (step == 0 || (n_steps < 20) || (step % max(1, n_steps ÷ 20) == 0))
@@ -237,7 +239,7 @@ function vmc_para_opt!(
             cache = GrandCanonicalCache(K, data, state)
             gc_burn = grand_canonical ?
                 gc_opt_step!(cache, state, rng, ctx, step, gc_burn, output_dir) :
-                canonical_opt_step!(cache, state, rng, step, gc_burn)
+                canonical_opt_step!(cache, state, rng, ctx, step, gc_burn)
         elseif !all_complex  # real
             # Convert to real arrays if needed ([69] MAll: real/complex copy)
             if !isempty(state.slater_matrix.slater_elm_real)
@@ -309,7 +311,7 @@ function vmc_para_opt!(
 
         # 6. Reduce counters (C ReduceCounter(comm_child2); serial is no-op)
         ctimer_start!(weightavg_diag_timer, 966)
-        reduce_counter!(ctx, state)
+        reduce_counter!(ctx, state; weighted = data.update_weights !== nothing)
         ctimer_stop!(weightavg_diag_timer, 966)
         ctimer_stop!(weightavg_diag_timer, 960)
         ctimer_stop!(timer, 21)
@@ -325,6 +327,7 @@ function vmc_para_opt!(
 
         # If skip_sr is set, only run step 0 and return after output
         if skip_sr
+            is_output_rank(ctx) && output_time!(data, state, step + 1, output_dir)
             ctimer_stop!(timer, 2)
             if callback !== nothing
                 energy = state.energy.etot
@@ -375,6 +378,7 @@ function vmc_para_opt!(
         end
     end
 
+    is_output_rank(ctx) && output_time!(data, state, n_steps, output_dir)
     # Final output (rank0 のみ; C `if(rank==0) outputData()` 相当)
     is_output_rank(ctx) && println("Start: Output opt params.")
     is_output_rank(ctx) && output_opt_data!(data, state; output_dir=output_dir)

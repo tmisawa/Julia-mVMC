@@ -190,7 +190,13 @@ end
         @test off_files == on_files
         @test !isempty(off_files)
         for name in off_files
-            @test read(joinpath(off_dir, name)) == read(joinpath(on_dir, name))
+            if occursin(r"_time_\d+\.dat$", name)
+                # Wall-clock timestamps vary. Keep all counter and rate fields.
+                fields(dir) = [first(split(line, ':')) for line in readlines(joinpath(dir, name))]
+                @test fields(off_dir) == fields(on_dir)
+            else
+                @test read(joinpath(off_dir, name)) == read(joinpath(on_dir, name))
+            end
         end
 
         # A diagnostic family enables the parent timer and writes the diag file

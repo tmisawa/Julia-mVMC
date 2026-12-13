@@ -60,6 +60,21 @@ function gc_gradient!(o, cache, mask, psi, orbital, sign, trans, phase, weights,
         ss = weights.spgl_sin_sin[beta+1]
         factor = weights.qp_full_weight[q]/psi
         pf = gc_inverse_component!(cache, cfg.ele_idx, n, q, L, work, vt)
+        if !isempty(d.opt_trans)
+            opt, fixed = divrem(q-1, length(weights.qp_fix_weight))
+            component = pf
+            if component === nothing
+                # Expand the first row when the inverse was unavailable.
+                component = zero(ComplexF64)
+                offset = (q-1)*(2L)^2 + 2L*cfg.ele_idx[1]
+                for j in 2:n
+                    component += cache.slater[offset+cfg.ele_idx[j]+1] *
+                        gc_cofactor!(cache, cfg.ele_idx, n, 1, j, q, L)
+                end
+            end
+            k = length(o) - 2length(d.opt_trans) + 2opt + 1
+            o[k] += weights.qp_fix_weight[fixed+1]*component/psi
+        end
         for j = 2:n, i = 1:(j-1)
             s, x = divrem(cfg.ele_idx[i], L)
             r, y = divrem(cfg.ele_idx[j], L)
@@ -101,26 +116,30 @@ function gc_opt_step!(
     d = cache.data
     p = d.modpara
     labels = burn === nothing ? zeros(Int, 2p.nsite) : burn[2]
-    if burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
+    if ctx.rank1 != 0
+        mask, logold = zero(K), 0.0
+    elseif burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
         mask, logold = gc_start(cache, rng, labels)
     else
         mask = burn[1]
         psi, proj = gc_amplitude!(cache, mask)
         logold = log(abs(psi))+proj
     end
-    visits = Dict{K,Int}()
-    mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step)
+    visits = Dict{K,Float64}()
+    if ctx.rank1 == 0
+        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step)
+    end
     clear_phys_quantity!(state)
     orbital, sign =
         cache.anti ? build_orbital_idx_sgn_matrices(d) :
         (d.orbital_idx_matrix, d.orbital_sgn)
     trans, _, phase = build_qp_trans_matrices(d)
-    number = zeros(2)
+    # Reduce the weight sum with the two particle-number moments.
+    number = zeros(3)
     sr = state.sr_opt
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
-    for (config, count) in visits
-        w = Float64(count)
+    for (config, w) in local_visits(visits, ctx)
         amplitude = gc_amplitude!(cache, config)
         energy = gc_local_energy(cache, config, amplitude)
         gc_accumulate_energy!(state, config, p.nsite, w, number, energy)
@@ -139,9 +158,11 @@ function gc_opt_step!(
         )
         calculate_oo!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o, w, energy, sr.sr_opt_size)
     end
+    number[3] = real(state.energy.wc)
     reduce_sum_to_root!(ctx, number)
     if is_output_rank(ctx)
-        number ./= p.nvmc_sample * ctx.size0
+        number[1] /= number[3]
+        number[2] /= number[3]
         output_gc(d, number, ComplexF64[], step, dir)
     end
     return mask, labels

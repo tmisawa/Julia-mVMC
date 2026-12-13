@@ -34,6 +34,11 @@ end
 function measurement_weight!(guide::NearZeroGuide, sample, ip, counts, data, state)
     pf = state.slater_matrix.pf_m_real
     magnitude, envelope = guide_amplitude(pf, 1, length(pf)+1, data, nothing, :none)
+    return guide_weight!(guide, magnitude, envelope, log_proj_val(counts, data),
+                         guide.stored[sample+1], data)
+end
+
+function guide_weight!(guide, magnitude, envelope, projection, sampled, data)
     stats = guide.stats
     stats[2] += magnitude < sqrt(data.modpara.lanczos_guide_eps)*envelope
     if magnitude == 0
@@ -41,7 +46,7 @@ function measurement_weight!(guide::NearZeroGuide, sample, ip, counts, data, sta
         stats[7] = 0.0
         return 0.0
     end
-    w = exp(2*(log(magnitude)+log_proj_val(counts, data))-guide.stored[sample+1])
+    w = exp(2*(log(magnitude)+projection)-sampled)
     if !isfinite(w) || w == 0
         stats[4] += 1
         return 0.0

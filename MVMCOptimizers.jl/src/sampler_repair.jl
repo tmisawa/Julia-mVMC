@@ -1,4 +1,4 @@
-# Temporary state for ordinary, real, hop/exchange first-step measurements.
+# Component repair for ordinary first-step measurements and shared drift logging.
 # The counters for exceptional events are cumulative across measurement bins.
 Base.@kwdef mutable struct SamplerRepair
     enabled::Bool
@@ -23,6 +23,8 @@ Base.@kwdef mutable struct SamplerRepair
     events::Vector{Int} = zeros(Int, 14)
     event_counts::Dict{String,Int} = Dict{String,Int}()
     recovery::Vector{Int} = zeros(Int, 4)
+    backflow::Bool = false
+    lanczos_rejects::Vector{Int} = zeros(Int, 2)
     details::IOBuffer = IOBuffer()
 end
 
@@ -34,9 +36,10 @@ function sampler_switch(name, ctx)
     return code
 end
 
-function sampler_repair(data, ctx)
+function sampler_repair(data, ctx; backflow = false)
     p = data.modpara
     supported =
+        !backflow &&
         p.lanczos_mode == 1 &&
         p.lanczos_step == 1 &&
         p.lanczos_guide_eps == 0 &&
@@ -47,21 +50,26 @@ function sampler_repair(data, ctx)
         !has_rbm_terms(data)
     repair = sampler_switch("MVMC_SAMPLER_REPAIR", ctx)
     log = sampler_switch("MVMC_SAMPLER_DRIFT_LOG", ctx)
-    if !supported && (repair == 1 || log == 1)
+    bf_log = backflow && data.i_flg_orbital_general == 0 && p.nsplit_size == 1
+    if log == 1 && !(supported || bf_log)
+        throw(ArgumentError("Drift logging requires a supported measurement path"))
+    end
+    if !supported && repair == 1
         throw(
             ArgumentError(
-                "Sampler repair and drift logging require real unguided first-step Lanczos with NExUpdatePath=1 and NSplitSize=1",
+                "Sampler repair requires real unguided first-step Lanczos with NExUpdatePath=1 and NSplitSize=1",
             ),
         )
     end
     enabled = supported && repair != 0
-    logging = log < 0 ? enabled : log == 1
+    logging = log < 0 ? enabled || (bf_log && p.lanczos_mode == 1) : log == 1
     enabled || logging || return nothing
     return SamplerRepair(;
         enabled,
         logging,
+        backflow,
         stored = zeros(p.nvmc_sample),
-        reference = zeros(get_n_qp_full(data)),
+        reference = zeros(backflow ? 0 : get_n_qp_full(data)),
     )
 end
 
@@ -72,6 +80,7 @@ function reset_repair_bin!(r::SamplerRepair, bin)
     r.max_drift = 0
     fill!(r.drift_counts, 0)
     fill!(r.recovery, 0)
+    fill!(r.lanczos_rejects, 0)
     fill!(view(r.events, 1:12), 0)
 end
 
@@ -272,10 +281,12 @@ end
 
 function measurement_weight!(r::SamplerRepair, sample, ip, counts, data, state)
     r.logging || return 1.0
+    record_drift!(r, log(abs(ip)), log_proj_val(counts, data), r.stored[sample+1])
+    return 1.0
+end
+
+function record_drift!(r, logip, proj, stored)
     r.samples += 1
-    logip = log(abs(ip))
-    proj = log_proj_val(counts, data)
-    stored = r.stored[sample+1]
     drift = abs(2*(logip+proj)-stored)
     r.events[7] += logip == -Inf
     if isfinite(drift)
@@ -286,7 +297,7 @@ function measurement_weight!(r::SamplerRepair, sample, ip, counts, data, state)
     else
         r.nonfinite += 1
     end
-    return 1.0
+    return nothing
 end
 
 function record_repair_measurement!(r, sample, ip, counts, data, energy, outcome)
@@ -333,6 +344,7 @@ function finish_lanczos_sampling!(
                 io,
                 "# Q bin samples nonfinite maxAbsDrift gt1e6 gt1e3 gt1 accepts refreshAccepts components",
             )
+            r.backflow && println(io, "# B bin lanczosRejectRebuild lanczosRejectNonfinite")
         end
         write(io, take!(r.details))
         @printf(io, "Q %d %d %d %.17e ", ismp, r.samples, r.nonfinite, r.max_drift)
@@ -348,6 +360,7 @@ function finish_lanczos_sampling!(
         )
         println(io, "Z ", ismp, " ", join(r.events, " "))
         println(io, "R ", ismp, " ", join(r.recovery, " "))
+        r.backflow && println(io, "B ", ismp, " ", join(r.lanczos_rejects, " "))
         !failed &&
             ismp+1 == data.modpara.n_data_qty_smp &&
             println(io, "F refreshTotal ", r.total)

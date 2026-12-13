@@ -4456,6 +4456,7 @@ function make_candidate_hopping_fsz(
     n_size::Int,
     two_sz::Int,
     rng::AbstractRNG,
+    projected::Bool = false,
 )
     icnt_max = n_site * n_site
 
@@ -4493,7 +4494,8 @@ function make_candidate_hopping_fsz(
         end
         icnt += 1
         # ele_cfg uses 1-based Julia indexing
-        if ele_cfg[rj+1+t*n_site] == -1 && loc_spn[rj+1] == 0
+        if ele_cfg[rj+1+t*n_site] == -1 && loc_spn[rj+1] == 0 &&
+           (!projected || ele_cfg[rj+1+(1-t)*n_site] == -1)
             break
         end
     end

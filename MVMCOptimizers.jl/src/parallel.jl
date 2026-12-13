@@ -288,16 +288,19 @@ function barrier(ctx::ParallelContext; which::Symbol = :comm0)
 end
 
 """
-    reduce_counter!(ctx, counter)
+    reduce_counter!(ctx, counter; weighted=false)
 
-C `ReduceCounter` 相当（mVMC/src/mVMC/vmcmake.c:496-508）: 先頭 6 要素
-（C `Counter_max=6`、global.h:369-373）だけを comm2 で allreduce し、
-**`ctx.rank2 == 0`（comm2-local root）だけ**へ書き戻す（A2。global rank0 ではない）。
-`counter[7:end]`（Julia の burn flag `counter[11]` を含む）は対象外（F10）。
+Reduce the C sampler counters over comm2 and write the result only on its
+local root. Weighted updates add pair-spin-flip attempts and accepts. Leave
+all other storage, including Julia's burn flag at index 11, untouched.
 """
-function reduce_counter!(ctx::ParallelContext, counter::AbstractVector{<:Integer})
+function reduce_counter!(
+    ctx::ParallelContext,
+    counter::AbstractVector{<:Integer};
+    weighted::Bool = false,
+)
     ctx.is_mpi || return counter
-    n = min(length(counter), 6)
+    n = min(length(counter), weighted ? 8 : 6)
     n == 0 && return counter
     recv = MPI.Allreduce(counter[1:n], +, ctx.comm2)
     if ctx.rank2 == 0

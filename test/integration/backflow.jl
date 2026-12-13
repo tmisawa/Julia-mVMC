@@ -163,3 +163,104 @@ end
         end
     end
 end
+
+@testset "BackFlow sampler drift" begin
+    for (name, lanczos, switch, enabled) in (
+        ("real", 1, nothing, true),
+        ("cmp", 1, nothing, true),
+        ("real", 1, "0", false),
+        ("cmp", 0, "1", true),
+        ("real", 0, nothing, false),
+        ("fsz", 1, nothing, false),
+    )
+        mktempdir() do dir
+            (; input, list, initial, mode) = prepare_backflow(dir, name, 1)
+            params = joinpath(input, "modpara.def")
+            write(params, replace(read(params, String),
+                r"NLanczosMode +0" => "NLanczosMode $lanczos",
+                r"NDataQtySmp +1" => "NDataQtySmp 2"))
+            output_dir = joinpath(dir, "native")
+            external = haskey(ENV, "MVMC_150_BIN")
+            withenv("MVMC_SAMPLER_DRIFT_LOG"=>switch, "MVMC_SAMPLER_REPAIR"=>"0") do
+                run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                external && run_mvmc_150(list; opt_para=initial)
+            end
+            file = "sampler_drift_r0000.dat"
+            native = joinpath(output_dir, file)
+            oracle = joinpath(input, file)
+            @test isfile(native) == enabled
+            external && @test isfile(oracle) == enabled
+            enabled || return
+            lines = readlines(native)
+            @test length(lines) == 14
+            @test lines[5] == "# B bin lanczosRejectRebuild lanczosRejectNonfinite"
+            @test last(lines) == "F refreshTotal 0"
+            for bin in 0:1
+                i = 6+4bin
+                @test parse.(Float64, split(lines[i])[2:end]) ≈ [bin,256,0,0,0,0,0,0,0,0] atol=1e-12
+                @test lines[i+3] == "B $bin 0 0"
+            end
+            if external
+                ref = readlines(oracle)
+                for (i, line) in enumerate(lines)
+                    if startswith(line, "Q ")
+                        @test parse.(Float64, split(line)[2:end]) ≈ parse.(Float64, split(ref[i])[2:end]) atol=1e-12
+                    else
+                        @test line == ref[i]
+                    end
+                end
+            end
+        end
+    end
+    for (name, key) in (("fsz", "MVMC_SAMPLER_DRIFT_LOG"), ("real", "MVMC_SAMPLER_REPAIR"))
+        mktempdir() do dir
+            (; list, initial, mode) = prepare_backflow(dir, name, 1)
+            withenv(key=>"1") do
+                @test_throws ArgumentError run_phys_cal_from_namelist(
+                    list; mode, opt_para=initial, output_dir=joinpath(dir, "native"),
+                )
+            end
+        end
+    end
+end
+
+@testset "BackFlow Lanczos rejection limit" begin
+    check = MVMCOptimizers.check_backflow_rejections
+    @test_throws ErrorException check(0, 0, true)
+    @test_throws ErrorException check(99, 1, true)
+    @test_logs (:warn, r"rejected 1/100") check(100, 1, true)
+    @test_logs check(100, 1, false)
+end
+
+@testset "BackFlow drift thresholds and bin reset" begin
+    drift = MVMCOptimizers.SamplerRepair(;
+        enabled=false, logging=true, backflow=true, stored=Float64[], reference=Float64[],
+    )
+    for delta in (0.0, 1e-5, 0.01, 1.5, Inf)
+        MVMCOptimizers.record_drift!(drift, 1.0, 0.5, 3.0 + delta)
+    end
+    @test drift.samples == 5
+    @test drift.nonfinite == 1
+    @test drift.max_drift == 1.5
+    @test drift.drift_counts == [3, 2, 1]
+    drift.lanczos_rejects[2] = 1
+    MVMCOptimizers.reset_repair_bin!(drift, 1)
+    @test drift.lanczos_rejects == [0, 0]
+    @test drift.samples == drift.nonfinite == drift.max_drift == 0
+end
+
+@testset "BackFlow SR-CG" begin
+    mktempdir() do dir
+        (; input, list, initial, mode) = prepare_backflow(dir, "real", 0)
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String), r"NSRCG +0" => "NSRCG 1",
+                              r"DSROptStaDel +[0-9.]+" => "DSROptStaDel 0.5"),
+              "\nNSROptCGMaxIter 4000\nDSROptCGTol 1e-10\n")
+        output_dir = joinpath(dir, "native")
+        result = run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+        @test result.status == 0
+        energies = [parse(Float64, first(split(row))) for row in readlines(joinpath(output_dir, "zvo_out.dat"))]
+        # Iterative SR stops at a residual threshold and can differ in iteration count.
+        @test energies ≈ [-2.976513665654313, -3.087577562058266, -3.240738409341258] atol=1e-7 rtol=0
+    end
+end

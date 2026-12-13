@@ -297,7 +297,6 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
     if !p.grand_canonical
         isempty(data.ls_terms) && validate_lanczos2(data)
         isempty(data.bf_params) &&
-        isempty(data.opt_trans) &&
         data.i_flg_orbital_general==0 &&
         0<p.nelec<p.nsite &&
         (p.nlocspin==0 || p.nex_update_path==2) || throw(
@@ -343,6 +342,7 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
         )
         power_stage!(ctx, Int[]) do
             is_output_rank(ctx) || return
+            output_time!(data, state, bin + 1, dir)
             if p.grand_canonical
                 number_file=@sprintf("%s_gc_pl_number_%03d.dat", p.c_data_file_head, index)
                 gc_power_number(

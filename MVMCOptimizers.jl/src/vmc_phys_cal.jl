@@ -170,6 +170,7 @@ function vmc_phys_cal!(
     # Note: C's VMCPhysCal does NOT call UpdateQPWeight() (unlike VMCParaOpt)
     # The QP weights are already initialized above
 
+    is_output_rank(ctx) && output_time!(data, state, 0, output_dir)
     if data.modpara.stabilized_lanczos
         return stabilized_phys!(data,state,ctx,output_dir,callback,all_complex)
     elseif canonical_cache
@@ -292,7 +293,7 @@ function vmc_phys_cal!(
         weight_average_green_func!(ctx, state)
 
         # Reduce counters (C ReduceCounter(comm_child2); serial is no-op)
-        reduce_counter!(ctx, state)
+        reduce_counter!(ctx, state; weighted = data.update_weights !== nothing)
         ctimer_stop!(timer, 21)
         mpi_timing && mpi_phase_report(ctx, "bin", ismp, sample_start_ns, main_start_ns,
                                        wait_start_ns, reduce_start_ns)
@@ -375,6 +376,7 @@ function output_data_phys!(
     if state.phys_quantities !== nothing
         output_green_func!(data, state, file_idx; output_dir = output_dir)
     end
+    output_time!(data, state, ismp + 1, output_dir)
 end
 
 """
