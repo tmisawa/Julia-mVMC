@@ -98,6 +98,7 @@ end
     include("../test_unit/test_unit_real_hop_threading.jl")
     include("../test_unit/test_unit_real_maincal_batch.jl")
     include("../test_unit/test_unit_green_threading.jl")
+    include("../test_unit/test_unit_gc_pick.jl")
     include("../test_unit/test_unit_gc_refinement.jl")
     include("../test_unit/test_unit_ordinary_complex_inverse.jl")
     include("../test_unit/test_unit_ordinary_complex_factor.jl")

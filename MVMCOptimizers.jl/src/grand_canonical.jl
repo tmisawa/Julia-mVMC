@@ -180,14 +180,18 @@ function gc_draw(rng, bound, anti)
     return Int(x % UInt32(bound))
 end
 
-function gc_pick(mask, first, n, full, k)
-    for i = first:(first+n-1)
-        if isodd(mask >> i) == full
-            k == 0 && return i
-            k -= 1
-        end
+@inline function gc_pick(mask, first, n, full, k)
+    # Keep the ascending orbital order used by C. Drop the first k matches,
+    # then check the selected bit belongs to the requested spin sector.
+    0 <= k < n || error("Invalid grand canonical proposal")
+    bits = (full ? mask : ~mask) >> first
+    for _ in 1:k
+        bits &= bits - one(bits)
     end
-    error("Invalid grand canonical proposal")
+    iszero(bits) && error("Invalid grand canonical proposal")
+    offset = trailing_zeros(bits)
+    offset < n || error("Invalid grand canonical proposal")
+    return first + offset
 end
 
 function gc_start(cache::GrandCanonicalCache{K}, rng, labels) where {K}
