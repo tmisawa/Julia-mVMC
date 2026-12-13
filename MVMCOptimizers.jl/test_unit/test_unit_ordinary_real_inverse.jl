@@ -144,6 +144,31 @@ end
     end
 end
 
+@testset "Paired real triangular updates preserve scalar order" begin
+    # Include partially filled panels, non-unit row strides and signed zeros.
+    # The old panel loop updates even zero coefficients, unlike DTRTI2.
+    for n in ((1:14)..., (65:71)..., 95, 127, 159, 191), stride in (1, 2)
+        src = [isodd(i+j) ? sin(i*j)/n : copysign(0.0, cos(i+j)) for i=1:n, j=1:n]
+        expected = copy(src)
+        for j in 2:n
+            for k in 1:j-1, i in 1:k-1
+                expected[i,j] += expected[k,j] * expected[i,k]
+            end
+            for i in 1:j-1
+                expected[i,j] = -expected[i,j]
+            end
+        end
+        storage = fill(-17.0, stride*n+2, n+2)
+        rows = 2:stride:stride*n+1
+        triangle = view(storage, rows, 2:n+1)
+        triangle .= src
+        reference = copy(storage)
+        reference[rows, 2:n+1] .= expected
+        MVMCOptimizers._ordinary_panel_trtri_real!(triangle)
+        @test isequal(storage, reference)
+    end
+end
+
 @testset "Composed real inverse pivots preserve the swap order" begin
     for n in (66, 96, 128, 192)
         a = [sin(i*j + 7i + 3j) + (j==i+1 ? 4.0 : 0.0) for i=1:n, j=1:n]
