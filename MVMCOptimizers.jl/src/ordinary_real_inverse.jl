@@ -38,13 +38,21 @@ function _ordinary_panel_trtri_real!(A::AbstractMatrix{Float64})
         last = min(j + 5, n)
         start = 1
         if last == j + 5
-            for k in 1:j-1
-                Base.Cartesian.@nexprs 6 b -> (a_b = A[k, j+b-1])
+            # The six columns share the same leading triangle. Apply two
+            # consecutive updates per load, preserving ascending k order.
+            # j is even, so the final unpaired update starts at j-1 below.
+            for k in 1:2:j-3
+                Base.Cartesian.@nexprs 6 b -> (x_b = A[k, j+b-1])
+                Base.Cartesian.@nexprs 6 b -> (y_b = A[k+1, j+b-1])
                 @simd ivdep for i in 1:k-1
-                    Base.Cartesian.@nexprs 6 b -> (A[i, j+b-1] += a_b * A[i, k])
+                    Base.Cartesian.@nexprs 6 b -> (
+                        A[i, j+b-1] = (A[i, j+b-1] + x_b * A[i, k]) + y_b * A[i, k+1]
+                    )
                 end
+                # Only the second update reaches row k.
+                Base.Cartesian.@nexprs 6 b -> (A[k, j+b-1] = x_b + y_b * A[k, k+1])
             end
-            start = j
+            start = j - 1
         end
         for r in j:last
             for k in start:r-1
