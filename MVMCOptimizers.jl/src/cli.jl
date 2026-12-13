@@ -134,9 +134,6 @@ function run_job(opt, group)
     # Solver dispatch uses the flags read from the orbital and RBM definitions.
     args = (; mode, output_dir, binary_output=opt.binary, opt_trans=opt.opt_trans, _group=group)
     root = MPI.Comm_rank(isnothing(group) ? MPI.COMM_WORLD : group) == 0
-    if root && mode != :fsz && any(x -> first(x) == "BF", files)
-        println("BackFlow non-FSZ path: Julia canonical sampling")
-    end
     if p.vmc_calc_mode == 1
         job = run_phys_cal_from_namelist(opt.list; opt_para=opt.initial, args...)
     elseif p.vmc_calc_mode == 0

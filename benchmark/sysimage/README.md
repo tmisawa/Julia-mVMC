@@ -12,6 +12,8 @@ JULIA_IMAGE_THREADS=5 julia --project=benchmark/sysimage benchmark/sysimage/buil
 
 ビルドは、同梱の 6 サイト Hubbard 鎖入力を一時作業ディレクトリに複製し、
 MPI の単一プロセスで最適化と物理量測定を実行してコンパイル対象を収集する。
+MPI ランチャーが標準出力や標準エラーにパイプを使う場合に備え、パイプへの出力と
+SR 診断値の書式変換も [事前コンパイル対象](launcher.jl) に含める。
 イメージはビルドしたマシンの CPU 命令に合わせる。異なる CPU、Julia、
 MPI の構成で再利用する場合や、ソース・依存関係を更新した場合は作り直す。
 実行時は同じ Julia のバージョンと MPI ライブラリを使い、イメージを全ランクから読める場所に置く。
@@ -23,6 +25,26 @@ mpiexec -n 4 julia -t1 --startup-file=no --project=. -J/tmp/mvmc.so tool/vmc.jl 
 比較用の [L=128 ベンチマーク](../cpu_l128/compare_mpi.py) は
 `--cli --sysimage /tmp/mvmc.so` で起動から終了までを計測する。
 `--cli` のみなら通常のパッケージキャッシュを使う。
+
+## 複素数、一般軌道、BackFlow、グランドカノニカル、Power-Lanczos を使う場合
+
+`--extended` を指定すると、通常の実数 Hubbard 鎖に加え、これらの入力例も
+同じ MPI セッションで実行し、コンパイルしたメソッドをイメージに含める。
+実数 Hubbard 鎖だけを実行する場合は省略できる。
+
+```sh
+JULIA_IMAGE_THREADS=5 julia --project=benchmark/sysimage benchmark/sysimage/build.jl \
+    --extended --strip-metadata --filter-stdlibs /tmp/mvmc-extended.so
+mpiexec -n 2 julia -t1 --startup-file=no --project=. -J/tmp/mvmc-extended.so \
+    tool/vmc.jl -e namelist.def initial.def
+```
+
+[追加の入力例](extended.jl) は複素数と一般軌道の Hubbard 鎖、
+グランドカノニカルの S1 と APBC_chain、実数 BackFlow の最適化と物理量測定、
+および実数 Hubbard 鎖の Power-Lanczos 第2ステップを含む。
+一般軌道の Hubbard 鎖と実数 BackFlow の物理量測定では第1ステップを使用する。
+ここに含まれない型や計算経路では実行時に追加コンパイルが発生しうる。
+確認するには Julia の引数に `--trace-compile=stderr` を付ける。
 
 ## 短いジョブ向けに起動時間を減らす
 

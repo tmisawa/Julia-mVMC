@@ -85,6 +85,13 @@ jobs:
         run: |
           OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --project=@. test/mpi/run_mpi_smoke.jl
 
+      - name: Check MPI sysimage signatures and exercise the extended workload
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.julia-version == '1.13' }}
+        run: |
+          julia --project=benchmark/sysimage -e 'using Pkg; Pkg.instantiate()'
+          julia --project=benchmark/sysimage benchmark/sysimage/runtests.jl
+          JULIA_MVMC_MPI=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=@. benchmark/sysimage/extended.jl
+
       - name: Run threading default C-parity guard
         if: ${{ matrix.os == 'ubuntu-latest' && (matrix.julia-version == '1.12' || matrix.julia-version == '1.13') }}
         shell: bash

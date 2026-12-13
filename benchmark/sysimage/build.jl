@@ -1,18 +1,20 @@
 using PackageCompiler
 
 function build_options(args)
-    usage = "Usage: build.jl [--strip-metadata] [--filter-stdlibs] DESTINATION"
+    usage = "Usage: build.jl [--strip-metadata] [--filter-stdlibs] [--extended] DESTINATION"
     isempty(args) && error(usage)
     destination = last(args)
     (isempty(destination) || startswith(destination, "-")) && error(usage)
     flags = args[1:end-1]
-    allunique(flags) && all(in(("--strip-metadata", "--filter-stdlibs")), flags) ||
+    allunique(flags) && all(in(("--strip-metadata", "--filter-stdlibs", "--extended")), flags) ||
         error(usage)
     compact = "--strip-metadata" in flags
     filtered = "--filter-stdlibs" in flags
+    workload = "--extended" in flags ? "extended.jl" : "workload.jl"
     # A filtered build must start from a fresh base. Let the requested
     # packages load their dependencies instead of forcing the entire graph.
     return (sysimage_path=abspath(destination),
+            precompile_execution_file=joinpath(@__DIR__, workload),
             sysimage_build_args=compact ? `--strip-metadata` : ``,
             incremental=!filtered, filter_stdlibs=filtered,
             include_transitive_dependencies=!filtered)
@@ -27,7 +29,7 @@ function build_image(args)
         create_sysimage(
             [:MVMCOptimizers, :MPI];
             project=root, cpu_target="native",
-            precompile_execution_file=joinpath(@__DIR__, "workload.jl"),
+            precompile_statements_file=joinpath(@__DIR__, "launcher.jl"),
             options...,
         )
     end
