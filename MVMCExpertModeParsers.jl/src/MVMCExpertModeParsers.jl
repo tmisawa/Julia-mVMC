@@ -118,6 +118,8 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     ls_files = Set{String}()
     bf_files = Dict{String,String}()
     spin_file = nothing
+    gc_anti = false
+    gc_orbitals = nothing
     for (name, file_path) in file_list
         key = lowercase(name)
         if key in ("bf","bfrange")
@@ -133,6 +135,11 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         end
         file_type = name
         full_path = joinpath(base_dir, file_path)
+        if gc_anti && file_type in ("Orbital", "OrbitalAntiParallel")
+            isnothing(gc_orbitals) || error("Duplicate GC anti-parallel orbital definitions")
+            gc_orbitals = read_gc_antiparallel!(data, full_path)
+            continue
+        end
         if file_type == "SpinJastrow"
             isnothing(spin_file) || error("Duplicate SpinJastrow")
             spin_file = full_path
@@ -151,6 +158,7 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
             parse_file_by_type!(data, file_type, full_path)
             if file_type == "ModPara" && data.modpara.grand_canonical &&
                !any(pair -> first(pair) in ("OrbitalGeneral", "OrbitalParallel"), file_list)
+                gc_anti = true
                 # GCAntiReadHeader indexes the full spin-orbital matrix by C int.
                 0 < data.modpara.nsite <= isqrt(typemax(Cint)) ÷ 2 ||
                     error("GC anti-parallel pairing requires 0 < Nsite and (2*Nsite)^2 <= INT_MAX")
@@ -175,7 +183,11 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     isnothing(spin_file) || read_spinjastrow!(data, spin_file)
     set_dh_opt_flags!(data)
     apply_rbm_opt_flags_from_files!(data, file_list, base_dir)
-    apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
+    if isnothing(gc_orbitals)
+        apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
+    else
+        set_orbital_opt_flags!(data, gc_orbitals.flags; orbital_complex=gc_orbitals.is_complex)
+    end
     set_opt_trans_opt_flags!(data)
     apply_bf_flags!(data,bf_flags)
     judge_orbital_mode!(data)

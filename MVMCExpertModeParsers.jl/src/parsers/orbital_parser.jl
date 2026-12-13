@@ -322,3 +322,67 @@ function read_general_orbitals(path,nsite,antiperiodic)
     end
     return terms,count
 end
+
+# C 1.5 GCAntiReadHeader / GCAntiReadOrbitals. Unlike the legacy reader,
+# this format has exact block lengths and a mandatory OptFlag permutation.
+function read_gc_antiparallel!(data::ExpertModeData, path::String)
+    n = data.modpara.nsite
+    apbc = data.modpara.nmp_trans < 0
+    lines = readlines(path; keep=true)
+    for (row, line) in enumerate(lines)
+        ncodeunits(line) - endswith(line, '\n') <= 4094 ||
+            error("$path:$row GC orbital line too long")
+    end
+    length(lines) >= 5 || error("$path incomplete GC orbital header")
+    function integer(token, row)
+        x = tryparse(Int64, token; base=10)
+        isnothing(x) && error("$path:$row expected a decimal integer")
+        return x
+    end
+    function header(row)
+        fields = split(lines[row])
+        length(fields) == 2 || error("$path:$row expected a label and one integer")
+        return integer(fields[2], row)
+    end
+    count = header(2)
+    1 <= count <= typemax(Cint) ÷ 2 || error("$path:2 invalid GC orbital count")
+    kind = header(3)
+    kind in (0, 1) || error("$path:3 ComplexType must be 0 or 1")
+    is_complex = kind == 1
+    # Check the file length before allocating tables from the declared sizes.
+    last_pair = 5 + n*n
+    last_flag = last_pair + count
+    length(lines) >= last_flag || error("$path incomplete GC orbital table")
+    for row in (last_flag+1):length(lines)
+        isempty(strip(lines[row])) || error("$path:$row unexpected content after OptFlag")
+    end
+    terms = Vector{OrbitalTerm}(undef, n*n)
+    seen = falses(n, n)
+    for row in 6:last_pair
+        fields = split(lines[row])
+        length(fields) == 4 || (!apbc && length(fields) == 3) ||
+            error("$path:$row invalid GC orbital column count")
+        i, j, idx = ntuple(k -> integer(fields[k], row), 3)
+        0 <= i < n && 0 <= j < n && 0 <= idx < count ||
+            error("$path:$row GC orbital index out of range")
+        seen[i+1, j+1] && error("$path:$row duplicate GC orbital pair ($i,$j)")
+        seen[i+1, j+1] = true
+        # A periodic file may include a fourth integer, but its sign is ignored.
+        sign = length(fields) == 4 ? integer(fields[4], row) : 1
+        apbc && !(sign in (-1, 1)) && error("$path:$row expected sign +1 or -1")
+        terms[row-5] = OrbitalTerm(i, j, idx, zero(ComplexF64), is_complex, apbc ? sign : 1)
+    end
+    flags = Dict{Int,Int}()
+    for row in (last_pair+1):last_flag
+        fields = split(lines[row])
+        length(fields) == 2 || error("$path:$row expected index and OptFlag")
+        idx, flag = integer(fields[1], row), integer(fields[2], row)
+        0 <= idx < count && flag in (0, 1) || error("$path:$row invalid GC orbital OptFlag")
+        haskey(flags, idx) && error("$path:$row duplicate GC orbital OptFlag $idx")
+        flags[idx] = flag
+    end
+    data.orbital_terms = terms
+    data.i_flg_orbital_anti_parallel = 1
+    data.modpara.n_orbital_idx = data.n_orbital_anti_parallel = count
+    return (; flags, is_complex)
+end
