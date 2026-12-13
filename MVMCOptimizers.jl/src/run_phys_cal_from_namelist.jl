@@ -111,6 +111,7 @@ function run_phys_cal_from_namelist(
     validate_supported_phys_cal_modpara(data.modpara)
     validate_supported_phys_cal_data(data)
     ctx = build_parallel_context(data.modpara.nsplit_size, _group)
+    data.modpara.grand_canonical && gc_input_audit(data, ctx)
 
     # 2. Seed the SFMT19937 RNG (C-compatible convention) and pass it to
     #    vmc_phys_cal! so its single internal RNG consumption is reproducible.

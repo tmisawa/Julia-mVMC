@@ -4,13 +4,18 @@ struct NearZeroGuide
     stored::Vector{Float64}
     # Samples, floored, exact zeros, skips, Σw, Σw², min w, max A/|P|.
     stats::Vector{Float64}
+    oracle::Union{Nothing,Vector{Tuple{Float64,Bool}}}
 end
+
+include("lanczos_oracle.jl")
 
 function lanczos_sampling(data, ctx)
     repair = sampler_repair(data, ctx)
     p = data.modpara
     if p.lanczos_guide_eps > 0
-        return NearZeroGuide(zeros(p.nvmc_sample), Float64[0, 0, 0, 0, 0, 0, Inf, 0])
+        oracle = lanczos_oracle_path(data, ctx) === nothing ? nothing :
+                 Vector{Tuple{Float64,Bool}}(undef, p.nvmc_sample)
+        return NearZeroGuide(zeros(p.nvmc_sample), Float64[0, 0, 0, 0, 0, 0, Inf, 0], oracle)
     end
     return repair
 end
@@ -35,12 +40,13 @@ function measurement_weight!(guide::NearZeroGuide, sample, ip, counts, data, sta
     pf = state.slater_matrix.pf_m_real
     magnitude, envelope = guide_amplitude(pf, 1, length(pf)+1, data, nothing, :none)
     return guide_weight!(guide, magnitude, envelope, log_proj_val(counts, data),
-                         guide.stored[sample+1], data)
+                         guide.stored[sample+1], data, sample+1)
 end
 
-function guide_weight!(guide, magnitude, envelope, projection, sampled, data)
+function guide_weight!(guide, magnitude, envelope, projection, sampled, data, index)
     stats = guide.stats
-    stats[2] += magnitude < sqrt(data.modpara.lanczos_guide_eps)*envelope
+    floored = magnitude < sqrt(data.modpara.lanczos_guide_eps)*envelope
+    stats[2] += floored
     if magnitude == 0
         stats[3] += 1
         stats[7] = 0.0
@@ -55,6 +61,7 @@ function guide_weight!(guide, magnitude, envelope, projection, sampled, data)
     stats[6] += w*w
     stats[7] = min(stats[7], w)
     stats[8] = max(stats[8], envelope/magnitude)
+    guide.oracle === nothing || (guide.oracle[index] = (envelope/magnitude, floored))
     return w
 end
 

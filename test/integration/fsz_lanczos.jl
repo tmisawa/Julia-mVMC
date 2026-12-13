@@ -24,5 +24,9 @@ using Test, MVMCOptimizers
                 @test numbers(joinpath(input, "output", file)) ≈ oracle atol=1e-9 rtol=0 nans=true
             end
         end
+        write(params, replace(read(params, String),
+            r"Ncond +6" => "Ncond 4", r"NExUpdatePath +0" => "NExUpdatePath 4"))
+        @test_throws "FSZ Lanczos requires NExUpdatePath=0" run_phys_cal_from_namelist(
+            list; mode=:fsz, opt_para=initial, output_dir)
     end
 end

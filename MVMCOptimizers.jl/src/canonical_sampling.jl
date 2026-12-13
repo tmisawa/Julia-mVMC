@@ -254,6 +254,7 @@ function canonical_phys!(
                     rethrow()
                 end
             end
+            dump_lanczos_oracle!(d, state, ctx, guide, sequence)
             guide === nothing || finish_lanczos_sampling!(guide, d, ctx, bin, dir)
         end
         number=zeros(2)
@@ -405,7 +406,7 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
             sampled = 2canonical_log_amplitude(cache, mask)
             amplitude, projection = gc_amplitude!(cache, mask)
             weight = guide_weight!(guide, abs(amplitude), cache.envelopes[mask],
-                                   projection, sampled, cache.data)
+                                   projection, sampled, cache.data, i)
             iszero(weight) && continue
         end
         visits[mask] = get(visits, mask, 0.0) + weight

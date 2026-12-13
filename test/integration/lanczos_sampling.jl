@@ -25,14 +25,34 @@ using MVMCOptimizers
                 write(para, text)
                 output_dir = joinpath(dir, "native")
                 opt_para = joinpath(root, "zqp_opt.dat")
+                dump = joinpath(dir, "native.samples")
+                reference_dump = joinpath(dir, "c.samples")
                 withenv(
+                    "MVMC_LANCZOS_ORACLE_DUMP" => (kind == "guide" ? dump : "0"),
                     "MVMC_SAMPLER_REPAIR"=>nothing,
                     "MVMC_SAMPLER_DRIFT_LOG"=>nothing,
                 ) do
                     run_phys_cal_from_namelist(list; mode = :real, opt_para, output_dir)
                     if haskey(ENV, "MVMC_150_BIN")
-                        run_mvmc_150(list; opt_para)
+                        withenv("MVMC_LANCZOS_ORACLE_DUMP" => reference_dump) do
+                            run_mvmc_150(list; opt_para)
+                        end
                     end
+                end
+                if kind == "guide"
+                    rows = split.(readlines(dump))
+                    @test all(row -> row[end-3] == "guide", rows)
+                    @test any(row -> row[end] == "1", rows)
+                    if haskey(ENV, "MVMC_150_BIN")
+                        expected = split.(readlines(reference_dump))
+                        @test length(rows) == length(expected)
+                        for (row, ref) in zip(rows, expected)
+                            @test row[end] == ref[end]
+                            @test parse.(Float64, row[end-2:end-1]) ≈ parse.(Float64, ref[end-2:end-1]) atol=1e-10
+                        end
+                    end
+                else
+                    @test !isfile(dump)
                 end
                 for tag in tags
                     function row(path)

@@ -90,6 +90,7 @@ function vmc_para_opt!(
     validate_supported_modpara(data.modpara)
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
     validate_supported_para_opt_data(data)
+    backflow_sampler_path(data, ctx)
 
     # C-compatible section timer. `nothing` -> disabled singleton (no-op
     # start/stop). When run_para_opt_from_namelist enables it, a concretely
@@ -172,6 +173,7 @@ function vmc_para_opt!(
     n_qp_full = get_n_qp_full(data)
     grand_canonical = data.modpara.grand_canonical
     gc_burn = nothing
+    sr_dump = grand_canonical && bcast_scalar(ctx, !isempty(get(ENV, "MVMC_GC_SR_DUMP", "")))
     histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
     # SR-CG uses one derivative column per sample, even for repeated masks.
     n_vmc_sample = histogram_sampling && n_sr_cg == 0 ? 1 : data.modpara.nvmc_sample
@@ -307,6 +309,7 @@ function vmc_para_opt!(
         else
             weight_average_sr_opt!(ctx, state, weightavg_diag_timer)
         end
+        sr_dump && dump_gc_sr(ctx, step, state.sr_opt, n_proj, data.modpara.nstore_o)
         ctimer_stop!(timer, 25)
 
         # 6. Reduce counters (C ReduceCounter(comm_child2); serial is no-op)

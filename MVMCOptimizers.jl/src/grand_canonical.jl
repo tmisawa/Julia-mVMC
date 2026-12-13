@@ -1,3 +1,5 @@
+include("gc_input_dump.jl")
+
 # Variable-particle-number VMC. Use canonical Fock order for amplitudes and
 # operator signs. Keep C's mutable electron labels separately for proposal draws.
 function validate_grand_canonical(data)
@@ -190,7 +192,12 @@ function gc_start(cache::GrandCanonicalCache{K}, rng, labels) where {K}
     p = cache.data.modpara
     sites = p.nsite
     n = 2*((p.gc_init_nelec < 0 ? sites : p.gc_init_nelec) ÷ 2)
-    p.nsp_stot > 0 && return gc_spin_start(cache, rng, n)
+    fill!(labels, -1)
+    if p.nsp_stot > 0
+        mask, weight = gc_spin_start(cache, rng, n)
+        gc_sorted_labels!(labels, mask)
+        return mask, weight
+    end
     for attempt = 1:10000
         mask = zero(K)
         for j = 0:(n-1)
@@ -233,7 +240,7 @@ end
 
 # Single-pair updates cannot cross a forbidden particle sector. Mix in
 # global balanced redraws, two-pair moves and (for S>0) spin exchanges.
-function gc_bridge(cache, mask, logold, rng, u, sites, m)
+function gc_bridge(cache, mask, logold, rng, u, sites, m, labels=nothing)
     proposed = mask
     ratio = 1.0
     if u<1
@@ -272,7 +279,21 @@ function gc_bridge(cache, mask, logold, rng, u, sites, m)
     psi, proj = gc_amplitude!(cache, proposed)
     iszero(psi) && return mask, logold
     lognew = log(abs(psi))+proj
-    return log(draw)<2*(lognew-logold)+log(ratio) ? (proposed, lognew) : (mask, logold)
+    if log(draw)<2*(lognew-logold)+log(ratio)
+        labels === nothing || gc_sorted_labels!(labels, proposed)
+        return proposed, lognew
+    end
+    return mask, logold
+end
+
+function gc_sorted_labels!(labels, mask)
+    fill!(labels, -1)
+    k = 0
+    for i in eachindex(labels)
+        isodd(mask >> (i-1)) || continue
+        k += 1
+        labels[k] = i-1
+    end
 end
 
 function gc_step!(
@@ -281,7 +302,8 @@ function gc_step!(
     logold,
     labels,
     rng,
-)::Tuple{K,Float64} where {K}
+    ::Val{trace} = Val(false),
+)::Tuple{K,Float64} where {K,trace}
     n = count_ones(mask)
     sites = cache.data.modpara.nsite
     full = 2sites
@@ -289,7 +311,7 @@ function gc_step!(
     if cache.data.modpara.nsp_gauss_leg > 1
         bridge = 64rng_real2(rng)
         if bridge < (cache.data.modpara.nsp_stot > 0 ? 25 : 17)
-            return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2)
+            return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2, trace ? labels : nothing)
         end
     end
     u = rng_real2(rng)
@@ -331,14 +353,22 @@ function gc_step!(
     iszero(psi) && return mask, logold
     lognew = log(abs(psi))+proj
     if log(draw) < 2*(lognew-logold)+log(ratio)
-        if !anti
+        if !anti || trace
+            if anti && (hop || !add)
+                active = @view labels[1:n]
+                a = findfirst(==(i), active)::Int
+                if !hop
+                    a, b = minmax(a, findfirst(==(j), active)::Int)
+                end
+            end
             if hop
                 labels[a] = j
             elseif add
                 labels[n+1], labels[n+2] = i, j
             else
-                labels[b] = labels[n]
-                labels[a] = labels[n-1]
+                # C dumps the inactive suffix as well as the occupied labels.
+                labels[b], labels[n] = labels[n], labels[b]
+                labels[a], labels[n-1] = labels[n-1], labels[a]
             end
         end
         return proposed, lognew
@@ -508,9 +538,11 @@ function gc_measure_bins!(
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
+        dump = gc_state_dump(ctx, cache, labels, mask, bin)
         if ctx.rank1 == 0
-            mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
+            mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin, dump)
         end
+        dump === nothing || finish_gc_dump!(dump, ctx)
         number = zeros(2)
         anomalous = zeros(ComplexF64, length(d.anomalous_g))
         for (config, weight) in local_visits(visits, ctx)
@@ -555,18 +587,86 @@ function gc_reweight(amplitude, log_sampled)
     return weight
 end
 
-function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin)
+# C records the mutable particle order, including unused entries, whereas
+# amplitudes in the Julia cache always use increasing spin-orbital order.
+function gc_state_dump(ctx, cache, labels, mask, bin)
+    base = get(ENV, "MVMC_GC_STATE_DUMP", "")
+    mode = isempty(base) ? 0 : get(ENV, "MVMC_GC_STATE_AMPLITUDE", "") == "1" ? 2 : 1
+    # The leader tracks labels for the whole chain if any split rank requests
+    # a trace. All ranks must agree to enter the broadcast at the end of the bin.
+    shared = ctx.size1 > 1 ? MPI.Allreduce(mode, max, ctx.comm1) : mode
+    shared == 0 && return nothing
+    rank = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
+    dump = (; path="$base.rank$rank", io=IOBuffer(), amplitude=shared == 2, mode)
+    if bin > 0 && ctx.rank1 == 0
+        gc_dump_record!(dump, cache, labels, mask, "RESTORE", -1)
+    end
+    return dump
+end
+
+function gc_dump_record!(dump, cache, labels, mask, tag, sample)
+    io = dump.io
+    n = count_ones(mask)
+    cfg = gc_config!(cache, mask)
+    make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, cache.data)
+    positions = fill(-1, length(labels))
+    for k = 1:n
+        positions[labels[k]+1] = k-1
+    end
+    print(io, tag, ' ', sample, ' ', n)
+    for entries in (labels, positions, cfg.ele_num, cfg.ele_proj_cnt)
+        entries === labels || print(io, " |")
+        for x in entries
+            print(io, ' ', x)
+        end
+    end
+    if sample >= 0 && dump.amplitude
+        odd = false
+        for j = 2:n, i = 1:(j-1)
+            odd ⊻= labels[i] > labels[j]
+        end
+        ip = first(gc_amplitude!(cache, mask))
+        logip = log(odd ? -ip : ip)
+        @printf(io, " | LOGIP %a %a", real(logip), imag(logip))
+    end
+    println(io)
+end
+
+function finish_gc_dump!(dump, ctx)
+    # Only the leader samples. Replicate its records for the other split ranks.
+    bytes = take!(dump.io)
+    ctx.size1 > 1 && (bytes = MPI.bcast(bytes, 0, ctx.comm1))
+    dump.mode == 0 && return
+    try
+        # C uses D_FileNameMax (256) + 64 bytes, including the terminator.
+        ncodeunits(dump.path) < 320 || throw(ArgumentError("MVMC_GC_STATE_DUMP path is too long"))
+        content = dump.amplitude && dump.mode == 1 ?
+                  replace(String(bytes), r" \| LOGIP [^\n]+" => "") : bytes
+        open(io -> write(io, content), dump.path, "a")
+    catch err
+        if ctx.is_mpi
+            @error "Failed to write MVMC_GC_STATE_DUMP" path=dump.path exception=err
+            MPI.Abort(MPI.COMM_WORLD, 1)
+        end
+        rethrow()
+    end
+    return nothing
+end
+
+function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin, dump=nothing)
     p=cache.data.modpara
     empty!(visits)
     warmup = bin == 0 ? p.nvmc_warmup : 1
     for sweep = 1:(warmup+p.nvmc_sample)
         for _ = 1:(p.nvmc_interval*p.nsite)
-            mask, logold = gc_step!(cache, mask, logold, labels, rng)
+            mask, logold = gc_step!(cache, mask, logold, labels, rng, Val(dump !== nothing))
         end
         sweep <= warmup && continue
+        dump === nothing || gc_dump_record!(dump, cache, labels, mask, "SAMPLE", sweep-warmup-1)
         # Sum weights before grouping repeated visits to the same configuration.
         w = p.reweight == 1 ? gc_reweight(gc_amplitude!(cache, mask), logold) : 1.0
         visits[mask] = get(visits, mask, 0.0) + w
     end
+    dump === nothing || gc_dump_record!(dump, cache, labels, mask, "STORE", -1)
     return mask, logold
 end
