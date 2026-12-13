@@ -8,6 +8,7 @@ include("build.jl")
                   ["--extended", "--filter-stdlibs", "--strip-metadata"])
         opts = build_options([flags; "out.so"])
         workload = "--extended" in flags ? "extended.jl" : "workload.jl"
+        @test opts.script == (VERSION < v"1.12" ? joinpath(@__DIR__, "io_111.jl") : nothing)
         @test opts.precompile_execution_file == joinpath(@__DIR__, workload)
         @test isfile(opts.precompile_execution_file)
         @test opts.sysimage_path == abspath("out.so")

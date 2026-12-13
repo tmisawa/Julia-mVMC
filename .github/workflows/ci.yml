@@ -85,6 +85,13 @@ jobs:
         run: |
           OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --project=@. test/mpi/run_mpi_smoke.jl
 
+      - name: Check Julia 1.11 sysimage output specializations
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.julia-version == '1.11' }}
+        run: |
+          julia --project=benchmark/sysimage -e 'using Pkg; Pkg.instantiate()'
+          julia --project=benchmark/sysimage benchmark/sysimage/runtests.jl
+          julia --project=@. -e 'import MPI; include("benchmark/sysimage/io_111.jl")'
+
       - name: Check MPI sysimage signatures and exercise the extended workload
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.julia-version == '1.13' }}
         run: |
