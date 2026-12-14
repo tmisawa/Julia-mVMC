@@ -6,21 +6,29 @@ Julia-mVMC is a Julia implementation of the mVMC many-variable variational
 Monte Carlo workflow. It reads C-mVMC expert-mode `.def` input files and focuses
 on reproducible compatibility with the C reference implementation.
 
-The v0.5.0 manual describes the public, verified scope of the current release.
-It is not a full replacement for every C-mVMC feature. Unsupported combinations
-are documented explicitly and should fail early rather than silently producing
-incompatible results.
+This v0.5.0 manual describes the public, verified scope of the current release,
+which targets partial C mVMC 1.5.0 compatibility. It is not a full replacement
+for every C-mVMC feature. Unsupported combinations are documented explicitly
+and should fail early rather than silently producing incompatible results.
+The detailed 1.5.0 gap list is maintained in
+[C mVMC 1.5.0 compatibility](https://github.com/tmisawa/Julia-mVMC/blob/main/docs/mvmc-1.5.0.md).
 
-## v0.5.0 status
+## Current (v0.5.0) status
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | `VMCParaOpt` | Verified | Strict first-10-step C-reference checks, C ctest-equivalent gates, and serial / MPI `NSRCG = 1` first-step tolerance gates. |
 | `VMCPhysCal` | Verified for supported paths | One-body, direct two-body, and factored/product two-body Green functions are C-referenced for supported fixtures. |
-| Full Lanczos PhysCal | Verified for supported paths | `NLanczosMode = 1/2` output is C-referenced on the sz-conserved `NSplitSize = 1` path. |
-| MPI parallelization | Partially verified / smoke-tested | Direct-SR split, standard-projection split, SR-CG `NSplitSize = 1`, rank0 output, and PhysCal split paths have targeted smoke gates. |
+| Full Lanczos PhysCal | Verified for supported paths | `NLanczosMode = 1/2` is C-referenced on the sz-conserved `NSplitSize = 1` gate. Spin-conserving Lanczos also supports `NSplitSize > 1` with multiple OptTrans sectors. FSZ/general-orbital Lanczos is first-step only. |
+| Power-Lanczos | Verified for supported paths | First-step stabilized estimator, second step (`NLanczosStep = 2`), support audit, guided sampling, projection repair and `LsTrans` / `LsInterAll`. |
+| Grand canonical VMC | Supported on CPU | Measurements, direct SR and first-step stabilized Power-Lanczos. Anti-parallel and general pairing, momentum/spin projection, anomalous terms and `AnomalousG` are covered. |
+| BackFlow | Supported on CPU (fixed particle number) | Real and complex parameters, FSZ, momentum projection / anti-periodic boundaries, measurements, direct SR, first-step Power-Lanczos, `PairHop` / `Exchange` / `InterAll`, and N-body terms. |
+| N-body operators | Supported on CPU | `NBodyG` measurement and `NBodyInterAll` interactions with the C 1.5 combination restrictions. |
+| Real RBM, `InUpdateWeight`, `OutputDir` | Supported on CPU | Real RBM factors, weighted `NExUpdatePath = 2` updates, and output-directory handling. |
+| MPI parallelization | Partially verified / smoke-tested | Direct-SR split, standard-projection split, multiple OptTrans sectors, SR-CG `NSplitSize = 1`, rank0 output, and PhysCal split paths have targeted smoke gates. |
+| Standard mode | External C generator | `tool/vmc.jl -s` calls C mVMC's `vmcdry.out`; there is no native StdFace implementation yet. |
 | Shared-memory threading | Experimental opt-in | Conservative inner-loop opt-ins only. Sample-level Markov-chain threading is intentionally disabled for C parity. |
-| BackFlow | Not supported | Planned for a future release. |
+| GPU | Experimental | Real/sz-conserved direct SR only; grand-canonical, BackFlow, Lanczos and N-body paths are not GPU-enabled. |
 
 ## Wave-function convention
 
@@ -41,9 +49,9 @@ E = \frac{\langle \Psi | H | \Psi \rangle}
          {\langle \Psi | \Psi \rangle}.
 ```
 
-The implementation goal for v0.5.0 is not to introduce new stochastic
-semantics. Verified paths should match the C reference within the documented
-floating-point tolerances.
+The implementation goal for the current release is not to introduce new
+stochastic semantics. Verified paths should match the C reference within the
+documented floating-point tolerances.
 
 ## Manual map
 

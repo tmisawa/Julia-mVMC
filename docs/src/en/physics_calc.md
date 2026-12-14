@@ -2,8 +2,8 @@
 
 [日本語](../ja/physics_calc.md)
 
-`VMCPhysCal` (`NVMCCalMode = 1`) is C-verified for supported paths in v0.5.0.
-Use `run_phys_cal_from_namelist` for file-based workflows.
+`VMCPhysCal` (`NVMCCalMode = 1`) is C-verified for supported paths in the
+current release. Use `run_phys_cal_from_namelist` for file-based workflows.
 
 ## Green functions
 
@@ -24,14 +24,20 @@ G_{\mathrm{ex}} =
 
 ## Full Lanczos PhysCal
 
-`NLanczosMode = 1/2` output is supported for sz-conserved `NSplitSize = 1`
-PhysCal runs. The gate compares:
+`NLanczosMode = 1/2` output is supported for sz-conserved PhysCal runs. The
+strict C-reference gate uses `NSplitSize = 1` and compares:
 
 - `zvo_ls_out_001.dat`;
 - `zvo_ls_qqqq_001.dat`;
 - `zvo_ls_cisajs_001.dat`;
 - `zvo_ls_cisajscktalt_001.dat`;
 - `zvo_ls_cisajscktaltex_001.dat` when `TwoBodyGEx` is present.
+
+Spin-conserving Lanczos also supports `NSplitSize > 1` with multiple OptTrans
+sectors. For `OrbitalGeneral` / FSZ, Lanczos is first-step energy measurement
+only (`NLanczosMode = 1`, `NLanczosStep = 1`) and uses diagonal plus Transfer
+Hamiltonian terms; OptTrans, Twist, reweighting and spin projection are not
+combined with it.
 
 ## MPI PhysCal
 
@@ -45,6 +51,8 @@ self-consistency for the same chain count.
 
 The following combinations are unsupported.
 
-- FSZ Lanczos with spin projection or OptTrans.
+- FSZ/general-orbital Lanczos beyond the first step.
+- FSZ Lanczos with spin projection, OptTrans, Twist, reweighting, or
+  `PairHop` / `Exchange` / `InterAll` / N-body Hamiltonian terms.
 
 Unsupported combinations raise errors rather than silently producing output.

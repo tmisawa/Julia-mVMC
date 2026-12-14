@@ -6,18 +6,18 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 `namelist.def` で、そこに書かれた path は `namelist.def` のある directory からの
 相対 path として解決します。
 
-この page では Julia-mVMC v0.5.0 の対応状況をまとめます。入力構文や keyword の
-詳細は C-mVMC manual の
+この page では現在の v0.5.0 の対応状況をまとめます。C mVMC 1.5.0 への部分対応を
+含みます。入力構文や keyword の詳細は C-mVMC manual の
 [Input files for Expert mode](https://issp-center-dev.github.io/mVMC/docs/expert.html)
 および [Input files for Standard mode](https://issp-center-dev.github.io/mVMC/docs/standard.html)
 を参照してください。Julia-mVMC は expert-mode `.def` file を直接読み込みます。
 Standard-mode file が必要な場合は、C-mVMC の `vmcdry.out` workflow で expert-mode
-file に変換して利用します。
+file に変換して利用します。StdFace の native 実装はまだありません。
 
 ## Core files
 
-| File / keyword | Purpose | v0.5.0 status |
-|----------------|---------|---------------|
+| File / keyword | Purpose | Status |
+|----------------|---------|--------|
 | `namelist.def` | 他の入力 file の一覧 | Supported |
 | `modpara.def` (`ModPara`) | system size, sampling, SR setting, RNG seed | Supported |
 | `locspn.def` (`LocSpin`) | local-spin site flags | Supported |
@@ -28,25 +28,37 @@ file に変換して利用します。
 | `exchange.def` (`Exchange`) | spin exchange | Supported |
 | `interall.def` (`InterAll`) | general four-fermion interaction | spin metadata fallback 付きで supported |
 | `pairhop.def` / `pairhopp.def` (`PairHop`) | pair hopping | non-FSZ / FSZ path で supported |
+| `nbodyg.def` (`NBodyG`) | N 体相関関数の測定 | supported。C 1.5 と同じ組み合わせ制限あり |
+| `nbodyinterall.def` (`NBodyInterAll`) | N 体相互作用 | 複素変分パラメータと `NLanczosMode = 0` で supported |
+| `anomalousterm.def` (`AnomalousTerm`) | 対生成・対消滅のハミルトニアン項 | グランドカノニカルで supported |
+| `anomalousg.def` (`AnomalousG`) | 異常相関関数の測定 | グランドカノニカルの測定で supported |
+| `rangebf.def` (`BFRange`) と `bf.def` (`BF`) | BackFlow の range と parameter group | CPU・粒子数固定で supported |
+| `lstrans.def` (`LsTrans`) と `lsinterall.def` (`LsInterAll`) | 独立 Lanczos 演算子 | 安定化第1ステップで supported |
+| `Lattice` + `Twist` | twist 演算子と境界位相 | CPU で supported |
 
 ## Variational-parameter / projection files
 
-| File / keyword | Purpose | v0.5.0 status |
-|----------------|---------|---------------|
+| File / keyword | Purpose | Status |
+|----------------|---------|--------|
 | `gutzwilleridx.def` (`Gutzwiller`) | Gutzwiller correlator indexing | Supported |
 | `jastrowidx.def` (`Jastrow`) | Jastrow correlator indexing | Supported |
+| `spinjastrowidx.def` (`SpinJastrow`) | spin density の Jastrow 因子 | 実数パラメータで supported |
 | `dh2.def`, `dh4.def` (`DH2`, `DH4`) | doublon-holon projection slices | Supported |
 | `orbitalidx.def` (`Orbital`) | Slater orbital indexing | Supported |
 | `orbitalidxgen.def` (`OrbitalGeneral`) | FSZ/generalized orbital indexing | Supported |
 | `orbitalidxpara.def` (`OrbitalParallel`) | parallel-orbital block | Supported |
+| `OrbitalAntiParallel` | グランドカノニカルの反平行ペアリング | Supported |
 | `qptransidx.def` (`TransSym`) | quantum-number projection symmetry | Supported |
 | `opttrans.def` (`OptTrans`) | OptTrans mapping and weights | 直接法 SR・通常測定・スピン保存系の Lanczos で MPI 分割も可能。 |
+| `updateweight.def` (`InUpdateWeight`) | `NExUpdatePath = 2` 更新の相対重み | Supported |
 | `initial.def` | initial variational parameters, RBM triples | 存在すれば auto-detect |
+| `ChargeRBM_*`, `SpinRBM_*`, `GeneralRBM_*` | RBM layer と結合 | CPU で supported。実数 RBM も supported |
+| `InChargeRBM_*`, `InSpinRBM_*`, `InGeneralRBM_*` | RBM parameter overlay | Supported |
 
 ## Measurement files
 
-| File / keyword | Output | v0.5.0 status |
-|----------------|--------|---------------|
+| File / keyword | Output | Status |
+|----------------|--------|--------|
 | `greenone.def` (`OneBodyG`) | `zvo_cisajs_*.dat` | Supported |
 | `greentwo.def` (`TwoBodyG`) | `zvo_cisajscktalt_*.dat` | Supported |
 | `greentwoex.def` (`TwoBodyGEx`) | `zvo_cisajscktaltex_*.dat` | verified PhysCal path で supported |

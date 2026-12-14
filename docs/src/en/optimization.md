@@ -31,6 +31,10 @@ result = run_para_opt_from_namelist(
 | `seed` | optional SFMT19937 seed override |
 | `initial_def` | `:auto`, `:none`, or an explicit `initial.def` path |
 
+For `NVMCCalMode = 0`, the C mVMC 1.5 contract is enforced at parse and runtime
+entry points: `NSROptItrStep >= 1` and
+`1 <= NSROptItrSmp <= NSROptItrStep`.
+
 ## Verified models
 
 The strict public integration gate compares the first 10 SR steps against
@@ -50,8 +54,8 @@ A broader C ctest-equivalent gate covers supported standard fixtures and
 
 Sample-parallel MPI supports:
 
-- direct SR (`NSRCG = 0`) with `NSplitSize >= 1` and `NQPFull = 1`;
-- direct SR with multiple OptTrans sectors for spin-conserving or general orbitals;
+- direct SR (`NSRCG = 0`) with `NSplitSize >= 1`;
+- multiple OptTrans sectors for spin-conserving or general orbitals;
 - standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`.
 
 Smoke gates cover rank0-only output, comm0 reductions, direct-SR
@@ -64,6 +68,8 @@ The following combinations are intentionally rejected in this release:
 
 - `NSplitSize > 1` with SR-CG;
 - `RescaleSmat != 0` without `NSRCG = 1`, and SR-CG with `DSROptStepDt < 0` (C 1.4.0);
+- `NVMCCalMode = 0` with `NSROptItrStep < 1`, or `NSROptItrSmp` outside
+  `[1, NSROptItrStep]` (C 1.5);
 - FSZ spin projection. Ordinary fixed-number runs warn and reset `NSPGaussLeg > 1` to 1.
 
 These rejections avoid silently mixing unsupported stochastic or MPI semantics
