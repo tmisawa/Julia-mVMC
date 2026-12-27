@@ -30,6 +30,20 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters, OrbitalTerm
     @test slater[2 + 1] == 2.5 + 0.0im
 end
 
+@testset "Nonzero Slater parameters survive repeated orbital indices" begin
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite = 2)
+    for v in (1e-14 + 0im, 1e-30im, (1-2im)*1e-200, complex(nextfloat(0.0)))
+        term = OrbitalTerm(0, 1, 0, v, true, 1)
+        placeholder = OrbitalTerm(1, 0, 0, 0.0 + 0im, true, -1)
+        for terms in ([term, placeholder], [placeholder, term])
+            data.orbital_terms = terms
+            _, _, slater = MVMCOptimizers.build_orbital_idx_sgn_matrices(data)
+            @test slater == [v]
+        end
+    end
+end
+
 @testset "unit/slater_update: build_orbital_idx_sgn_matrices uses data.orbital_sgn when provided" begin
     data = ExpertModeData()
     data.modpara = ModParaParameters(nsite = 2)

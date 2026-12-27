@@ -82,6 +82,36 @@ end
     @test_throws ErrorException weight((1.0, 0.0), -Inf)
 end
 
+@testset "GC momentum projection with tiny restarted orbitals" begin
+    root = joinpath(@__DIR__, "reference", "mvmc150", "gc", "MomentumProjection")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        opt_para = joinpath(input, "initial.def")
+        values = parse.(Float64, split(read(opt_para, String)))
+        # The final 16 triplets are the pairing matrix. The k=π translation
+        # weights exclude vacuum, so losing this scale removes all support.
+        values[end-3*16+1:end] .*= 1e-30
+        write(opt_para, join(values, ' '), "\n")
+        params = joinpath(input, "modpara.def")
+        base = read(params, String)
+        numbers(path) = parse.(Float64, split(read(path, String)))
+        for rw in (0, 1)
+            write(params, base, "\nreweight $rw\nNVMCWarmUp 64\nNVMCSample 128\n")
+            output_dir = joinpath(dir, "julia$rw")
+            run_phys_cal_from_namelist(list; mode=:cmp, opt_para, output_dir)
+            row = numbers(joinpath(output_dir, "zvo_out_001.dat"))
+            @test row[1:2] ≈ [-0.4189282774445769, -0.018342612038341054] atol=1e-12
+            @test numbers(joinpath(output_dir, "zvo_gc.dat")) ≈ [2,4,0] atol=1e-12
+            if haskey(ENV, "MVMC_150_BIN")
+                run_mvmc_150(list; opt_para)
+                @test row ≈ numbers(joinpath(input, "output", "zvo_out_001.dat")) atol=1e-12
+            end
+        end
+    end
+end
+
 @testset "mVMC 1.5.0 grand canonical measurements" begin
     root = joinpath(@__DIR__, "reference", "mvmc150", "gc")
     for name in

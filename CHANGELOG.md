@@ -42,6 +42,9 @@
 
 ### Fixed
 
+- Preserve nonzero pairing parameters at and below `1e-14` in Slater
+  matrices. Tiny restart amplitudes can determine which particle sectors
+  are accessible after momentum projection.
 - Apply the full sample weight to SR-CG derivative averages when
   `reweight = 1`, including real and complex stored samples.
 - Form the complex direct-SR matrix from stored derivatives with the
