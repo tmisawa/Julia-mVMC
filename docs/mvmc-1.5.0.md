@@ -295,6 +295,12 @@ Julia の物理量測定で別のディレクトリに出力した場合は `out
 入力に対応する。空白を含む k 点の名前は引用符で囲む。
 この境界位相の処理と、占有数から期待値を測定する `Twist` 演算子は独立している。
 
+旧形式の 3 次元格子上の相関表には `julia tool/gen_frmsf.jl mesh.dat 8 6 4`
+のように各軸の点数を指定する。各軸は 2 点以上で、第 1 軸の添字を最も速く変える。
+4 行のヘッダー後の第 4、6、8、14 列から `up`、`down`、`density`、`s2` の
+FermiSurfer ファイルを作る。現行の `zvo_corr.dat` は経路データのため、
+格子の表示には `greenr2k` が直接書き出す `.frmsf` を使用する。
+
 ## 使い方
 
 通常の Julia 実行には `MVMCOptimizers` の `run_para_opt_from_namelist` と
