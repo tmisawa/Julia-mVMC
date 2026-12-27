@@ -119,7 +119,7 @@ end
 # A pair depends only on the two centers and their BFRange neighbors.
 # Compare to the matrix actually in memory, since a rejected proposal or
 # a cached amplitude can separate successive calls by several moves.
-function bf_prepare_rows!(basis, num, L)
+function bf_prepare_rows!(basis, num, L, nq, anti)
     old = basis.previous
     for i in 1:L
         changed = !basis.update_rows
@@ -147,6 +147,8 @@ function bf_prepare_rows!(basis, num, L)
             end
         end
     end
+    profile = basis.timer.profile
+    profile === nothing || bf_profile_matrix!(profile, basis, num, L, nq, anti)
     copyto!(old, num)
 end
 
@@ -188,7 +190,7 @@ end
 function bf_slater!(cache, cfg, n, L)
     basis=cache.backflow
     ctimer_start!(basis.timer, 91)
-    bf_prepare_rows!(basis, cfg.ele_num, L)
+    bf_prepare_rows!(basis, cfg.ele_num, L, length(gc_weights(cache)), cache.anti)
     ctimer_stop!(basis.timer, 91)
     ctimer_start!(basis.timer, 92)
     for q in eachindex(gc_weights(cache))

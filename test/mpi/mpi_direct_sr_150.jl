@@ -375,6 +375,25 @@ try
     @testset "Collective initial sample validation" begin
         check_initial_vote(rank)
     end
+    @testset "BackFlow profile across both chains" begin
+        M = MVMCOptimizers
+        ctx = M.build_parallel_context(2)
+        withenv("MVMC_BF_PROFILE" => (rank == 0 ? "1" : "0")) do
+            timer = M.profile_bf_timer(M.CTimer(true), (; bf_params=[1.0]), ctx)
+            p = timer.profile
+            @test p !== nothing
+            p.counters[940] += rank + 1
+            M.bf_record_sizes!(p.sample, rank, rank + 1, 4)
+            M.reduce_bf_profile!(p, ctx)
+            @test p.counters[940] == 10
+            @test p.sample.changed[1:4] == ones(Int, 4)
+            @test p.sample.affected[2:5] == ones(Int, 4)
+            @test p.sample.ratios == [0, 0, 0, 1, 1, 1, 0, 1]
+            @test (p.sample.changed_sum, p.sample.affected_sum) == (6, 10)
+            @test (p.sample.changed_max, p.sample.affected_max) == (3, 4)
+            @test iszero(p.green.changed)
+        end
+    end
     @testset "Projected split SR" begin
         compare_projected_sr(rank)
     end

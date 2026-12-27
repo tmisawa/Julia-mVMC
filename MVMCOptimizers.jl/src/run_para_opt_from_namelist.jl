@@ -137,6 +137,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # v0.4: MPI context は seed / init_parameter! より前に作る（spec §4.2, F3）。
     ctx = build_parallel_context(data.modpara.nsplit_size, _group)
+    c_timer = profile_bf_timer(c_timer, data, ctx)
     data.modpara.grand_canonical && gc_input_audit(data, ctx)
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
 
@@ -238,6 +239,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
     )
 
     ctimer_stop!(c_timer, 0)   # end [0] All (post-run zvo readback below is bookkeeping, not timed)
+    reduce_bf_profile!(c_timer.profile, ctx)
     if timer_enabled && is_output_rank(ctx)
         prefix = isempty(data.modpara.c_data_file_head) ? "zvo" : data.modpara.c_data_file_head
         write_ctimer_para_opt(c_timer, String(output_dir); prefix)

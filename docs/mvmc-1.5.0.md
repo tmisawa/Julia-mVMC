@@ -336,6 +336,11 @@ C 版と同様に `ProjBF[0]` の虚部方向も対角成分の範囲に含め�
 上記の設定を `1` にすると、この方向はゼロになり、`DSROptRedCut` による
 更新対象の選択が変わることがある。どちらも `ProjBF[0]` の虚部は更新しない。
 
+`MVMC_BF_PROFILE=1` で `CalcTimer.dat` に行・ペアの再利用、提案の採否、
+FSZ の変更点数などを出力する。Julia API では `MVMC_C_TIMER=1` も指定する。
+回数は Julia での処理を数えるため、振幅を再利用した場合や MPI の分割方法で
+C 版と差が出る。詳細は [出力ファイル](src/ja/output_files.md) を参照。
+
 第2ステップは `zvo_ls2_moment_001.dat` に中心化したモーメント行列、
 `zvo_ls2_out_001.dat` にエネルギー、相対分散、多項式係数と診断値を保存する。
 入力の作成例は [テスト用の定義ファイル生成コード](../test/integration/lanczos2_inputs.jl) を参照。

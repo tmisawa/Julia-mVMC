@@ -32,6 +32,7 @@ using PfaPack: julia_zsktf2!, utu2pfa, cimpl_utu2inv!
 
 # C-compatible lightweight timer (CTimer). No dependencies beyond Base/Printf;
 # included first so later files (vmc_para_opt.jl, etc.) can reference it.
+include("backflow_profile.jl")
 include("c_timer.jl")
 
 # MPI infrastructure for v0.4 (ParallelContext, split_loop, communication

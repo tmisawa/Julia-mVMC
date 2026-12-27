@@ -96,6 +96,19 @@ projection. For antiparallel pairing, the `legacy` path applies it to a
 single positive identity translation. Other translations and
 `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` select a full rebuild.
 
+Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
+For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
+profiling, and counts are summed over the job. The report includes row and pair
+reuse, channel counts, hopping and exchange attempts and outcomes, and
+histograms of changed and affected endpoints for general orbitals (FSZ).
+
+The counters measure work done in Julia. Cached amplitudes can skip matrix
+builds, and a split chain can run proposals on one rank. The FSZ sample
+histograms include cache hits. The green histograms compare successive
+materialized configurations. Julia counts complex hops even where C 1.5.0
+leaves `[940]`–`[944]` at zero. The C-specific breakdown of incremental
+FSZ Pfaffian and inverse updates is omitted.
+
 ## Power-Lanczos diagnostics
 
 | File | Contents |

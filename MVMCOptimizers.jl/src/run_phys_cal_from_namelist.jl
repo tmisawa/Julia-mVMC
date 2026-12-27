@@ -112,6 +112,7 @@ function run_phys_cal_from_namelist(
     validate_supported_phys_cal_modpara(data.modpara)
     validate_supported_phys_cal_data(data)
     ctx = build_parallel_context(data.modpara.nsplit_size, _group)
+    c_timer = profile_bf_timer(c_timer, data, ctx)
     data.modpara.grand_canonical && gc_input_audit(data, ctx)
 
     # 2. Seed the SFMT19937 RNG (C-compatible convention) and pass it to
@@ -169,6 +170,7 @@ function run_phys_cal_from_namelist(
     )
     ctimer_stop!(c_timer, 2)
     ctimer_stop!(c_timer, 0)    # end [0] All
+    reduce_bf_profile!(c_timer.profile, ctx)
 
     if timer_enabled && is_output_rank(ctx)
         prefix = isempty(data.modpara.c_data_file_head) ? "zvo" : data.modpara.c_data_file_head

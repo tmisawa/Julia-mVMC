@@ -402,3 +402,86 @@ end
         end
     end
 end
+
+@testset "BackFlow profiling in the C timing report" begin
+    M = MVMCOptimizers
+    ctx = M.serial_context()
+    data = (; bf_params=[1.0])
+    for flag in (nothing, "", "0", "00", "foo", "1", " -2")
+        withenv("MVMC_BF_PROFILE" => flag) do
+            enabled = flag in ("1", " -2")
+            @test (M.profile_bf_timer(M.CTimer(true), data, ctx).profile !== nothing) == enabled
+            @test M.profile_bf_timer(M.CTimer(false), data, ctx).profile === nothing
+            @test M.profile_bf_timer(M.CTimer(true), (; bf_params=[]), ctx).profile === nothing
+        end
+    end
+    @test M.bf_hist_bin.([0, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257]) ==
+        [1, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22]
+    @test M.bf_ratio_bin.([0, 1, 2, 4, 8, 12, 15, 16], 16) == collect(1:8)
+    function profile(dir)
+        report = read(joinpath(dir, "zvo_CalcTimer.dat"), String)
+        @test occursin("BF profile counters (MVMC_BF_PROFILE=1)", report)
+        counts = Dict(parse(Int, m[2]) => (rstrip(m[1]), parse(Int, m[3]))
+            for m in eachmatch(r"(?m)^    BF (.+?)\[(9\d\d)\] +(\d+)$", report))
+        stats = filter(l -> occursin("BF-FSZ sample", l) &&
+            (occursin("stats", l) || occursin("hist", l)), split(report, '\n'))
+        return counts, stats
+    end
+    withenv("MVMC_BF_PROFILE" => "1", "MVMC_C_TIMER" => "1",
+            "MVMC_BF_FORCE_CANONICAL_NONFSZ" => nothing) do
+        for (name, cal) in (("real", 1), ("cmp", 0), ("mom", 1), ("fsz", 1), ("fixed", 0))
+            mktempdir() do dir
+                (; input, list, initial, mode) = prepare_backflow(dir, name, cal)
+                output_dir = joinpath(dir, "julia")
+                if cal == 1
+                    run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                else
+                    run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+                end
+                rows, stats = profile(output_dir)
+                @test Dict(i => label for (i, (label, _)) in rows) == Dict(M.BF_PROFILE_LABELS)
+                n(i) = last(rows[i])
+                @test n(931) >= n(930) > 0
+                @test sum(n, 932:935) == sum(n, 936:939)
+                for i in (910, 920)
+                    @test n(i) == n(i+1) + n(i+2)
+                    @test n(i+3) >= n(i+4)
+                end
+                for i in (940, 945)
+                    @test n(i) == n(i+1) + n(i+2)
+                    @test n(i+2) == n(i+3) + n(i+4)
+                end
+                for i in (970, 980)
+                    @test n(i+4) == n(i+2) + n(i+3)
+                    @test n(i) >= n(i+1)
+                end
+                if mode == :fsz
+                    @test length(stats) == 5
+                    calls = parse(Int, match(r"calls=(\d+)", first(stats))[1])
+                    @test calls > 0
+                    for line in stats[3:end]
+                        @test sum(parse(Int, m[1]) for m in eachmatch(r":(\d+)", line)) == calls
+                    end
+                else
+                    @test isempty(stats)
+                    @test n(940) > 0
+                    if name == "mom"
+                        @test n(945) > 0 && n(985) > 0 && n(987) == 0
+                    else
+                        @test n(910) > 0 && n(987) == n(942) && n(988) == n(943)
+                    end
+                end
+                if haskey(ENV, "MVMC_150_BIN")
+                    run_mvmc_150(list; opt_para=initial)
+                    ref, hist = profile(joinpath(input, "output"))
+                    @test keys(ref) == keys(rows)
+                    @test all(first(ref[i]) == first(rows[i]) for i in keys(rows))
+                    @test hist == stats
+                    # C 1.5.0 leaves the complex hopping counters at zero.
+                    ids = (mode == :real ? 940 : 945):949
+                    @test all(ref[i] == rows[i] for i in (ids..., 987, 988))
+                end
+            end
+        end
+    end
+end

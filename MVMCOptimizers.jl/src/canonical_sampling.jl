@@ -89,6 +89,8 @@ function canonical_sample!(
 ) where {K}
     p=cache.data.modpara
     L, m=p.nsite, p.nelec
+    profile = cache.backflow === nothing ? nothing : cache.backflow.timer.profile
+    profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
     logold = canonical_log_amplitude(cache, mask)
@@ -145,6 +147,9 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
+                if profile !== nothing
+                    bf_profile_fsz!(profile.sample, cache.backflow, mask, proposed, L)
+                end
                 lognew = canonical_log_amplitude(cache, proposed)
                 if log(rng_real2(rng)) < 2*(lognew-logold)
                     counter[flip ? 6 : 2] += 1
@@ -175,11 +180,16 @@ function canonical_sample!(
             else
                 a, i, b, j, s, t, reject=make_candidate_exchange(idx, cfg, L, m, num, rng)
             end
-            reject==0 || continue
+            if reject != 0
+                profile === nothing || bf_profile_move!(cache.backflow, hop, false, false)
+                continue
+            end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
             lognew = canonical_log_amplitude(cache, proposed)
-            if log(rng_real2(rng)) < 2*(lognew-logold)
+            accepted = log(rng_real2(rng)) < 2*(lognew-logold)
+            profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
+            if accepted
                 counter[hop ? 2 : 4] += 1
                 update_ele_config!(a, i, j, s, idx, cfg, num, L, m)
                 if pair
@@ -210,6 +220,7 @@ function canonical_sample!(
             push!(samples, mask => weight)
         end
     end
+    profile === nothing || (profile.sampling = false)
     return visits, (mask, chain)
 end
 
