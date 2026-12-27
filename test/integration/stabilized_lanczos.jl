@@ -63,6 +63,26 @@ end
 end
 
 @testset "Grand canonical first-step Power-Lanczos" begin
+    mktempdir() do dir
+        # This chain meets the block requirements, but its 10 samples
+        # give inconsistent forward and reverse Hamiltonian estimates.
+        ref = joinpath(@__DIR__, "reference", "mvmc150", "gc", "PLFirstLanczos")
+        input = joinpath(dir, "inputs")
+        cp(joinpath(ref, "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        opt_para = joinpath(input, "initial.def")
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String), r"NVMCSample +8192" => "NVMCSample 10"))
+        output_dir = joinpath(dir, "native")
+        @test_throws "anti-Hermitian" run_phys_cal_from_namelist(
+            list; mode=:cmp, opt_para, output_dir,
+        )
+        @test !isfile(joinpath(output_dir, "zvo_pl_out_001.dat"))
+        @test !isfile(joinpath(output_dir, "zvo_gc_pl_number_001.dat"))
+        if haskey(ENV, "MVMC_150_BIN")
+            @test_throws ProcessFailedException run_mvmc_150(list; opt_para)
+        end
+    end
     for (name, inactive_spin) in (("FirstLanczos", false), ("FirstLanczos", true),
                                  ("FiniteSpin", false), ("APBC", false))
         mktempdir() do dir

@@ -76,22 +76,6 @@ function power_walk(mask, p, rng, n, weight)
     return mask
 end
 
-function power_solve(matrices)
-    S, H, Q=eachslice(matrices; dims = 3)
-    all(>(0), real.(diag(S))) || error("Nonpositive Lanczos overlap diagonal")
-    D=Diagonal(1 ./ sqrt.(real.(diag(S))))
-    λ, U=eigen(Hermitian(D*S*D))
-    keep=findall(>(last(λ)*0x1p-40), λ)
-    isempty(keep) && error("Zero Lanczos overlap")
-    B=D*U[:, keep]*Diagonal(1 ./ sqrt.(λ[keep]))
-    Hs=Hermitian((H+H')/2)
-    values, V=eigen(Hermitian(B'*Hs*B))
-    c=B*V[:, 1]
-    second=real(dot(c, Q*c)/dot(c, S*c))
-    residual=norm(Hs*c-values[1]*S*c)/((norm(Hs)+abs(values[1])*norm(S))*norm(c)+eps())
-    return (; c, second, rank = length(keep), condition = last(λ)/λ[first(keep)], residual)
-end
-
 function power_tau(energy)
     n=length(energy)
     x=real.(energy)

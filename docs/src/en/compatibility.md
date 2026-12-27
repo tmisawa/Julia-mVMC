@@ -58,6 +58,10 @@ Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The fir
 Use at least eight samples per chain. The pooled sample count must allow
 4–16 equal blocks with at least two samples each. This partition must also
 be possible within each chain unless an independent operator is used.
+The solver checks the moment matrices and eigenpair for both the full
+estimate and each jackknife replicate. A small sample can satisfy the
+block requirements and still fail if forward and reverse Hamiltonian
+estimates disagree too strongly.
 For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
 `MVMC_150_BIN` pointing to the external 1.5.0 executable.
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
