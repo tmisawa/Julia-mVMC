@@ -20,6 +20,14 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 を使います。計算まで行う `tool/vmc.jl -s stan.in` は、`MVMC_150_DRY_BIN`、
 PATH 上の `vmcdry.out`、Julia の順に入力生成を選びます。
 
+Standard 入力ではキーワードや名前に二重引用符と空白が使えます。
+例えば `model = "Fermion Hubbard"`、`lattice = Square Lattice` は正方格子の
+Hubbard 模型を表します。`CParaFileHead` の空白も取り除くため、
+`"My Params"` は `MyParams` になります。サイト数や反復回数は十進整数で
+指定してください。StdFace と同じく整数欄では先頭の符号と数字だけを読み、
+`L=4.75`、`L=4e2` はどちらも長さ 4 になります。Julia では行末の
+`#` と `//` から始まるコメントも使えます。
+
 鎖、はしご、平面格子では、`gnuplot lattice.gp` でサイト番号と周期境界をまたぐ
 結合を確認できます。Kondo 模型の番号は伝導電子のサイトを指します。
 3 次元格子と Wannier90 では、格子ベクトルとサイト座標を XCrySDen 用の

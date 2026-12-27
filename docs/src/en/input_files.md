@@ -20,6 +20,14 @@ directory. Use `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output
 to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`.
 This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 
+Standard input accepts double quotes and spaces in keywords and names.
+For example, `model = "Fermion Hubbard"` and `lattice = Square Lattice`
+select the Hubbard model on a square lattice. Spaces in `CParaFileHead`
+are removed, so `"My Params"` gives `MyParams`. Use decimal integers for
+site counts and iteration counts. As in StdFace, integer fields read only
+the leading signed digits, so both `L=4.75` and `L=4e2` select length 4.
+Julia also accepts `#` and `//` comments at the end of a line.
+
 For chains, ladders and planar lattices, run `gnuplot lattice.gp` to check
 site numbers and bonds across periodic boundaries. Kondo labels refer to
 itinerant sites. Three-dimensional and Wannier90 inputs produce `lattice.xsf`
