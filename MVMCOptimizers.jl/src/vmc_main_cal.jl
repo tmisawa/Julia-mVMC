@@ -3734,28 +3734,11 @@ function finalize_oo_store!(
     store_stop = store_start + size_2 * sample_size - 1
     O_store = reshape(@view(sr_opt_o_store[store_start:store_stop]), size_2, sample_size)
 
-    # OO = O * O^H (Hermitian)
-    if vmc_inner_threading_enabled(size_2, threaded)
-        Base.Threads.@threads :dynamic for i = 1:size_2
-            @inbounds for j = 1:size_2
-                sum_val = 0.0 + 0.0im
-                for s = 1:sample_size
-                    sum_val += O_store[i, s] * conj(O_store[j, s])
-                end
-                sr_opt_oo[(i-1)*size_2+j] = sum_val
-            end
-        end
-    else
-        @inbounds for i = 1:size_2
-            for j = 1:size_2
-                sum_val = 0.0 + 0.0im
-                for s = 1:sample_size
-                    sum_val += O_store[i, s] * conj(O_store[j, s])
-                end
-                sr_opt_oo[(i-1)*size_2+j] = sum_val
-            end
-        end
-    end
+    # C's calculateOO_Store uses ZGEMM('N','C'). In column-major order
+    # slot (i-1)*size_2+j is O[j,:] * conj(O[i,:]), as in calculate_oo!.
+    oo_active = reshape(@view(sr_opt_oo[1:(size_2*size_2)]), size_2, size_2)
+    BLAS.gemm!('N', 'C', one(ComplexF64), O_store, O_store, zero(ComplexF64), oo_active)
+    return nothing
 end
 
 """

@@ -596,17 +596,9 @@ end
         sample_start = sample_start,
     )
 
-    expected_complex = fill(0.0 + 0.0im, size_2 * size_2)
-    for i = 1:size_2
-        for j = 1:size_2
-            sum_val = 0.0 + 0.0im
-            for s = sample_start:(sample_start + sample_size - 1)
-                sum_val += complex_store[i+s*size_2] * conj(complex_store[j+s*size_2])
-            end
-            expected_complex[(i-1)*size_2+j] = sum_val
-        end
-    end
-    @test complex_oo ≈ expected_complex
+    columns = (sample_start + 1):(sample_start + sample_size)
+    active = reshape(complex_store, size_2, total_samples)[:,columns]
+    @test complex_oo ≈ vec(active * active')
 
     real_store = [sin(0.17 * i) + cos(0.11 * i) for i = 1:(sr_opt_size * total_samples)]
     real_oo = fill(999.0, sr_opt_size * sr_opt_size)
@@ -655,6 +647,31 @@ end
         sample_start = total_samples,
     )
     @test all(iszero, empty_real)
+end
+
+@testset "unit/vmc_main_cal: complex stored derivatives agree with direct SR" begin
+    # Sample zero is outside this rank's slice. The unused final column
+    # and the space after the OO matrix must also remain untouched.
+    n = 3
+    samples = ComplexF64[1 1; 0 0; 3+4im -2im; 2-im 3; -im 4im; 2 1+im]
+    weights = (0.25, 2.25)
+    stored = fill(ComplexF64(NaN), 2n * 4)
+    oo = fill(ComplexF64(-21), (2n)^2 + 1)
+    direct = zeros(ComplexF64, (2n)^2)
+    ho, ho_direct = zeros(ComplexF64, 2n), zeros(ComplexF64, 2n)
+    for s in 1:2
+        deriv = samples[:,s]
+        energy = ComplexF64(s, -1)
+        MVMCOptimizers.calculate_oo!(direct, ho_direct, deriv, weights[s], energy, n)
+        MVMCOptimizers.calculate_oo_store!(oo, ho, stored, deriv, weights[s], energy, s, n)
+    end
+    MVMCOptimizers.finalize_oo_store!(oo, stored, n, 2; sample_start=1)
+    @test ho ≈ ho_direct
+    @test oo[3] ≈ 0.75 - 3.5im
+    @test oo[1:end-1] ≈ direct
+    @test oo[end] == -21
+    @test all(isnan, stored[1:2n])
+    @test all(isnan, stored[end-2n+1:end])
 end
 
 @testset "unit/vmc_main_cal: threaded OO/store inner loops match sequential" begin

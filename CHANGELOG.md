@@ -42,6 +42,9 @@
 
 ### Fixed
 
+- Form the complex direct-SR matrix from stored derivatives with the
+  same column-major BLAS product as C mVMC. This restores the imaginary
+  signs of the off-diagonal entries and removes the scalar triple loop.
 - Check spin conservation for each `InterAll` and `LsInterAll` bilinear at
   fixed magnetization. Report missing spin, orbital and RBM files before
   sampling and enforce RBM restrictions even for empty mappings.
