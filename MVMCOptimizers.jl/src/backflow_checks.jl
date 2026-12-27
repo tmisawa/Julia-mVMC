@@ -427,7 +427,7 @@ end
 function bf_check_fsz_inverse!(check, u, proposed, profile=nothing)
     # If both checks are active the independent inverse already belongs
     # to this trial. No other probe runs between proposal and acceptance.
-    if !check.options.check_pf && !check.options.check_columns
+    if (!check.options.check_pf || u.path === :pf_retry) && !check.options.check_columns
         bf_materialize!(profile, 7)
         bf_check_rebuild!(check, proposed)
     end

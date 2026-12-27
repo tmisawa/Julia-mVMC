@@ -264,7 +264,9 @@ function bf_low_rank!(u, cache, current, proposed, L, force_pf, two_move=false)
         bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf, cache.backflow.timer.profile)
     end
     if psi === nothing || force_pf
-        u.path = :fallback
+        # A forced Pfaffian retry leaves a valid set of columns and small
+        # factors. The accepted inverse can still use its own checked update.
+        u.path = psi !== nothing && !cache.anti ? :pf_retry : :fallback
         return nothing
     end
     make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, cache.data)
@@ -369,10 +371,11 @@ function bf_accept!(u, cache, proposed)
     timer = cache.backflow.timer
     ctimer_start!(timer, 63)
     profile = timer.profile === nothing ? nothing : timer.profile.inverse
-    if u.path !== :optimized || u.force_inverse || !bf_commit!(u, profile)
+    staged = u.path === :optimized || u.path === :pf_retry
+    if !staged || u.force_inverse || !bf_commit!(u, profile)
         u.anchor = nothing
         # A failed inverse is rebuilt lazily at the next use of this mask.
-        if u.path === :optimized && !cache.anti && bf_profile_enabled(timer.profile)
+        if staged && !cache.anti && bf_profile_enabled(timer.profile)
             u.retry_inverse = proposed
         end
         id = u.path === :direct ? 8 : 9

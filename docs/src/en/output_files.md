@@ -271,7 +271,9 @@ Set `MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS` to 1 (exact zero), 2 (LAPACK
 failure) or 3 (nonfinite result) to test full recomputation following an
 optimized update. `MVMC_BF_FSZ_PF_UPDATE_INJECT_RANK` selects a world rank.
 Julia retries the shared sampling proposal for its entire split group and
-applies the Green-function test only on the selected rank.
+applies the Green-function test only on the selected rank. After a forced
+Pfaffian retry, an accepted move can still use the staged columns for a
+checked inverse update.
 
 `MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE` accepts 1 through 5 for the LU,
 inversion, finiteness, antisymmetry and residual stages respectively.
