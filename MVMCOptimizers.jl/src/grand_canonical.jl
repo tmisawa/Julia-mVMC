@@ -147,6 +147,13 @@ function gc_projected_zero(cache, mask, n)
            n-2doubles < 2spin || (cache.triplet && isodd(n÷2-spin))
 end
 
+const GC_CACHE_BITS = 16
+const GC_AMPLITUDE_LIMIT = 1 << GC_CACHE_BITS
+
+# ExpertModeData allows deferred weight initialization. Narrow it once
+# before entering the per-component loops.
+gc_weights(cache) = cache.data.qp_weights.qp_full_weight::Vector{ComplexF64}
+
 function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     cached = get(cache.amplitudes, mask, nothing)
     cached === nothing || return cached
@@ -159,7 +166,7 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     projection = log_proj_val(cfg.ele_proj_cnt, data)
     cache.backflow === nothing || bf_slater!(cache, cfg, n, sites)
     matrix = view(cache.matrix, 1:n, 1:n)
-    weights = data.qp_weights.qp_full_weight
+    weights = gc_weights(cache)
     amplitude = zero(ComplexF64)
     envelope = 0.0
     for q in eachindex(weights)
@@ -177,13 +184,15 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     end
     isfinite(amplitude) && isfinite(projection) ||
         error("Nonfinite grand canonical amplitude")
-    if length(cache.amplitudes) >= 65536
+    if length(cache.amplitudes) >= GC_AMPLITUDE_LIMIT
         empty!(cache.amplitudes)
         empty!(cache.envelopes)
     end
     data.modpara.lanczos_guide_eps > 0 && (cache.envelopes[mask] = envelope)
     return cache.amplitudes[mask] = (amplitude, projection)
 end
+
+include("gc_updates.jl")
 
 # Rejection sampling gives every residue equal probability. General pairing
 # uses the original modulo draws to retain the upstream sequence.
@@ -228,15 +237,13 @@ function gc_initial_count(cache, restart = nothing)
     return n
 end
 
-function gc_start(cache::GrandCanonicalCache{K}, rng, labels, restart = nothing) where {K}
+function gc_start(cache::GrandCanonicalCache{K}, rng, labels, restart, updates) where {K}
     p = cache.data.modpara
     sites = p.nsite
     n = gc_initial_count(cache, restart)
     fill!(labels, -1)
     if gc_projected_spin(p) > 0
-        mask, weight = gc_spin_start(cache, rng, n, restart)
-        gc_sorted_labels!(labels, mask)
-        return mask, weight
+        return gc_spin_start(cache, rng, n, restart, labels, updates)
     end
     for attempt = 1:100
         mask = zero(K)
@@ -248,7 +255,7 @@ function gc_start(cache::GrandCanonicalCache{K}, rng, labels, restart = nothing)
             labels[j+1] = i
             mask |= one(K)<<i
         end
-        psi, proj = gc_amplitude!(cache, mask)
+        psi, proj = gc_current!(updates, cache, labels, mask)
         !iszero(psi) && return mask, log(abs(psi))+proj
         n in (0, 2sites) && break
     end
@@ -271,7 +278,7 @@ function gc_spin_sectors(cache, initial, restart = nothing)
                                   abs(2m-restart))
 end
 
-function gc_spin_start(cache::GrandCanonicalCache{K}, rng, initial, restart) where {K}
+function gc_spin_start(cache::GrandCanonicalCache{K}, rng, initial, restart, labels, updates) where {K}
     p = cache.data.modpara
     sites, s = p.nsite, p.nsp_stot
     sectors = gc_spin_sectors(cache, initial, restart)
@@ -285,7 +292,8 @@ function gc_spin_start(cache::GrandCanonicalCache{K}, rng, initial, restart) whe
             k<m && (mask |= one(K)<<i)
             (k<doubles || k>=m) && (mask |= one(K)<<(i+sites))
         end
-        psi, proj = gc_amplitude!(cache, mask)
+        gc_sorted_labels!(labels, mask)
+        psi, proj = gc_current!(updates, cache, labels, mask)
         !iszero(psi) && return mask, log(abs(psi))+proj
     end
     error("No supported initial sector for S=$s and NGCInitNelec=$(p.gc_init_nelec)")
@@ -293,7 +301,7 @@ end
 
 # Single-pair updates cannot cross a forbidden particle sector. Mix in
 # global balanced redraws, two-pair moves and (for S>0) spin exchanges.
-function gc_bridge(cache, mask, logold, rng, u, sites, m, labels=nothing)
+function gc_bridge(cache, mask, logold, rng, u, sites, m, labels, updates)
     proposed = mask
     ratio = 1.0
     if u<1
@@ -329,6 +337,11 @@ function gc_bridge(cache, mask, logold, rng, u, sites, m, labels=nothing)
         proposed = xor(mask, flip|(flip<<sites))
     end
     draw = rng_real2(rng)
+    if updates !== nothing
+        gc_sorted_labels!(updates.trial, proposed)
+        return gc_try_update!(updates, cache, labels, mask, proposed, logold,
+                              :bridge, 0, 0, ratio, draw)
+    end
     psi, proj = gc_amplitude!(cache, proposed)
     iszero(psi) && return mask, logold
     lognew = log(abs(psi))+proj
@@ -349,13 +362,26 @@ function gc_sorted_labels!(labels, mask)
     end
 end
 
+function gc_edit_labels!(labels, n, hop, add, a, b, i, j)
+    if hop
+        labels[a] = j
+    elseif add
+        labels[n+1], labels[n+2] = i, j
+    else
+        # C dumps the inactive suffix as well as the occupied labels.
+        labels[b], labels[n] = labels[n], labels[b]
+        labels[a], labels[n-1] = labels[n-1], labels[a]
+    end
+end
+
 function gc_step!(
     cache::GrandCanonicalCache{K},
     mask::K,
     logold,
     labels,
     rng,
-    ::Val{trace} = Val(false),
+    updates,
+    ::Val{trace},
 )::Tuple{K,Float64} where {K,trace}
     n = count_ones(mask)
     sites = cache.data.modpara.nsite
@@ -364,7 +390,8 @@ function gc_step!(
     if cache.data.modpara.nsp_gauss_leg > 1
         bridge = 64rng_real2(rng)
         if bridge < (gc_projected_spin(cache.data.modpara) > 0 ? 25 : 17)
-            return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2, trace ? labels : nothing)
+            active = trace || updates !== nothing ? labels : nothing
+            return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2, active, updates)
         end
     end
     u = rng_real2(rng)
@@ -402,28 +429,25 @@ function gc_step!(
     end
     proposed = xor(mask, (one(mask)<<i) | (one(mask)<<j))
     draw = rng_real2(rng)
+    if anti && (trace || updates !== nothing) && (hop || !add)
+        active = @view labels[1:n]
+        a = findfirst(==(i), active)::Int
+        if !hop
+            a, b = minmax(a, findfirst(==(j), active)::Int)
+        end
+    end
+    if updates !== nothing
+        copyto!(updates.trial, labels)
+        gc_edit_labels!(updates.trial, n, hop, add, a, b, i, j)
+        move = hop ? :hop : add ? :add : :remove
+        return gc_try_update!(updates, cache, labels, mask, proposed, logold,
+                              move, a, b, ratio, draw)
+    end
     psi, proj = gc_amplitude!(cache, proposed)
     iszero(psi) && return mask, logold
     lognew = log(abs(psi))+proj
     if log(draw) < 2*(lognew-logold)+log(ratio)
-        if !anti || trace
-            if anti && (hop || !add)
-                active = @view labels[1:n]
-                a = findfirst(==(i), active)::Int
-                if !hop
-                    a, b = minmax(a, findfirst(==(j), active)::Int)
-                end
-            end
-            if hop
-                labels[a] = j
-            elseif add
-                labels[n+1], labels[n+2] = i, j
-            else
-                # C dumps the inactive suffix as well as the occupied labels.
-                labels[b], labels[n] = labels[n], labels[b]
-                labels[a], labels[n-1] = labels[n-1], labels[a]
-            end
-        end
+        (!anti || trace) && gc_edit_labels!(labels, n, hop, add, a, b, i, j)
         return proposed, lognew
     end
     return mask, logold
@@ -601,19 +625,20 @@ function gc_sample_chain!(visits, cache::GrandCanonicalCache{K}, rng, ctx, label
     return gc_stage(ctx) do
         dump = gc_state_dump(ctx, cache, labels, stored)
         ctx.rank1 == 0 || return zero(K), dump
+        updates = gc_sampler(cache)
         if stored !== nothing
-            psi, proj = gc_amplitude!(cache, stored)
+            psi, proj = gc_current!(updates, cache, labels, stored)
         end
         if stored === nothing || iszero(psi)
             restart = stored === nothing ? nothing : count_ones(stored)
-            mask, logold = gc_start(cache, rng, labels, restart)
+            mask, logold = gc_start(cache, rng, labels, restart, updates)
             # vmcmake_gc.c clears BurnFlag after replacing a zero SR state.
             warmup = cache.data.modpara.nvmc_warmup
         else
             mask, logold = stored, log(abs(psi))+proj
             warmup = 1
         end
-        mask, _ = gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump)
+        mask, _ = gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates)
         return mask, dump
     end
 end
@@ -686,8 +711,8 @@ function gc_reweight(amplitude, log_sampled)
     return weight
 end
 
-# C records the mutable particle order, including unused entries, whereas
-# amplitudes in the Julia cache always use increasing spin-orbital order.
+# The trace records mutable particle order, including unused entries.
+# Convert from canonical order only when using memoized amplitudes.
 function gc_state_dump(ctx, cache, labels, mask)
     base = get(ENV, "MVMC_GC_STATE_DUMP", "")
     mode = isempty(base) ? 0 : get(ENV, "MVMC_GC_STATE_AMPLITUDE", "") == "1" ? 2 : 1
@@ -703,7 +728,7 @@ function gc_state_dump(ctx, cache, labels, mask)
     return dump
 end
 
-function gc_dump_record!(dump, cache, labels, mask, tag, sample)
+function gc_dump_record!(dump, cache, labels, mask, tag, sample, updates=nothing)
     io = dump.io
     n = count_ones(mask)
     cfg = gc_config!(cache, mask)
@@ -720,12 +745,16 @@ function gc_dump_record!(dump, cache, labels, mask, tag, sample)
         end
     end
     if sample >= 0 && dump.amplitude
-        odd = false
-        for j = 2:n, i = 1:(j-1)
-            odd ⊻= labels[i] > labels[j]
+        if updates === nothing
+            odd = false
+            for j = 2:n, i = 1:(j-1)
+                odd ⊻= labels[i] > labels[j]
+            end
+            ip = first(gc_amplitude!(cache, mask))
+            logip = log(odd ? -ip : ip)
+        else
+            logip = log(updates.ip)
         end
-        ip = first(gc_amplitude!(cache, mask))
-        logip = log(odd ? -ip : ip)
         @printf(io, " | LOGIP %a %a", real(logip), imag(logip))
     end
     println(io)
@@ -744,17 +773,21 @@ function finish_gc_dump!(dump, ctx)
     return nothing
 end
 
-function gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump)
+function gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates)
     p=cache.data.modpara
     empty!(visits)
     for sweep = 1:(warmup+p.nvmc_sample)
         for _ = 1:(p.nvmc_interval*p.nsite)
-            mask, logold = gc_step!(cache, mask, logold, labels, rng, Val(dump !== nothing))
+            mask, logold = gc_step!(cache, mask, logold, labels, rng, updates, Val(dump !== nothing))
         end
         sweep <= warmup && continue
-        dump === nothing || gc_dump_record!(dump, cache, labels, mask, "SAMPLE", sweep-warmup-1)
+        dump === nothing || gc_dump_record!(dump, cache, labels, mask, "SAMPLE", sweep-warmup-1, updates)
         # Sum weights before grouping repeated visits to the same configuration.
-        w = p.reweight == 1 ? gc_reweight(gc_amplitude!(cache, mask), logold) : 1.0
+        w = 1.0
+        if p.reweight == 1
+            ip = gc_label_value!(cache, labels, count_ones(mask))
+            w = gc_reweight((ip, log_proj_val(updates.counts, cache.data)), logold)
+        end
         visits[mask] = get(visits, mask, 0.0) + w
     end
     dump === nothing || gc_dump_record!(dump, cache, labels, mask, "STORE", -1)

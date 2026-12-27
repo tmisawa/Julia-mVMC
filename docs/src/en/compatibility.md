@@ -52,6 +52,12 @@ optimization support complex general and antiparallel pairing.
 Grand-canonical spin projection uses the system trigonometric functions on
 glibc Linux and rounds to 53 bits with MPFR elsewhere. Small differences
 between math libraries can change the sampled path near a cancellation.
+For ordinary grand-canonical measurements and direct SR, the sampler updates
+each projected Pfaffian and inverse after accepted hops and pair moves.
+It recomputes singular components directly. With `reweight 1`, a fresh
+factorization in the sampled particle order provides the measurement weight.
+For up to eight sites, runs without reweighting or simultaneous spin and
+momentum projection reuse amplitudes by occupation instead.
 If the input translation weights sum to exactly zero, the grand-canonical
 projection excludes vacuum and full filling. With spin projection and an
 antisymmetric pair matrix, the electron count must satisfy `N/2-S` even.
