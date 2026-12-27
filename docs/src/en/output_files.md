@@ -295,6 +295,29 @@ The counters measure work done in Julia. Cached amplitudes can skip matrix
 builds, and a split chain can run proposals on one rank. Julia counts complex
 hops even where C 1.5.0 leaves `[940]`–`[944]` at zero.
 
+## Replaying BackFlow measurements
+
+The antiparallel solver supports the following C test-build controls.
+Use a separate directory per job. These controls affect the measured
+samples. The sampler still advances its own chain.
+
+- `MVMC_BF_TEST_RECORD_CONFIG=path` saves rank zero's particle labels at each
+  step or bin, replacing the file. The first line gives the sample and
+  particle counts. Each row lists zero-based sites, up spins first.
+- `MVMC_BF_TEST_REPLAY_CONFIG=path` reads those labels on rank zero and
+  broadcasts them to the job. Counts must match the run. The reader rejects
+  extra or missing fields, out-of-range sites and repeated sites of the same
+  spin. Recording and replay are mutually exclusive. Replay recomputes the
+  projection and stored log weight from each configuration.
+- `MVMC_BF_TEST_STORED_WEIGHT_SHIFT` adds a finite offset to the stored
+  log squared amplitude on even zero-based samples before any replay.
+  With `reweight=1`, an offset of `log(4)` (enter `1.3862943611198906`)
+  reduces their weights by a factor of four.
+- `MVMC_BF_TEST_WEIGHT_DUMP=path` appends each accumulated sample to
+  `path.rankNNNN` by world rank. The columns are sample index, stored
+  log squared amplitude, direct log magnitude, log projection, weight
+  and real part of the local energy.
+
 ## BackFlow derivative diagnostics
 
 For antiparallel BackFlow, set one or more variables below to distinct file

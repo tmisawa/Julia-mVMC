@@ -716,6 +716,7 @@ function gc_measure!(cache, mask, w, state, number, anomalous, index=0, workers=
     # Factored observables can depend on one-body entries from any slot.
     accumulate_factored_green!(phys, w)
     accumulate_twist!(phys.phys_twist, d.twist, mask, w)
+    return energy
 end
 
 function output_gc_number(number, bin, dir)
