@@ -42,7 +42,7 @@ function write_lanczos_oracle(path, data, state, sampling, sequence)
             w > 0 || continue
             print(io, "sample ", i - 1, " occ")
             for j in 1:n
-                bit = sequence === nothing ? occ[(i - 1) * n + j] : Int((sequence[i] >> (j - 1)) & 1)
+                bit = sequence === nothing ? occ[(i - 1) * n + j] : Int((first(sequence[i]) >> (j - 1)) & 1)
                 print(io, " ", bit)
             end
             h1, h2, h3 = rows[2, i], rows[3, i], rows[4, i]

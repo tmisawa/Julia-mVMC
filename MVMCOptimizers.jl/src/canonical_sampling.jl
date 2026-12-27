@@ -116,7 +116,6 @@ function canonical_sample!(
     rng,
     step,
     burn,
-    sequence = nothing,
     samples = nothing,
     drift = nothing,
 ) where {K}
@@ -239,7 +238,6 @@ function canonical_sample!(
             end
         end
         sweep<=warmup && continue
-        sequence===nothing || push!(sequence, mask)
         weight=1.0
         if p.reweight==1 || drift !== nothing
             # Re-evaluate the full amplitude for the drift and reweighting
@@ -270,10 +268,10 @@ end
 # Each split chain has a single sampler. Other ranks must learn about
 # initialization failures before waiting for the sequence or histogram.
 function canonical_sample_chain!(cache::GrandCanonicalCache{K}, state, rng, ctx, step, burn,
-                                 sequence=nothing, samples=nothing, drift=nothing) where {K}
+                                 samples=nothing, drift=nothing) where {K}
     result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
-        canonical_sample!(cache, state, rng, step, burn, sequence, samples, drift)
+        canonical_sample!(cache, state, rng, step, burn, samples, drift)
     end
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
     if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)
@@ -298,17 +296,18 @@ function canonical_phys!(
         drift === nothing || reset_repair_bin!(drift, bin)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
-        sequence=d.modpara.lanczos_mode>0 ? K[] : nothing
-        visits, burn = canonical_sample_chain!(cache, state, rng, ctx, bin, burn, sequence, nothing, drift)
+        # Repeated occupations can have different running amplitudes. Send
+        # the weight with each sample, as for stored SR columns.
+        sequence=d.modpara.lanczos_mode>0 ? Pair{K,Float64}[] : nothing
+        visits, burn = canonical_sample_chain!(cache, state, rng, ctx, bin, burn, sequence, drift)
         if sequence === nothing
             visits = local_visits(visits, ctx)
         else
             if ctx.size1 > 1
-                sequence = MPI.bcast(sequence, 0, ctx.comm1)::Vector{K}
+                sequence = MPI.bcast(sequence, 0, ctx.comm1)::Vector{Pair{K,Float64}}
             end
             lo, hi = split_loop(length(sequence), ctx.rank1, ctx.size1)
             guide = d.modpara.lanczos_guide_eps > 0 ? lanczos_sampling(d, ctx) : nothing
-            empty!(visits)
             checked, rejected = collective_stage(ctx, "Canonical Lanczos measurement") do
                 canonical_lanczos!(
                     cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift,
@@ -364,7 +363,7 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
     if p.nsrcg != 0 || p.nstore_o != 0
         visits = Pair{K,Float64}[]
         ctx.rank1 == 0 && sizehint!(visits, p.nvmc_sample)
-        _, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn, nothing, visits)
+        _, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn, visits)
     else
         visits, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn)
     end
@@ -501,7 +500,8 @@ function check_backflow_rejections(checked, rejected, report)
     end
 end
 
-function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, guide, drift) where {K}
+function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owned,
+                            visits, guide, drift) where {K}
     tables=ntuple(_->Dict{K,ComplexF64}(), 3)
     checked = rejected = 0
     rows=resize!(phys.lanczos_samples, 4length(sequence))
@@ -510,17 +510,15 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
     # Clear unowned rows on every bin, even on ranks without any samples.
     fill!(rows, 0)
     for i in owned
-        mask = sequence[i]
-        weight = 1.0
+        mask, weight = sequence[i]
         if guide !== nothing
             guide.stats[1] += 1
             sampled = 2canonical_log_amplitude(cache, mask)
             amplitude, projection = gc_amplitude!(cache, mask)
             weight = guide_weight!(guide, abs(amplitude), cache.envelopes[mask],
                                    projection, sampled, cache.data, i)
-            iszero(weight) && continue
         end
-        visits[mask] = get(visits, mask, 0.0) + weight
+        iszero(weight) && continue
         length(tables[1])>65536 && foreach(empty!, tables)
         psi=fock_power!(cache, tables, mask, 0)
         h1=fock_power!(cache, tables, mask, 1)/psi
@@ -540,16 +538,15 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
                     action = "skip-energy"
                 end
                 repair_event!(drift, "measure", -1, 0,
-                    (log(abs(ip)), proj, drift.stored[i], 1.0, real(h1), i-1), 2, action)
+                    (log(abs(ip)), proj, drift.stored[i], weight, real(h1), i-1), 2, action)
             end
-            visits[mask] -= 1.0
-            iszero(visits[mask]) && delete!(visits, mask)
             fill!(view(rows, 4i-3:4i), 0)
             continue
         end
+        visits[mask] = get(visits, mask, 0.0) + weight
         accumulate_lanczos_qqqq!(phys, weight, h1, h2; all_complex)
         cache.data.modpara.lanczos_mode == 2 &&
-            canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
+            canonical_lanczos_green!(cache, tables, mask, phys, psi, h1, weight)
         rows[4i-3]=weight
         rows[4i-2]=h1
         rows[4i-1]=h2
@@ -559,7 +556,7 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
 end
 
 # The two rows are <ψ|G|x> and <ψ|HG|x>, normalized by <ψ|x>.
-function canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
+function canonical_lanczos_green!(cache, tables, mask, phys, psi, h1, weight)
     d = cache.data
     n = d.modpara.nsite
     one_body = phys.cis_ajs_idx
@@ -573,17 +570,18 @@ function canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
         block = p-1 + 2*(q-1)
         right = p == 1 ? one(h1) : h1
         for i in eachindex(one_body)
-            phys.phys_lanczos_qcisajsq[i+block*length(one_body)] += conj(values[i,q])*right
+            phys.phys_lanczos_qcisajsq[i+block*length(one_body)] +=
+                weight*conj(values[i,q])*right
         end
         for (i,(a,b)) in enumerate(factored)
             phys.phys_lanczos_qcisajscktaltq[i+block*length(factored)] +=
-                conj(values[a,q])*values[b,p]
+                weight*conj(values[a,q])*values[b,p]
         end
         for (i,t) in enumerate(direct)
             ops = (gc_pair(n, t.site1, t.spin1==:down, t.site2, t.spin2==:down)...,
                    gc_pair(n, t.site3, t.spin3==:down, t.site4, t.spin4==:down)...)
             value = power_transition(cache, tables, mask, q, ops) / psi
-            phys.phys_lanczos_qcisajscktaltq_dc[i+block*length(direct)] += value*right
+            phys.phys_lanczos_qcisajscktaltq_dc[i+block*length(direct)] += weight*right*value
         end
     end
 end

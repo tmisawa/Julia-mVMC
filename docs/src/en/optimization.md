@@ -58,7 +58,10 @@ amplitude until the inverses can be rebuilt.
 Small systems with up to eight sites can use the occupation cache directly.
 Setting `reweight = 1` keeps an independent running amplitude even on these
 systems. The weight compares a fresh amplitude for the sampled occupation
-with the running amplitude. Guide sampling uses the full amplitude.
+with the running amplitude. For first-step Power-Lanczos, each sample
+retains its own weight in the support test, the moments and the mode 2
+Green functions. This also applies to repeated occupations and split
+chains. Guide sampling uses the full amplitude and requires `reweight = 0`.
 
 ## Verified models
 

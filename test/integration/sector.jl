@@ -94,7 +94,7 @@ end
             p.nvmc_sample = 40
             p.nvmc_warmup = 5
             samples = Pair{UInt64,Float64}[]
-            _, burn = M.canonical_sample!(cache,state,rng,0,nothing,nothing,samples)
+            _, burn = M.canonical_sample!(cache,state,rng,0,nothing,samples)
             @test length(samples) == p.nvmc_sample
             @test all(weight -> isapprox(weight, 1; atol=1e-8), last.(samples))
             @test all(count_ones(k & (k>>6)) == (path==6 ? 2 : 0) for (k,w) in samples)
@@ -102,6 +102,54 @@ end
             @test sum(cache.counter[2:2:6]) > 0
             p.reweight = 0
             @test M.sector_updates(cache,state,chain) === nothing
+        end
+    end
+end
+
+@testset "First-step Lanczos with per-visit weights" begin
+    M = MVMCOptimizers
+    P = MVMCExpertModeParsers
+    for mode in (:real, :cmp)
+        input = joinpath(@__DIR__, "reference", "hubbard_chain_$mode", "inputs")
+        d = P.parse_expert_mode_files(joinpath(input, "namelist.def"))
+        M.read_opt_para_file!(d, joinpath(input, "initial.def"))
+        p = d.modpara
+        p.nex_update_path, p.ncond, p.nelec = 4, 4, 2
+        p.nmp_trans, p.lanczos_mode, p.reweight = 1, 2, 1
+        push!(d.green_two_ex_terms, P.GreenTwoExTerm(0,0,0,0, 0,0,0,0))
+        P.init_qp_weight!(d)
+        nq = length(d.qp_weights.qp_full_weight)
+        np = M._parameter_count_breakdown(d)
+        state = M.VMCOptimizationState(6, 2, np.n_proj, 0, nq, 1, M.get_all_complex_flag(d), false)
+        M.update_slater_elm_fcmp!(d, state)
+        M.initialize_phys_quantities!(state, d)
+        cache = M.GrandCanonicalCache(UInt64, d, state)
+        phys = state.phys_quantities
+        function moments(samples, owned = eachindex(samples))
+            M.reset_phys_quantities!(state)
+            visits = Dict{UInt64,Float64}()
+            M.canonical_lanczos!(cache, phys, samples, owned, visits, nothing, nothing)
+            arrays = (copy(phys.phys_lanczos_qqqq), copy(phys.phys_lanczos_qcisajsq),
+                copy(phys.phys_lanczos_qcisajscktaltq), copy(phys.phys_lanczos_qcisajscktaltq_dc))
+            return arrays, visits
+        end
+        a, b = UInt64(3 + 64*12), UInt64(5 + 64*10)
+        ma, _ = moments([a=>1.0])
+        mb, _ = moments([b=>1.0])
+        samples = [b=>4.0, a=>0.25, b=>1.5, a=>2.0, zero(a)=>0.0]
+        actual, visits = moments(samples, 2:5)
+        @test visits == Dict(a=>2.25, b=>1.5)
+        @test phys.lanczos_samples[1:4:end] == [0, 0.25, 1.5, 2, 0]
+        for i in eachindex(actual)
+            @test !iszero(ma[i])
+            @test actual[i] ≈ 2.25ma[i] + 1.5mb[i] rtol=1e-13
+        end
+        mktempdir() do dir
+            path = joinpath(dir, "oracle.dat")
+            M.write_lanczos_oracle(path, d, state, nothing, samples)
+            lines = readlines(path)
+            @test length(lines) == 3
+            @test startswith(lines[1], "sample 1 occ 1 1 0 0 0 0 0 0 1 1 0 0 lslq ")
         end
     end
 end
