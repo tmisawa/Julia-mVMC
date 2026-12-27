@@ -127,3 +127,11 @@ The `spinjastrow/` files contain C 1.5.0 results for the Hubbard and
 Heisenberg inputs generated in `test/integration/spinjastrow.jl`.
 The test also compares the averaged projection parameters and their
 separate parameter file when `MVMC_150_BIN` is set.
+
+## Standard mode
+
+For the [native input generator](../../standard.jl), run
+`OMP_NUM_THREADS=1 vmc.out -s hubbard.in` in a clean copy of `standard/`
+and save `output/zvo_out_001.dat` as `hubbard_out.dat`.
+Set `MVMC_150_DRY_BIN` to the absolute path of the corresponding
+`vmcdry.out` to compare generated definitions during testing.

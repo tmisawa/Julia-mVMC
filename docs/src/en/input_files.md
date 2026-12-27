@@ -11,9 +11,30 @@ C mVMC 1.5.0 compatibility. For detailed input syntax and keyword definitions,
 see the C-mVMC manual:
 [Input files for Expert mode](https://issp-center-dev.github.io/mVMC/docs/expert.html)
 and [Input files for Standard mode](https://issp-center-dev.github.io/mVMC/docs/standard.html).
-Julia-mVMC consumes expert-mode `.def` files directly; Standard-mode files can
-be converted with C-mVMC's `vmcdry.out` workflow when needed. A native StdFace
-implementation is not included yet.
+
+## Standard mode
+
+Run `julia --project=. tool/vmcdry.jl stan.in` to generate Expert files and
+`geometry.dat` with Julia. The generator replaces files in the current working
+directory. Use `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output_dir="inputs")`
+to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`.
+This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
+
+The native generator supports Hubbard chains with even `nelec` (or `ncond`),
+`2Sz = 0`, `Lsub` dividing `L`, real hopping and density interactions through
+third neighbors, `U`, `mu`, `phase0` of 0 or 180 degrees and `ComplexType`
+of 0 or 1. Use negative `NMPTrans` for antiperiodic signs. `OutputMode` defaults
+to `correlation` and can be set to `none`. Other models require C StdFace.
+
+```text
+model = "Hubbard"
+lattice = "chain"
+L = 6
+Lsub = 2
+nelec = 6
+t = 1
+U = 4
+```
 
 ## Core files
 

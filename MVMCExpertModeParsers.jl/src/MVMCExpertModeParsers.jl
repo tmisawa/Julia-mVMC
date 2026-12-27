@@ -54,6 +54,9 @@ include("parsers/green_parser.jl")
 include("parsers/qptrans_parser.jl")
 include("parsers/rbm_parser.jl")
 include("parsers/doublon_holon_parser.jl")
+include("standard/StandardMode.jl")
+using .StandardMode: generate_standard_inputs
+export generate_standard_inputs
 
 # Export main parsing function
 export parse_expert_mode_files
