@@ -78,6 +78,32 @@ function canonical_log_amplitude(cache, mask)
     return log(magnitude) + projection
 end
 
+function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop)
+    lognew = canonical_log_amplitude(cache, proposed)
+    return lognew, log(rng_real2(rng)) < 2*(lognew-logold)
+end
+
+function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
+    check = updates.check
+    legacy_check = check !== nothing && cache.anti && (hop || check.options.check_pf)
+    force_reject = check !== nothing && check.options.check_reject
+    if legacy_check || force_reject
+        bf_check_snapshot!(check, updates, cache, mask, hop)
+    end
+    psi, proj = bf_trial!(updates, cache, mask, proposed)
+    optimized = updates.path === :optimized
+    lognew = log(abs(psi)) + proj
+    # The rejection diagnostic consumes the same uniform deviate as the
+    # sampler, then checks that the accepted reference stayed intact.
+    accepted = log(rng_real2(rng)) < 2*(lognew-logold) && !force_reject
+    accepted && bf_accept!(updates, cache, proposed)
+    if legacy_check || force_reject
+        accepted || bf_check_reject!(check, updates, mask)
+        legacy_check && bf_check_legacy!(check, updates, proposed, psi, hop, accepted, optimized)
+    end
+    return lognew, accepted
+end
+
 function canonical_sample!(
     cache::GrandCanonicalCache{K},
     rng,
@@ -148,14 +174,8 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
-                if updates === nothing
-                    lognew = canonical_log_amplitude(cache, proposed)
-                else
-                    psi, proj = bf_trial!(updates, cache, mask, proposed)
-                    lognew = log(abs(psi)) + proj
-                end
-                if log(rng_real2(rng)) < 2*(lognew-logold)
-                    updates === nothing || bf_accept!(updates, cache, proposed)
+                lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, true)
+                if accepted
                     counter[flip ? 6 : 2] += 1
                     update_ele_config_fsz!(a, i, j, s, t, idx, cfg, num, spin, L)
                     mask, logold=proposed, lognew
@@ -190,8 +210,7 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
-            lognew = canonical_log_amplitude(cache, proposed)
-            accepted = log(rng_real2(rng)) < 2*(lognew-logold)
+            lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
                 counter[hop ? 2 : 4] += 1
@@ -208,7 +227,8 @@ function canonical_sample!(
         sequence===nothing || push!(sequence, mask)
         weight=1.0
         if p.reweight==1 || drift !== nothing
-            # The histogram sampler already uses full Fock amplitudes.
+            # Re-evaluate the full amplitude for the drift and reweighting
+            # even when the accepted proposal used a low-rank update.
             psi, x=gc_amplitude!(cache,mask)
             logip = log(abs(psi))
             if drift !== nothing
@@ -224,7 +244,10 @@ function canonical_sample!(
             push!(samples, mask => weight)
         end
     end
-    updates === nothing || (updates.anchor = nothing)
+    if updates !== nothing
+        updates.check === nothing || bf_check_report(stderr, updates.check)
+        updates.anchor = nothing
+    end
     profile === nothing || (profile.sampling = false)
     return visits, (mask, chain)
 end
@@ -233,10 +256,15 @@ end
 # initialization failures before waiting for the sequence or histogram.
 function canonical_sample_chain!(cache::GrandCanonicalCache{K}, rng, ctx, step, burn,
                                  sequence=nothing, samples=nothing, drift=nothing) where {K}
-    return collective_stage(ctx, "Canonical sampling") do
+    result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
         canonical_sample!(cache, rng, step, burn, sequence, samples, drift)
     end
+    updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+    if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)
+        bf_write_rebuild!(ctx, updates.check)
+    end
+    return result
 end
 
 function canonical_phys!(

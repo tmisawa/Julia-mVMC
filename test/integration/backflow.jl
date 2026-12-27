@@ -50,32 +50,40 @@ include("backflow_inputs.jl")
     end
 end
 
-@testset "BackFlow FSZ reference and pending rows" begin
+@testset "BackFlow reference and pending rows for $name" for name in ("real", "cmp", "fsz")
     M = MVMCOptimizers
     mktempdir() do dir
-        (; input, list, initial) = prepare_backflow(dir, "fsz", 1)
-        file = joinpath(input, "modpara.def")
-        write(file, replace(read(file, String), "NMPTrans -1" => "NMPTrans -2"))
-        trans = joinpath(input, "qptransidx.def")
-        write(trans, replace(read(trans, String), r"(?m)^ *1 +5 +0 +1 *$" => "1 5 0 -1"))
+        (; input, list, initial) = prepare_backflow(dir, name, 1)
+        fsz = name == "fsz"
+        if fsz
+            file = joinpath(input, "modpara.def")
+            write(file, replace(read(file, String), "NMPTrans -1" => "NMPTrans -2"))
+            trans = joinpath(input, "qptransidx.def")
+            write(trans, replace(read(trans, String), r"(?m)^ *1 +5 +0 +1 *$" => "1 5 0 -1"))
+        end
         data = MVMCExpertModeParsers.parse_expert_mode_files(list)
         M.read_opt_para_file!(data, initial)
         MVMCExpertModeParsers.init_qp_weight!(data)
         L = data.modpara.nsite
         data.modpara.nelec = L÷2
         nq = length(data.qp_weights.qp_full_weight)
-        @test nq == 2
+        @test nq == (fsz ? 2 : 1)
         function cache(path)
             slater_matrix = (; slater_elm=zeros(ComplexF64, nq*(2L)^2))
             electron_config = (; counter=zeros(Int, 6))
             state = (; slater_matrix, electron_config)
-            return M.GrandCanonicalCache(UInt64, data, state; bf_path=path)
+            bf_checks = path === :fsz ? M.BFCheckOptions(check_pf=true, check_inverse=true,
+                check_columns=true, check_affected=true, check_green=true) : nothing
+            return M.GrandCanonicalCache(UInt64, data, state; bf_path=path, bf_checks)
         end
-        full, rows = cache(:canonical), cache(:fsz)
+        full, rows = cache(:canonical), cache(fsz ? :fsz : :legacy)
+        @test full.backflow.updates === nothing
         u = rows.backflow.updates
-        masks = [UInt64(bits) for bits in 0:(1 << 2L)-1 if count_ones(bits) == L]
+        masks = [UInt64(bits) for bits in 0:(1 << 2L)-1 if count_ones(bits) == L &&
+                 (fsz || count_ones(bits >> L) == L÷2)]
         current = masks[57]
         accepted = rejected = direct = 0
+        checked_trial = checked_inverse = false
         for (i, proposed) in enumerate(masks)
             current == proposed && continue
             exact, proj = M.gc_amplitude!(full, proposed)
@@ -83,9 +91,25 @@ end
             @test value ≈ exact rtol=2e-10 atol=1e-11
             @test proj == x
             u.path == :direct && (direct += 1)
+            if fsz && !checked_trial && u.path === :optimized
+                saved = u.columns[1,1,1]
+                u.columns[1,1,1] += 1
+                @test_throws "column mismatch" M.bf_check_fsz_columns!(u.check, u, current, proposed)
+                u.columns[1,1,1] = saved
+                @test_throws "projected amplitude mismatch" M.bf_check_fsz_trial!(
+                    u.check, u, current, proposed, value+1)
+                checked_trial = true
+            end
             if iseven(i) && !iszero(exact)
                 M.bf_accept!(u, rows, proposed)
                 accepted += u.anchor == proposed
+                if fsz && !checked_inverse && u.anchor == proposed
+                    saved = u.inverse[1,1,1]
+                    u.inverse[1,1,1] += 1
+                    @test_throws "inverse mismatch" M.bf_check_fsz_inverse!(u.check, u, proposed)
+                    u.inverse[1,1,1] = saved
+                    checked_inverse = true
+                end
                 current = proposed
             else
                 rejected += u.path === :optimized
@@ -99,6 +123,14 @@ end
             end
         end
         @test min(accepted, rejected, direct) > 0
+        if fsz
+            @test checked_trial && checked_inverse
+        else
+            # Cross-spin Green probes leave the fixed-Sz subspace.
+            off_sector = UInt64((1 << L) - 1)
+            @test iszero(first(M.bf_trial!(u, rows, current, off_sector)))
+            @test u.path === :direct
+        end
     end
 end
 
@@ -544,6 +576,140 @@ end
                     # C 1.5.0 leaves the complex hopping counters at zero.
                     ids = (mode == :real ? 940 : 945):949
                     @test all(ref[i] == rows[i] for i in (ids..., 987, 988))
+                end
+            end
+        end
+    end
+end
+
+@testset "BackFlow legacy proposal and rejection checks" begin
+    M = MVMCOptimizers
+    ctx = M.serial_context()
+    for flag in (nothing, "", "0", "000", "x", "  +1", "-2ignored")
+        withenv("MVMC_BF_PF_UPDATE_CHECK"=>flag, "MVMC_BF_SAMPLER_REBUILD_CHECK"=>nothing) do
+            enabled = flag in ("  +1", "-2ignored")
+            @test (M.bf_check_options(ctx, :legacy) !== nothing) == enabled
+            @test M.bf_check_options(ctx, :canonical) === nothing
+            @test M.bf_check_options(ctx, :fsz) === nothing
+        end
+    end
+    function read_checks(path)
+        lines = filter(startswith("info: BF pf-update check ("), readlines(path))
+        return map(lines) do line
+            @test endswith(line, "(tolerance warnings hopping=0 exchange=0)")
+            @test all(m -> parse(Float64, m[1]) <= 1e-6, eachmatch(r"maxdev=([0-9.e+\-]+)", line))
+            counts = [parse(Int, m[1]) for m in eachmatch(r"(?:proposal|accept|reject)=(\d+)", line)]
+            @test length(counts) == 6
+            @test counts[1] == counts[2]+counts[3] > 0
+            @test counts[4] == counts[5]+counts[6] > 0
+            return (first(split(line, " hopping")), counts)
+        end
+    end
+    function read_rebuilds(path)
+        return map(readlines(path * ".rank0")) do row
+            values = split(row)
+            fields = Dict(zip(values[1:2:end], values[2:2:end]))
+            @test length(fields) == 19
+            @test fields["qp_count"] == fields["nqp_full"] == "1"
+            @test all(parse(Float64, v) < 1e-8 for (k,v) in fields if startswith(k, "max_"))
+            @test parse(Int, fields["row_select_adds"]) >=
+                  parse(Int, fields["row_select_low_count_adds"]) >= 0
+            return [parse(Int, fields[k]) for k in ("proposals", "accepts", "rejects")]
+        end
+    end
+    withenv("MVMC_BF_PF_UPDATE_CHECK"=>"1", "MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"0") do
+        for (name, cal) in (("real", 1), ("cmp", 0))
+            mktempdir() do dir
+                (; input, list, initial, mode) = prepare_backflow(dir, name, cal)
+                file = joinpath(input, "modpara.def")
+                write(file, replace(read(file, String), "NExUpdatePath 0"=>"NExUpdatePath 1"))
+                log = joinpath(dir, "stderr")
+                dump = joinpath(dir, "state")
+                output_dir = joinpath(dir, "results")
+                withenv("MVMC_BF_SAMPLER_REBUILD_CHECK"=>dump) do
+                    redirect_stdio(stderr=log) do
+                        if cal == 1
+                            run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                        else
+                            run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+                        end
+                    end
+                end
+                checks = read_checks(log)
+                rebuilds = read_rebuilds(dump)
+                @test length(checks) == (cal == 1 ? 1 : 3)
+                @test cumsum(rebuilds) == [counts[1:3] for (_,counts) in checks]
+                @test all(n -> n > 0, last(last(checks)))
+                @test all(i -> all(checks[i][2] .> checks[i-1][2]), 2:length(checks))
+                if haskey(ENV, "MVMC_150_BIN")
+                    ref = joinpath(dir, "oracle")
+                    withenv("MVMC_BF_SAMPLER_REBUILD_CHECK"=>ref) do
+                        redirect_stdio(stderr=ref) do
+                            run_mvmc_150(list; opt_para=initial)
+                        end
+                    end
+                    @test checks == read_checks(ref)
+                    @test rebuilds == read_rebuilds(ref)
+                end
+            end
+        end
+    end
+end
+
+@testset "General BackFlow update controls" begin
+    M = MVMCOptimizers
+    ctx = M.serial_context()
+    flags = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK", "MATRIX_FREE_CHECK",
+             "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK", "PF_UPDATE_FORCE_FALLBACK",
+             "INV_UPDATE_FORCE_FALLBACK")
+    for flag in flags
+        withenv("MVMC_BF_FSZ_" * flag => " -10foo") do
+            @test M.bf_check_options(ctx, :fsz) !== nothing
+        end
+    end
+    for option in ("checks", "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK",
+                   "SAMPLING_REJECT_CHECK")
+        controls = ["MVMC_BF_FSZ_" * flag => (flag == option || flag in flags[1:5] ? "1" : "0")
+                    for flag in flags]
+        withenv(controls..., "MVMC_BF_PROFILE"=>"1", "MVMC_C_TIMER"=>"1",
+                "MVMC_BF_FSZ_PF_UPDATE_KFULL"=>"32") do
+            mktempdir() do dir
+                (; input, list, initial, mode) = prepare_backflow(dir, "fsz", 1)
+                # The optimized restart has nearly dependent orbitals.
+                # Exercise both solvers on a nonsingular complex trial.
+                values = parse.(Float64, split(read(initial, String)))
+                for i in 100:3:length(values)
+                    values[i] = sin(i*i)
+                    values[i+1] = cos(3i*i)
+                end
+                write(initial, join(values, " ")*"\n")
+                output_dir = joinpath(dir, "julia")
+                result = run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                @test result.status == 0
+                report = readlines(joinpath(output_dir, "zvo_CalcTimer.dat"))
+                function paths(stage)
+                    lines = filter(l -> occursin("BF-FSZ $stage paths", l), report)
+                    isempty(lines) && return [0, 0, 0]
+                    return [parse(Int, m[1]) for m in eachmatch(r":(\d+)", only(lines))][1:3]
+                end
+                sample = paths("sample Pfaffian")
+                green = paths("green Pfaffian")
+                inverse = paths("accepted inverse")
+                @test sum(sample) > 0 && sum(green) > 0
+                if option == "PF_UPDATE_FORCE_FALLBACK"
+                    @test sample[1] == green[1] == 0
+                    @test min(sample[3], green[3]) > 0
+                elseif option == "INV_UPDATE_FORCE_FALLBACK"
+                    @test sample[1] > 0 && inverse[1] == 0 && inverse[3] > 0
+                elseif option == "SAMPLING_REJECT_CHECK"
+                    @test iszero(inverse)
+                else
+                    @test min(sample[1], green[1], inverse[1]) > 0
+                end
+                if haskey(ENV, "MVMC_150_BIN")
+                    run_mvmc_150(list; opt_para=initial)
+                    numbers(path) = parse.(Float64, split(read(joinpath(path,"zvo_out_001.dat"), String)))
+                    @test numbers(output_dir) ≈ numbers(joinpath(input, "output")) atol=1e-9 rtol=0
                 end
             end
         end

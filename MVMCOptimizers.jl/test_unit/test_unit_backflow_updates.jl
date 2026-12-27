@@ -3,7 +3,7 @@ using Random
 using LinearAlgebra
 using MVMCOptimizers
 
-@testset "BackFlow FSZ skew updates" begin
+@testset "BackFlow skew updates" begin
     M = MVMCOptimizers
     for (raw, expected) in ((nothing, 32), ("", 32), ("0", 32), (" -2", 32),
                             ("1", 1), (" +004a", 4), ("33", 32), ("1"^64, 32))
@@ -32,7 +32,7 @@ using MVMCOptimizers
     rng = MersenneTwister(1701)
     for n in (2, 4, 8, 16, 32), k in 1:n-1
         # Exercise noncontiguous changes and a separate commit permutation.
-        u = M.BFFSZUpdates(UInt64, n, 2, n, 32)
+        u = M.BFUpdates(UInt64, n, 2, n, 32)
         append!(u.affected, randperm(rng, n)[1:k])
         u.order .= randperm(rng, n)
         for q in eachindex(u.pf)
@@ -58,4 +58,30 @@ using MVMCOptimizers
         u.columns[1,1,1] = Inf
         @test iszero(M.bf_pf_ratio!(u, 1))
     end
+end
+
+@testset "BackFlow rejected update preserves the reference" begin
+    M = MVMCOptimizers
+    u = M.BFUpdates(UInt64, 4, 1, 4, 32)
+    u.anchor = UInt64(0x33)
+    u.reference .= [1, 1, 0, 0, 1, 1, 0, 0]
+    u.labels .= [0, 1, 4, 5]
+    u.pf[1] = 1.0
+    check = (; old_reference=copy(u.reference), old_labels=copy(u.labels),
+               old_pf=copy(u.pf), old_inverse=copy(u.inverse))
+    @test isnothing(M.bf_check_reject!(check, u, UInt64(0x33)))
+    @test_throws ErrorException M.bf_check_reject!(check, u, UInt64(0x35))
+    for state in (u.reference, u.labels, u.pf, u.inverse)
+        saved = state[1]
+        state[1] += 1
+        @test_throws ErrorException M.bf_check_reject!(check, u, UInt64(0x33))
+        state[1] = saved
+    end
+    counts = M.BFPfCounts()
+    redirect_stderr(devnull) do
+        for dev in (1e-6, nextfloat(1e-6), Inf, NaN)
+            M.bf_check_warn!(counts, "test", dev)
+        end
+    end
+    @test counts.warnings == 3
 end

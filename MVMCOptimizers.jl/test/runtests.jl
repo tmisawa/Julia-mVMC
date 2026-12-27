@@ -103,7 +103,7 @@ end
     include("../test_unit/test_unit_gc_pick.jl")
     include("../test_unit/test_unit_gc_updates.jl")
     include("../test_unit/test_unit_gc_green_updates.jl")
-    include("../test_unit/test_unit_backflow_fsz_updates.jl")
+    include("../test_unit/test_unit_backflow_updates.jl")
     include("../test_unit/test_unit_gc_refinement.jl")
     include("../test_unit/test_unit_ordinary_complex_inverse.jl")
     include("../test_unit/test_unit_ordinary_complex_factor.jl")

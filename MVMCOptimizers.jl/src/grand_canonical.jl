@@ -98,7 +98,7 @@ struct GrandCanonicalCache{K,B}
 end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
-                             timer = CTIMER_DISABLED, kfull = 32,
+                             timer = CTIMER_DISABLED, kfull = 32, bf_checks = nothing,
                              stats = GCComponentStats()) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
@@ -115,10 +115,11 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     nt = min(abs(data.modpara.nmp_trans), length(data.para_qp_trans))
     boundary_zero = data.modpara.grand_canonical &&
                     gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
-    updates = bf_path === :fsz ?
-        BFFSZUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
-                     data.modpara.nsite, kfull) : nothing
-    if updates !== nothing && timer.profile !== nothing
+    check = bf_check_workspace(data, bf_checks)
+    updates = bf_path in (:fsz, :legacy) ?
+        BFUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
+                  data.modpara.nsite, kfull, check, bf_checks) : nothing
+    if bf_path === :fsz && timer.profile !== nothing
         timer.profile.kfull = kfull
     end
     return GrandCanonicalCache(

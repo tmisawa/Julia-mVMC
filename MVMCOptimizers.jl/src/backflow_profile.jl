@@ -124,7 +124,7 @@ function bf_profile_move!(basis, hop, valid, accepted)
     end
 end
 
-function bf_profile_matrix!(p, basis, num, L, nq, anti)
+function bf_profile_matrix!(p, basis, num, L, nq, anti, columns)
     c = p.counters
     old = basis.previous
     initial = old[1] == -1
@@ -172,7 +172,10 @@ function bf_profile_matrix!(p, basis, num, L, nq, anti)
             isempty(row) && continue
             rows += 1
             additions += length(row)
-            if !basis.affected[i]
+            # A trial may change just one spin column at a site. Pending
+            # rows in the materialized Slater table are irrelevant then.
+            cached_row = columns === nothing ? !basis.affected[i] : iszero(columns[i+s*L])
+            if cached_row
                 cached += 1
                 saved += length(row)
             end

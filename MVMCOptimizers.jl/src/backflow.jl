@@ -124,7 +124,7 @@ end
 # A pair depends only on the two centers and their BFRange neighbors.
 # Compare to the matrix actually in memory, since a rejected proposal or
 # a cached amplitude can separate successive calls by several moves.
-function bf_prepare_rows!(basis, num, L, nq, anti; materialize = true)
+function bf_prepare_rows!(basis, num, L, nq, anti; columns = nothing)
     old = basis.previous
     for i in 1:L
         changed = !basis.update_rows
@@ -139,7 +139,7 @@ function bf_prepare_rows!(basis, num, L, nq, anti; materialize = true)
             end
         end
         basis.affected[i] = changed || basis.pending[i]
-        basis.pending[i] = !materialize && basis.affected[i]
+        basis.pending[i] = columns !== nothing && basis.affected[i]
         changed || continue
         basis.active[i] = num[i] == num[i+L] == 1 &&
             any(b -> num[b[1]+1] == num[b[1]+1+L] == 0, basis.neighbors[i])
@@ -154,7 +154,7 @@ function bf_prepare_rows!(basis, num, L, nq, anti; materialize = true)
         end
     end
     profile = basis.timer.profile
-    profile === nothing || bf_profile_matrix!(profile, basis, num, L, nq, anti)
+    profile === nothing || bf_profile_matrix!(profile, basis, num, L, nq, anti, columns)
     copyto!(old, num)
 end
 

@@ -104,6 +104,30 @@ projection. For antiparallel pairing, the `legacy` path applies it to a
 single positive identity translation. Other translations and
 `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` select a full rebuild.
 
+The `legacy` path also updates the Pfaffian for hops, exchanges and Green
+function probes. It constructs the changed columns of the up/down block
+and its negative transpose. Only accepted moves update the inverse.
+Julia evaluates the full matrix when the update involves all electrons
+or at least 32 columns, or when the update is numerically unreliable.
+Drift and reweighting use a separate full evaluation of the sampled state.
+
+Set `MVMC_BF_PF_UPDATE_CHECK=1` to check the `legacy` sampler against
+independent full factorizations. Rank zero writes cumulative hopping and
+exchange counts and the maximum scaled Pfaffian deviations to standard
+error after each sampling call. Deviations above `1e-6` produce warnings.
+An accepted singular candidate or a rejected move that changed the saved
+state stops the run. These checks use extra memory and computation.
+
+Set `MVMC_BF_SAMPLER_REBUILD_CHECK` to a path prefix for a separate
+hopping check on the same sampler. Each rank appends one line per bin or
+SR step to `<prefix>.rank<world rank>`. The report includes the local
+projection range, accept and reject counts and maximum Slater, Pfaffian
+and inverse differences. Split chains share the leader's statistics.
+Ranks without local projections write zero for the Pfaffian and inverse
+differences. Julia counts selected rows from changed pairs of occupied
+endpoints in column updates, so the two `row_select` counts can differ
+from C. Either check can run independently.
+
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
 profiling, and counts are summed over the job. The report includes row and pair
@@ -123,6 +147,26 @@ The default is 32. When the number of changed columns reaches this threshold
 or the electron count, Julia uses the full evaluation (`direct-full`).
 Set it to 1 to compare against full evaluations throughout. The same
 threshold applies to sampling and Green functions.
+
+For general BackFlow orbitals, set the following environment variables to
+`1` on rank zero to check individual stages of a column update. These
+checks add full evaluations and stop on a mismatch.
+
+| Variable | Check or action |
+|---|---|
+| `MVMC_BF_FSZ_AFFECTED_CHECK` | Check that no changed pair was omitted. |
+| `MVMC_BF_FSZ_MATRIX_FREE_CHECK` | Compare selected columns and updated Pfaffians with a full build. |
+| `MVMC_BF_FSZ_GREEN_REBUILD_CHECK` | Compare entries of the trial Slater matrix, including unchanged pairs. |
+| `MVMC_BF_FSZ_PF_UPDATE_CHECK` | Check each Pfaffian and the projected amplitude to a scaled tolerance of `1e-10`. |
+| `MVMC_BF_FSZ_INV_UPDATE_CHECK` | Check the accepted Pfaffians and the inverse entries, with an inverse tolerance of `1e-9`. |
+| `MVMC_BF_FSZ_PF_UPDATE_FORCE_FALLBACK` | Force a full evaluation after trying the Pfaffian update. |
+| `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | Discard the inverse on acceptance and rebuild it on the next use. |
+| `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | Reject every trial and verify that the accepted state stays intact. |
+
+The last switch changes sampling. Do not use results from a forced-rejection
+run for physical estimates. The scaled comparisons divide each absolute
+difference by `max(1, abs(reference))`. Differences in roundoff or in when
+the sampler falls back to a full calculation can affect these checks.
 
 The counters measure work done in Julia. Cached amplitudes can skip matrix
 builds, and a split chain can run proposals on one rank. Julia counts complex

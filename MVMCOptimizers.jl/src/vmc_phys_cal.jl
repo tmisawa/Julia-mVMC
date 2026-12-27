@@ -62,7 +62,8 @@ function vmc_phys_cal!(
     validate_supported_phys_cal_modpara(data.modpara)
     validate_supported_phys_cal_data(data)
     bf_path = init_backflow_path(data, ctx)
-    kfull = bf_path === :fsz ? bf_fsz_kfull(ctx) : 1
+    bf_checks = bf_check_options(ctx, bf_path)
+    kfull = bf_path === :fsz ? bf_fsz_kfull(ctx) : 32
     # Factored Green support hook. Currently all supported PhysCal modes pass;
     # keep the call here so future unsupported combinations fail before RNG use.
     validate_factored_green_supported(data)
@@ -179,7 +180,7 @@ function vmc_phys_cal!(
         return stabilized_phys!(data,state,ctx,output_dir,callback,all_complex)
     elseif canonical_cache
         K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
-        cache = GrandCanonicalCache(K,data,state; bf_path, timer, kfull)
+        cache = GrandCanonicalCache(K,data,state; bf_path, timer, kfull, bf_checks)
         return canonical_phys!(cache, state, rng, ctx, output_dir, callback, summary_dir)
     elseif data.modpara.grand_canonical
         return grand_canonical_phys!(data, state, rng, ctx, output_dir, callback, summary_dir)
