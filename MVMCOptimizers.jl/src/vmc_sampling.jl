@@ -2112,8 +2112,8 @@ calculations.
 - Supports both hopping and exchange update types based on `n_ex_update_path` parameter
 
 # Note
-- Local spin flip updates are not yet implemented (TODO)
-- Burn-in sample storage is not yet implemented (TODO)
+- The last configuration is saved as the burn sample for the next sweep.
+- Local spin flips are handled in the general-orbital sampler.
 """
 function vmc_make_sample!(
     data::ExpertModeData,

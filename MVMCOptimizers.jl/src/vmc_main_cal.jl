@@ -3712,12 +3712,9 @@ function vmc_main_cal!(
     clear_phys_quantity!(state; clear_sr = nvmc_cal_mode == 0)
     ctimer_stop!(c_timer, 24)
 
-    # Debug: Check slater_elm at start of vmc_main_cal!
-    slater_elm_max = maximum(abs, state.slater_matrix.slater_elm)
-    @debug "vmc_main_cal!: slater_elm max=$(slater_elm_max), size=$(length(state.slater_matrix.slater_elm))"
-    if slater_elm_max < 1e-14
-        @error "vmc_main_cal!: slater_elm is all zeros! This indicates update_slater_elm_fcmp! was not called or failed."
-    end
+    # Orbital normalization is arbitrary, including on restart.
+    @debug "VMCMainCal Slater elements" maximum_abs=maximum(abs,
+        all_complex ? state.slater_matrix.slater_elm : state.slater_matrix.slater_elm_real)
 
     if nvmc_cal_mode == 1 && state.phys_quantities !== nothing
         count = data.modpara.lanczos_mode > 0 ? 4 * n_vmc_sample : 0
@@ -4021,13 +4018,10 @@ function vmc_main_cal!(
             ctimer_stop!(maincal_diag_timer, 944)
             ctimer_stop!(maincal_diag_timer, 940)
 
-            # Debug: Check for zero or extreme ip values
             ctimer_start!(maincal_diag_timer, 940)
             ctimer_start!(maincal_diag_timer, 945)
-            if abs(ip) < 1e-100
-                @warn "VMCMainCal: sample=$sample has zero ip: ip=$ip, pf_m[1]=$(!all_complex ? worker_state.slater_matrix.pf_m_real[1] : worker_state.slater_matrix.pf_m[1])" maxlog=5
-            elseif abs(ip) > 1e100
-                @warn "VMCMainCal: sample=$sample has extreme ip: ip=$ip, pf_m[1]=$(!all_complex ? worker_state.slater_matrix.pf_m_real[1] : worker_state.slater_matrix.pf_m[1])" maxlog=5
+            if !isfinite(ip) || (iszero(ip) && !(sampling isa NearZeroGuide))
+                @warn "VMCMainCal: zero or nonfinite overlap" sample ip maxlog=5
             end
 
             w = sampling === nothing ? 1.0 :
@@ -4101,11 +4095,6 @@ function vmc_main_cal!(
                 ctimer_stop!(maincal_diag_timer, 946)
                 ctimer_stop!(maincal_diag_timer, 940)
                 continue
-            end
-
-            # Debug: Track zero energy cases
-            if abs(real(e)) < 1e-15 && sample < 5
-                @debug "VMCMainCal: Zero energy at sample=$sample, ip=$ip, pf_m[1]=$(worker_state.slater_matrix.pf_m[1]), ele_idx[1:8]=$(ele_idx[1:min(8, length(ele_idx))])"
             end
 
             # Debug: Check energy values
@@ -4360,31 +4349,6 @@ function vmc_main_cal!(
     end
     merge_thread_accumulator!(state, c_timer, local_acc)
 
-    # Debug: Check etot at the end of vmc_main_cal!
-    if abs(state.energy.etot) < 1e-15 && real(state.energy.wc) > 0
-        @warn "VMCMainCal: etot is zero at end of sampling. wc=$(state.energy.wc), n_vmc_sample=$n_vmc_sample"
-        # Check the first sample's ele_num
-        ele_num_start = 0 * n_site2 + 1
-        ele_num_end = ele_num_start + n_site2 - 1
-        sample_ele_num = state.electron_config.ele_num[ele_num_start:ele_num_end]
-        n0 = sample_ele_num[1:n_site]
-        n1 = sample_ele_num[(n_site+1):(2*n_site)]
-        @warn "  Sample 0 ele_num: n0=$(n0[1:min(8,length(n0))]), n1=$(n1[1:min(8,length(n1))])"
-        # Check exchange term conditions
-        n_exchange_possible = 0
-        for term in data.exchange_terms
-            ri = term.site1
-            rj = term.site2
-            if 0 <= ri < n_site && 0 <= rj < n_site && ri != rj
-                # Check condition for green_func2(ri, rj, rj, ri, 0, 1, ...)
-                # Needs: n0[ri]==0, n0[rj]==1, n1[rj]==0, n1[ri]==1
-                if n0[ri+1] == 0 && n0[rj+1] == 1 && n1[rj+1] == 0 && n1[ri+1] == 1
-                    n_exchange_possible += 1
-                end
-            end
-        end
-        @warn "  Number of possible exchange terms (sample 0): $n_exchange_possible / $(length(data.exchange_terms))"
-    end
     ctimer_stop!(maincal_diag_timer, 950)
     ctimer_stop!(maincal_diag_timer, 940)
 end
@@ -4495,8 +4459,8 @@ function vmc_main_cal_fsz!(
             ComplexF64(calculate_ip_real(slater.pf_m_real, 1, n_qp_full + 1, data; reduce = :none))
         end
 
-        if abs(ip) < 1e-100
-            @warn "VMCMainCal_fsz: sample=$sample has zero ip" maxlog=5
+        if iszero(ip) || !isfinite(ip)
+            @warn "VMCMainCal_fsz: zero or nonfinite overlap" sample ip maxlog=5
         end
 
         w = data.modpara.reweight == 1 ?
@@ -4610,11 +4574,6 @@ function vmc_main_cal_fsz!(
 
     clear_sropt_store!(state.sr_opt)
     merge_thread_accumulator!(state, c_timer, local_acc)
-
-    # Debug: Check final energy accumulation
-    if abs(state.energy.etot) < 1e-15 && real(state.energy.wc) > 0
-        @warn "VMCMainCal_fsz: etot is zero at end of sampling. wc=$(state.energy.wc), n_vmc_sample=$n_vmc_sample"
-    end
 end
 
 # Each QP plane owns a disjoint buffer slice. Preserve its scatter order and the
