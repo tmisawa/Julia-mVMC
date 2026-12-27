@@ -37,36 +37,6 @@ function rbm_hidden_ratio(z, new, old, start, stop, block_size)
     return z
 end
 
-function rbm_phys_parameters(data)
-    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
-    n_charge_phys = widths[1]
-    n_spin_phys = widths[2]
-    n_general_phys = widths[3]
-    n_phys = n_charge_phys + n_spin_phys + n_general_phys
-
-    phys_params = zeros(ComplexF64, n_phys)
-    for term in data.charge_rbm_phys_layer_terms
-        idx = term.idx + 1
-        if 1 <= idx <= n_charge_phys
-            phys_params[idx] = term.value
-        end
-    end
-    for term in data.spin_rbm_phys_layer_terms
-        idx = n_charge_phys + term.idx + 1
-        if n_charge_phys + 1 <= idx <= n_charge_phys + n_spin_phys
-            phys_params[idx] = term.value
-        end
-    end
-    for term in data.general_rbm_phys_layer_terms
-        idx = n_charge_phys + n_spin_phys + term.idx + 1
-        if n_charge_phys + n_spin_phys + 1 <= idx <= n_phys
-            phys_params[idx] = term.value
-        end
-    end
-
-    return phys_params
-end
-
 """
     log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data) -> ComplexF64
 
@@ -82,7 +52,11 @@ function log_rbm_ratio(
         return 0.0 + 0.0im
     end
 
-    phys_params = rbm_phys_parameters(data)
+    return log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, RBMPlan(data))
+end
+
+function log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, plan::RBMPlan)
+    phys_params = plan.physical
     n_phys = length(phys_params)
     z = 0.0 + 0.0im
     n = min(length(rbm_cnt_new), length(rbm_cnt_old))
@@ -100,7 +74,7 @@ function log_rbm_ratio(
         return z
     end
 
-    block_size = max(1, data.modpara.nblock_size_rbm_ratio)
+    block_size = plan.block_size
     return rbm_hidden_ratio(z, rbm_cnt_new, rbm_cnt_old, n_phys_eff+1, n, block_size)
 end
 
@@ -121,7 +95,8 @@ function log_rbm_val(ele_num::Vector{Int}, data::ExpertModeData)::ComplexF64
         return 0.0 + 0.0im
     end
 
-    return rbm_log_weight(make_rbm_cnt(ele_num, data), rbm_phys_parameters(data))
+    plan = RBMPlan(data)
+    return rbm_log_weight(make_rbm_cnt(ele_num, plan), plan.physical)
 end
 
 # LogWeightRBM sums the physical and hidden layers independently. Keep the

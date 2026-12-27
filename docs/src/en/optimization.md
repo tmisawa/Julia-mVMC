@@ -45,6 +45,14 @@ single-threaded C mVMC. Only the exponentiated ratio is independent of
 the choice of logarithm branch. Large real fields use a scaled form of
 `log(cosh(z))` to avoid overflow when computing the log weight.
 
+At the start of a sampling pass, the solver indexes the current couplings by
+site and neuron. Each hop subtracts the source contribution and then adds
+the destination contribution. Each visit stores the resulting physical
+counts and hidden fields for reweighting, SR derivatives, and one- and
+two-body Green functions. The storage cost in complex numbers is
+`NVMCSample` times the sum of the number of physical parameters and the
+number of hidden neurons.
+
 ## Storing SR derivatives
 
 With `NStore = 1`, direct SR stores a column of logarithmic derivatives

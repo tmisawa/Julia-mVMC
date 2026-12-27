@@ -82,7 +82,21 @@ function exchange_counter_originals()
         @test count("check_only=true,", body) == (real_mode ? 3 : 0)
         init_call = r"(?m)^( +)(\w+) = make_initial_sample!\(\n((?: +\w+,\n){6})( +)rng;\n +(?:check_only=true, )?ctx,\n +\)"
         @test count(init_call, body) == 3
+        # Undo the per-pass RBM maps and the change in field lifetime.
+        @test count("prepare_rbm_samples!(", body) == 1
         restored = replace(body,
+            "    rbm_plan = prepare_rbm_samples!(state, data, n_vmc_sample)\n" => "",
+            "    use_rbm = rbm_plan !== nothing" => "    use_rbm = has_rbm_terms(data)",
+            ", rbm_plan)" => ", data)",
+            "                    # The matrix refresh leaves the incremental RBM fields intact.\n" => """
+                    if use_rbm
+                        rbm_cnt_old = make_rbm_cnt(tmp_ele_num, data)
+                        if length(rbm_cnt_new) != length(rbm_cnt_old)
+                            rbm_cnt_new = similar(rbm_cnt_old)
+                        end
+                    end
+""")
+        restored = replace(restored,
             init_call => s"\1\2 = make_initial_sample!(\n\3\4rng,\n\1)\n\1\2 = _comm1_max_status(ctx, \2)",
             "result = burn_flag ? 1 : 0  # Fresh samples already have their local complex inverses." => "result = 1",
             r"(?s)        # Save sample\n.*?(?=    # Copy to burn sample)" => saved * "\n",

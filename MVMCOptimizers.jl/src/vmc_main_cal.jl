@@ -331,12 +331,27 @@ function proj_rbm_ratio(
     ele_num_new::Vector{Int},
     ele_num_old::Vector{Int},
     data::ExpertModeData,
+    rbm = nothing,
+    hops = (),
 )::ComplexF64
     z = ComplexF64(proj_ratio(proj_cnt_new, proj_cnt_old, data), 0.0)
     if has_rbm_terms(data)
-        rbm_cnt_new = make_rbm_cnt(ele_num_new, data)
-        rbm_cnt_old = make_rbm_cnt(ele_num_old, data)
-        z *= rbm_exp(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data))
+        # A Green probe starts from the running fields saved by the sampler.
+        # Each concurrent call owns its candidate and only reads the sample.
+        if rbm !== nothing && rbm.occupation === ele_num_old && !isempty(hops)
+            plan = rbm.plan
+            old = rbm.current
+            new = copy(old)
+            for (src, dst, spin) in hops
+                update_rbm_cnt_hopping!(new, new, src, dst, spin, plan)
+            end
+        else
+            # Independent calls and intermediate Lanczos configurations.
+            plan = RBMPlan(data)
+            old = make_rbm_cnt(ele_num_old, plan)
+            new = make_rbm_cnt(ele_num_new, plan)
+        end
+        z *= rbm_exp(log_rbm_ratio(new, old, plan))
     end
     return z
 end
@@ -427,7 +442,8 @@ function green_func1(
     update_proj_cnt!(rj, ri, s, proj_cnt_new, ele_proj_cnt, my_ele_num, data)
 
     # Calculate projection/RBM ratio
-    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data)
+    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data,
+                       state.rbm, ((rj, ri, s),))
 
     # Calculate new Pfaffian and inner product (use real version if !all_complex)
     if !all_complex
@@ -1481,7 +1497,8 @@ function green_func2(
     update_proj_cnt!(rj, ri, s, proj_cnt_new, proj_cnt_new, my_ele_num, data)
 
     # Calculate projection ratio
-    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data)
+    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data,
+                       state.rbm, ((rl, rk, t), (rj, ri, s)))
 
     # Calculate new Pfaffian and inner product (use real version if !all_complex)
     if !all_complex
@@ -3318,183 +3335,6 @@ function set_projection_diff!(
 end
 
 """
-    set_rbm_diff!(sr_opt_o, rbm_cnt, ele_num, data)
-
-Set RBM derivatives in `sr_opt_o` (view starting at C offset `SROptO + 2*NProj + 2`).
-Equivalent to C's `RBMDiff()`.
-"""
-function set_rbm_diff!(
-    sr_opt_o::AbstractVector{ComplexF64},
-    rbm_cnt::Vector{ComplexF64},
-    ele_num::Vector{Int},
-    data::ExpertModeData,
-)
-    n_site = data.modpara.nsite
-    n_site2 = 2 * n_site
-
-    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
-    n_charge_phys = widths[1]
-    n_spin_phys = widths[2]
-    n_general_phys = widths[3]
-    n_phys = n_charge_phys + n_spin_phys + n_general_phys
-
-    n_charge_hidden = widths[4]
-    n_spin_hidden = widths[5]
-    n_general_hidden = widths[6]
-    n_hidden = n_charge_hidden + n_spin_hidden + n_general_hidden
-
-    n_charge_ph = widths[7]
-    n_spin_ph = widths[8]
-    n_general_ph = widths[9]
-    n_ph = n_charge_ph + n_spin_ph + n_general_ph
-
-    n_rbm = n_phys + n_hidden + n_ph
-    if n_rbm == 0
-        return
-    end
-
-    if length(sr_opt_o) < 2 * n_rbm
-        @warn "set_rbm_diff!: sr_opt_o too small for RBM derivatives (need $(2*n_rbm), got $(length(sr_opt_o)))" maxlog=1
-        return
-    end
-
-    n_charge_neuron = _rbm_nneuron(
-        data.modpara.nneuron_charge,
-        data.charge_rbm_hidden_layer_terms,
-        data.charge_rbm_phys_hidden_terms,
-    )
-    n_spin_neuron = _rbm_nneuron(
-        data.modpara.nneuron_spin,
-        data.spin_rbm_hidden_layer_terms,
-        data.spin_rbm_phys_hidden_terms,
-    )
-    n_general_neuron = _rbm_nneuron(
-        data.modpara.nneuron_general,
-        data.general_rbm_hidden_layer_terms,
-        data.general_rbm_phys_hidden_terms,
-    )
-
-    rbm_cnt_len = length(rbm_cnt)
-    n_eff_phys = min(n_phys, rbm_cnt_len)
-    # Each hidden neuron contributes to its bias and many different links.
-    hidden = rbm_tanh.(@view rbm_cnt[n_eff_phys+1:end])
-
-    # Physical-layer derivatives: O[idx] = rbmCnt[idx]
-    @inbounds for idx0 = 0:(n_eff_phys-1)
-        ctmp = rbm_cnt[idx0+1]
-        sr_opt_o[2*idx0+1] = ctmp
-        sr_opt_o[2*idx0+2] = im * ctmp
-    end
-
-    n0 = @view ele_num[1:n_site]
-    n1 = @view ele_num[(n_site+1):n_site2]
-
-    # RBM parameter offsets (0-based in C layout)
-    hidden_param_offset = n_phys
-    ph_param_offset = n_phys + n_hidden
-
-    # RBM counter offsets (1-based in rbm_cnt)
-    charge_cnt_offset = n_phys
-    spin_cnt_offset = n_phys + n_charge_neuron
-    general_cnt_offset = n_phys + n_charge_neuron + n_spin_neuron
-
-    # Hidden-layer parameter derivatives.
-    for term in data.charge_rbm_hidden_layer_terms
-        hi = term.site
-        idx = term.idx
-        if !(0 <= hi < n_charge_neuron && 0 <= idx < n_charge_hidden)
-            continue
-        end
-        cnt_idx = charge_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        ctmp = hidden[cnt_idx-n_eff_phys]
-        param_idx0 = hidden_param_offset + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.spin_rbm_hidden_layer_terms
-        hi = term.site
-        idx = term.idx
-        if !(0 <= hi < n_spin_neuron && 0 <= idx < n_spin_hidden)
-            continue
-        end
-        cnt_idx = spin_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        ctmp = hidden[cnt_idx-n_eff_phys]
-        param_idx0 = hidden_param_offset + n_charge_hidden + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.general_rbm_hidden_layer_terms
-        hi = term.site
-        idx = term.idx
-        if !(0 <= hi < n_general_neuron && 0 <= idx < n_general_hidden)
-            continue
-        end
-        cnt_idx = general_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        ctmp = hidden[cnt_idx-n_eff_phys]
-        param_idx0 = hidden_param_offset + n_charge_hidden + n_spin_hidden + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-
-    # Phys-hidden coupling derivatives.
-    for term in data.charge_rbm_phys_hidden_terms
-        ri = term.site1
-        hi = term.site2
-        idx = term.idx
-        if !(0 <= ri < n_site && 0 <= hi < n_charge_neuron && 0 <= idx < n_charge_ph)
-            continue
-        end
-        cnt_idx = charge_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        xi = n0[ri+1] + n1[ri+1] - 1
-        ctmp = xi * hidden[cnt_idx-n_eff_phys]
-        param_idx0 = ph_param_offset + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.spin_rbm_phys_hidden_terms
-        ri = term.site1
-        hi = term.site2
-        idx = term.idx
-        if !(0 <= ri < n_site && 0 <= hi < n_spin_neuron && 0 <= idx < n_spin_ph)
-            continue
-        end
-        cnt_idx = spin_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        xi = n0[ri+1] - n1[ri+1]
-        ctmp = xi * hidden[cnt_idx-n_eff_phys]
-        param_idx0 = ph_param_offset + n_charge_ph + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.general_rbm_phys_hidden_terms
-        ri = term.site1
-        si = term.spin
-        hi = term.site2
-        idx = term.idx
-        if !(0 <= ri < n_site &&
-             (si == 0 || si == 1) &&
-             0 <= hi < n_general_neuron &&
-             0 <= idx < n_general_ph)
-            continue
-        end
-        cnt_idx = general_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        rsi = ri + si * n_site
-        xi = 2 * ele_num[rsi+1] - 1
-        ctmp = xi * hidden[cnt_idx-n_eff_phys]
-        param_idx0 = ph_param_offset + n_charge_ph + n_spin_ph + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-
-    return
-end
-
-"""
     calculate_oo!(sr_opt_oo::Vector{ComplexF64}, sr_opt_ho::Vector{ComplexF64},
                  sr_opt_o::Vector{ComplexF64}, w::Float64, e::ComplexF64, sr_opt_size::Int)
 
@@ -4075,6 +3915,12 @@ function vmc_main_cal!(
             ele_num = sample_scratch.sample_ele_num
             length(ele_num) == sample_n_site2 || resize!(ele_num, sample_n_site2)
             copyto!(ele_num, 1, worker_state.electron_config.ele_num, ele_num_start, sample_n_site2)
+            rbm = worker_state.rbm
+            if rbm !== nothing
+                width = rbm.plan.width
+                copyto!(rbm.current, 1, rbm.saved, sample * width + 1, width)
+                rbm.occupation = ele_num
+            end
 
             if !_valid_sample_sites(ele_idx, ele_num, n_site)
                 @error "VMCMainCal: invalid electron configuration" sample
@@ -4138,7 +3984,8 @@ function vmc_main_cal!(
                 if prior >= 0 && _same_saved_row(ele_idx, saved.ele_idx, prior) &&
                    _same_saved_row(ele_num, saved.ele_num, prior) &&
                    _same_saved_row(ele_cfg, saved.ele_cfg, prior) &&
-                   _same_saved_row(ele_proj_cnt, saved.ele_proj_cnt, prior)
+                   _same_saved_row(ele_proj_cnt, saved.ele_proj_cnt, prior) &&
+                   (rbm === nothing || _same_saved_row(rbm.current, rbm.saved, prior))
                     e = energies[slot]
                     accumulate_energy!(local_acc.energy, 1.0, e)
                     _reuse_sr_sample!(local_acc.sr_opt, prior, sample, 1.0, e, sr_opt_size, all_complex)
@@ -4465,9 +4312,10 @@ function vmc_main_cal!(
                     rbm_offset = 2 * n_proj + 2
                     rbm_end = rbm_offset + 2 * n_rbm
                     if rbm_end <= length(sr_opt_o)
-                        rbm_cnt = make_rbm_cnt(ele_num, data)
                         rbm_view = @view sr_opt_o[(rbm_offset+1):rbm_end]
-                        set_rbm_diff!(rbm_view, rbm_cnt, ele_num, data)
+                        plan = rbm === nothing ? RBMPlan(data) : rbm.plan
+                        counts = rbm === nothing ? make_rbm_cnt(ele_num, plan) : rbm.current
+                        set_rbm_diff!(rbm_view, counts, ele_num, plan)
                     else
                         @warn "RBM derivative range out of bounds: rbm_end=$rbm_end, length(sr_opt_o)=$(length(sr_opt_o))" maxlog=1
                     end
@@ -4569,14 +4417,19 @@ function vmc_main_cal!(
     use_maincal_team = nvmc_cal_mode == 0 && !all_complex &&
         vmc_inner_threading_requested(true) && n_size >= 64 && n_qp_full >= 2 &&
         Threads.threadid() == 1 && ccall(:jl_in_threaded_region, Cint, ()) == 0
-    if use_maincal_team
-        with_vmc_hop_team(state.workspace;
-                          qp_count=max(Threads.nthreads(), 2),
-                          sleep_workers=true) do
+    try
+        if use_maincal_team
+            with_vmc_hop_team(state.workspace;
+                              qp_count=max(Threads.nthreads(), 2),
+                              sleep_workers=true) do
+                run_samples()
+            end
+        else
             run_samples()
         end
-    else
-        run_samples()
+    finally
+        # Standalone Green functions must not use a previous sample's fields.
+        state.rbm === nothing || (state.rbm.occupation = nothing)
     end
 
     # Finalize OO from stored samples ([45] multiply store OO)

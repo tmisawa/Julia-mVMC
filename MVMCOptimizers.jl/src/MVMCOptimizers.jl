@@ -45,6 +45,8 @@ include("parallel.jl")
 include("workspace.jl")
 
 # Include type definitions
+include("rbm_counters.jl")
+include("rbm_math.jl")
 include("types.jl")
 include("gpu.jl")
 

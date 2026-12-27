@@ -484,297 +484,6 @@ function update_proj_cnt!(
 end
 
 """
-    has_rbm_terms(data::ExpertModeData) -> Bool
-
-Return true when any RBM section is present.
-"""
-function has_rbm_terms(data::ExpertModeData)::Bool
-    # The C reader sets FlagRBM when it encounters the definition in the
-    # namelist. A definition without mapping rows still activates its checks.
-    return !isnothing(data.rbm_declared_widths) ||
-           !isempty(data.charge_rbm_phys_layer_terms) ||
-           !isempty(data.spin_rbm_phys_layer_terms) ||
-           !isempty(data.general_rbm_phys_layer_terms) ||
-           !isempty(data.charge_rbm_hidden_layer_terms) ||
-           !isempty(data.spin_rbm_hidden_layer_terms) ||
-           !isempty(data.general_rbm_hidden_layer_terms) ||
-           !isempty(data.charge_rbm_phys_hidden_terms) ||
-           !isempty(data.spin_rbm_phys_hidden_terms) ||
-           !isempty(data.general_rbm_phys_hidden_terms)
-end
-
-@inline function _rbm_nneuron(
-    modpara_n::Int,
-    hidden_terms,
-    phys_hidden_terms,
-)::Int
-    nh = isempty(hidden_terms) ? 0 : (maximum(t.site for t in hidden_terms) + 1)
-    nph = isempty(phys_hidden_terms) ? 0 : (maximum(t.site2 for t in phys_hidden_terms) + 1)
-    return max(max(modpara_n, nh), nph)
-end
-
-"""
-    make_rbm_cnt(ele_num::Vector{Int}, data::ExpertModeData) -> Vector{ComplexF64}
-
-Build RBM counters from electron occupation.
-Equivalent to C's `MakeRBMCnt()`.
-"""
-function make_rbm_cnt(ele_num::Vector{Int}, data::ExpertModeData)::Vector{ComplexF64}
-    if !has_rbm_terms(data)
-        return ComplexF64[]
-    end
-
-    n_site = data.modpara.nsite
-
-    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
-    n_charge_phys = widths[1]
-    n_spin_phys = widths[2]
-    n_general_phys = widths[3]
-    n_phys = n_charge_phys + n_spin_phys + n_general_phys
-
-    n_charge_neuron = _rbm_nneuron(
-        data.modpara.nneuron_charge,
-        data.charge_rbm_hidden_layer_terms,
-        data.charge_rbm_phys_hidden_terms,
-    )
-    n_spin_neuron = _rbm_nneuron(
-        data.modpara.nneuron_spin,
-        data.spin_rbm_hidden_layer_terms,
-        data.spin_rbm_phys_hidden_terms,
-    )
-    n_general_neuron = _rbm_nneuron(
-        data.modpara.nneuron_general,
-        data.general_rbm_hidden_layer_terms,
-        data.general_rbm_phys_hidden_terms,
-    )
-
-    rbm_cnt = zeros(ComplexF64, n_phys + n_charge_neuron + n_spin_neuron + n_general_neuron)
-    hidden_offset = n_phys
-
-    # Potential on physical layer.
-    for term in data.charge_rbm_phys_layer_terms
-        ri = term.site
-        if 0 <= ri < n_site
-            idx = term.idx + 1
-            if 1 <= idx <= n_charge_phys
-                rbm_cnt[idx] += ele_num[ri+1] + ele_num[ri+n_site+1] - 1
-            end
-        end
-    end
-    spin_phys_offset = n_charge_phys
-    for term in data.spin_rbm_phys_layer_terms
-        ri = term.site
-        if 0 <= ri < n_site
-            idx = spin_phys_offset + term.idx + 1
-            if 1 <= idx <= n_charge_phys + n_spin_phys
-                rbm_cnt[idx] += ele_num[ri+1] - ele_num[ri+n_site+1]
-            end
-        end
-    end
-    general_phys_offset = n_charge_phys + n_spin_phys
-    for term in data.general_rbm_phys_layer_terms
-        ri = term.site
-        si = term.spin
-        if 0 <= ri < n_site && (si == 0 || si == 1)
-            rsi = ri + si * n_site
-            idx = general_phys_offset + term.idx + 1
-            if 1 <= idx <= n_phys
-                rbm_cnt[idx] += 2 * ele_num[rsi+1] - 1
-            end
-        end
-    end
-
-    # Potential on hidden layer.
-    for term in data.charge_rbm_hidden_layer_terms
-        hi = term.site + 1
-        idx = hidden_offset + hi
-        if 1 <= hi <= n_charge_neuron && 1 <= idx <= length(rbm_cnt)
-            rbm_cnt[idx] += term.value
-        end
-    end
-    spin_hidden_offset = hidden_offset + n_charge_neuron
-    for term in data.spin_rbm_hidden_layer_terms
-        hi = term.site + 1
-        idx = spin_hidden_offset + hi
-        if 1 <= hi <= n_spin_neuron && 1 <= idx <= length(rbm_cnt)
-            rbm_cnt[idx] += term.value
-        end
-    end
-    general_hidden_offset = hidden_offset + n_charge_neuron + n_spin_neuron
-    for term in data.general_rbm_hidden_layer_terms
-        hi = term.site + 1
-        idx = general_hidden_offset + hi
-        if 1 <= hi <= n_general_neuron && 1 <= idx <= length(rbm_cnt)
-            rbm_cnt[idx] += term.value
-        end
-    end
-
-    # Coupling between physical and hidden layers.
-    # C MakeRBMCnt sums the couplings from zero, then adds that sum to
-    # the hidden bias once. Accumulating directly into the bias changes
-    # the arithmetic (and can lose a small bias through cancellation).
-    coupling = zeros(ComplexF64, n_charge_neuron + n_spin_neuron + n_general_neuron)
-    for term in data.charge_rbm_phys_hidden_terms
-        ri = term.site1
-        hi = term.site2 + 1
-        idx = hidden_offset + hi
-        if 0 <= ri < n_site && 1 <= hi <= n_charge_neuron && 1 <= idx <= length(rbm_cnt)
-            xi = ele_num[ri+1] + ele_num[ri+n_site+1] - 1
-            coupling[idx - hidden_offset] += term.value * xi
-        end
-    end
-    for term in data.spin_rbm_phys_hidden_terms
-        ri = term.site1
-        hi = term.site2 + 1
-        idx = spin_hidden_offset + hi
-        if 0 <= ri < n_site && 1 <= hi <= n_spin_neuron && 1 <= idx <= length(rbm_cnt)
-            xi = ele_num[ri+1] - ele_num[ri+n_site+1]
-            coupling[idx - hidden_offset] += term.value * xi
-        end
-    end
-    for term in data.general_rbm_phys_hidden_terms
-        ri = term.site1
-        si = term.spin
-        hi = term.site2 + 1
-        idx = general_hidden_offset + hi
-        if 0 <= ri < n_site &&
-           (si == 0 || si == 1) &&
-           1 <= hi <= n_general_neuron &&
-           1 <= idx <= length(rbm_cnt)
-            rsi = ri + si * n_site
-            xi = 2 * ele_num[rsi+1] - 1
-            coupling[idx - hidden_offset] += term.value * xi
-        end
-    end
-    for hi in eachindex(coupling)
-        rbm_cnt[hidden_offset + hi] += coupling[hi]
-    end
-
-    return rbm_cnt
-end
-
-"""
-    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_old, ri, rj, s, data)
-
-Incrementally update RBM counters for one hopping move `ri,s -> rj,s`.
-Equivalent to C's `UpdateRBMCnt()`.
-"""
-function update_rbm_cnt_hopping!(
-    rbm_cnt_new::Vector{ComplexF64},
-    rbm_cnt_old::Vector{ComplexF64},
-    ri::Int,
-    rj::Int,
-    s::Int,
-    data::ExpertModeData,
-)
-    n = min(length(rbm_cnt_new), length(rbm_cnt_old))
-    @inbounds for i = 1:n
-        rbm_cnt_new[i] = rbm_cnt_old[i]
-    end
-    ri == rj && return
-
-    n_site = data.modpara.nsite
-    rsi = ri + s * n_site
-    rsj = rj + s * n_site
-
-    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
-    n_charge_phys = widths[1]
-    n_spin_phys = widths[2]
-    n_general_phys = widths[3]
-    n_phys = n_charge_phys + n_spin_phys + n_general_phys
-
-    n_charge_neuron = _rbm_nneuron(
-        data.modpara.nneuron_charge,
-        data.charge_rbm_hidden_layer_terms,
-        data.charge_rbm_phys_hidden_terms,
-    )
-    n_spin_neuron = _rbm_nneuron(
-        data.modpara.nneuron_spin,
-        data.spin_rbm_hidden_layer_terms,
-        data.spin_rbm_phys_hidden_terms,
-    )
-    n_general_neuron = _rbm_nneuron(
-        data.modpara.nneuron_general,
-        data.general_rbm_hidden_layer_terms,
-        data.general_rbm_phys_hidden_terms,
-    )
-
-    # Physical layer
-    for term in data.charge_rbm_phys_layer_terms
-        idx = term.idx + 1
-        idx > length(rbm_cnt_new) && continue
-        if term.site == ri
-            rbm_cnt_new[idx] -= 1
-        elseif term.site == rj
-            rbm_cnt_new[idx] += 1
-        end
-    end
-    spin_phys_offset = n_charge_phys
-    spin_delta = 1 - 2 * s
-    for term in data.spin_rbm_phys_layer_terms
-        idx = spin_phys_offset + term.idx + 1
-        idx > length(rbm_cnt_new) && continue
-        if term.site == ri
-            rbm_cnt_new[idx] -= spin_delta
-        elseif term.site == rj
-            rbm_cnt_new[idx] += spin_delta
-        end
-    end
-    general_phys_offset = n_charge_phys + n_spin_phys
-    for term in data.general_rbm_phys_layer_terms
-        idx = general_phys_offset + term.idx + 1
-        idx > length(rbm_cnt_new) && continue
-        r = term.site + term.spin * n_site
-        if r == rsi
-            rbm_cnt_new[idx] -= 2
-        elseif r == rsj
-            rbm_cnt_new[idx] += 2
-        end
-    end
-
-    # Phys-hidden coupling
-    charge_cnt_offset = n_phys
-    for term in data.charge_rbm_phys_hidden_terms
-        if term.site1 == ri || term.site1 == rj
-            cnt_idx = charge_cnt_offset + term.site2 + 1
-            cnt_idx > length(rbm_cnt_new) && continue
-            if term.site1 == ri
-                rbm_cnt_new[cnt_idx] -= term.value
-            else
-                rbm_cnt_new[cnt_idx] += term.value
-            end
-        end
-    end
-    spin_cnt_offset = n_phys + n_charge_neuron
-    for term in data.spin_rbm_phys_hidden_terms
-        if term.site1 == ri || term.site1 == rj
-            cnt_idx = spin_cnt_offset + term.site2 + 1
-            cnt_idx > length(rbm_cnt_new) && continue
-            if term.site1 == ri
-                rbm_cnt_new[cnt_idx] -= spin_delta * term.value
-            else
-                rbm_cnt_new[cnt_idx] += spin_delta * term.value
-            end
-        end
-    end
-    general_cnt_offset = n_phys + n_charge_neuron + n_spin_neuron
-    for term in data.general_rbm_phys_hidden_terms
-        cnt_idx = general_cnt_offset + term.site2 + 1
-        cnt_idx > length(rbm_cnt_new) && continue
-        r = term.site1 + term.spin * n_site
-        if r == rsi
-            rbm_cnt_new[cnt_idx] -= 2 * term.value
-        elseif r == rsj
-            rbm_cnt_new[cnt_idx] += 2 * term.value
-        end
-    end
-
-    return
-end
-
-include("rbm_math.jl")
-
-"""
     log_proj_ratio(proj_cnt_new::Vector{Int}, proj_cnt_old::Vector{Int}, data::ExpertModeData) -> Float64
 
 Calculate log of projection ratio.
@@ -2636,8 +2345,9 @@ function vmc_make_sample!(
         ctx = ctx,
         reduce = :comm1,
     )
-    use_rbm = has_rbm_terms(data)
-    rbm_cnt_old = use_rbm ? make_rbm_cnt(tmp_ele_num, data) : ComplexF64[]
+    rbm_plan = prepare_rbm_samples!(state, data, n_vmc_sample)
+    use_rbm = rbm_plan !== nothing
+    rbm_cnt_old = use_rbm ? make_rbm_cnt(tmp_ele_num, rbm_plan) : ComplexF64[]
     rbm_cnt_new = use_rbm ? similar(rbm_cnt_old) : ComplexF64[]
 
     if !isfinite(real(log_ip_old)) || !isfinite(imag(log_ip_old))
@@ -2670,7 +2380,7 @@ function vmc_make_sample!(
             ctx = ctx,
             reduce = :comm1,
         )
-        rbm_cnt_old = use_rbm ? make_rbm_cnt(tmp_ele_num, data) : ComplexF64[]
+        rbm_cnt_old = use_rbm ? make_rbm_cnt(tmp_ele_num, rbm_plan) : ComplexF64[]
         if use_rbm && length(rbm_cnt_new) != length(rbm_cnt_old)
             rbm_cnt_new = similar(rbm_cnt_old)
         end
@@ -2773,13 +2483,13 @@ function vmc_make_sample!(
                 )
                 ctimer_stop!(c_timer, 62)
                 if use_rbm
-                    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_old, ri, rj, s, data)
+                    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_old, ri, rj, s, rbm_plan)
                 end
 
                 # Metropolis acceptance/rejection
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
                 if use_rbm
-                    x += real(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data))
+                    x += real(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, rbm_plan))
                 end
                 w = exp(2.0 * real(x + log_ip_new - log_ip_old))
                 if !isfinite(w)
@@ -2939,14 +2649,14 @@ function vmc_make_sample!(
                 )
                 ctimer_stop!(c_timer, 67)
                 if use_rbm
-                    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_old, ri, rj, s, data)
-                    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_new, rj, ri, t, data)
+                    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_old, ri, rj, s, rbm_plan)
+                    update_rbm_cnt_hopping!(rbm_cnt_new, rbm_cnt_new, rj, ri, t, rbm_plan)
                 end
 
                 # Metropolis acceptance/rejection
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
                 if use_rbm
-                    x += real(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data))
+                    x += real(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, rbm_plan))
                 end
                 w = exp(2.0 * real(x + log_ip_new - log_ip_old))
                 if !isfinite(w)
@@ -3022,12 +2732,7 @@ function vmc_make_sample!(
                         ctx = ctx,
                         reduce = :comm1,
                     )
-                    if use_rbm
-                        rbm_cnt_old = make_rbm_cnt(tmp_ele_num, data)
-                        if length(rbm_cnt_new) != length(rbm_cnt_old)
-                            rbm_cnt_new = similar(rbm_cnt_old)
-                        end
-                    end
+                    # The matrix refresh leaves the incremental RBM fields intact.
                 end
                 n_accept = 0
                 ctimer_stop!(c_timer, 34)
@@ -3092,7 +2797,7 @@ function vmc_make_sample!(
                 end
 
                 _save_sample!(sample, log_ip_old, tmp_ele_idx, tmp_ele_cfg, tmp_ele_num,
-                              tmp_ele_proj_cnt, data, state)
+                              tmp_ele_proj_cnt, data, state, rbm_cnt_old)
                 n_saved_samples += 1
                 ctimer_stop!(c_timer, 35)
             end
@@ -4632,12 +4337,16 @@ end
 
 # Each buffer has one contiguous slice per sample. Record the running weight
 # here while log_ip and the occupations still refer to this configuration.
-function _save_sample!(sample, log_ip, idx, cfg, num, counts, data, state)
+function _save_sample!(sample, log_ip, idx, cfg, num, counts, data, state, rbm_counts = nothing)
     saved = state.electron_config
     copyto!(saved.ele_idx, sample * length(idx) + 1, idx, 1, length(idx))
     copyto!(saved.ele_cfg, sample * length(cfg) + 1, cfg, 1, length(cfg))
     copyto!(saved.ele_num, sample * length(num) + 1, num, 1, length(num))
     copyto!(saved.ele_proj_cnt, sample * length(counts) + 1, counts, 1, length(counts))
+    rbm = state.rbm
+    if rbm !== nothing && rbm_counts !== nothing
+        copyto!(rbm.saved, sample * rbm.plan.width + 1, rbm_counts, 1, rbm.plan.width)
+    end
     data.modpara.reweight == 1 && save_log_weight!(state, sample, log_ip, counts, num, data)
     return nothing
 end
@@ -5841,7 +5550,8 @@ function vmc_make_sample_real!(
     pf_m_new_real = ws.pf_m_new_real
     fill!(proj_cnt_new, 0)  # Reset workspace arrays
     fill!(pf_m_new_real, 0.0)
-    rbm_old = has_rbm_terms(data) ? make_rbm_cnt(tmp_ele_num, data) : nothing
+    rbm_plan = prepare_rbm_samples!(state, data, n_vmc_sample)
+    rbm_old = rbm_plan === nothing ? nothing : make_rbm_cnt(tmp_ele_num, rbm_plan)
     rbm_new = rbm_old === nothing ? nothing : similar(rbm_old)
     n_saved_samples = 0
 
@@ -5925,8 +5635,8 @@ function vmc_make_sample_real!(
                 # Metropolis acceptance/rejection
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
                 if rbm_old !== nothing
-                    update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, data)
-                    x += real(log_rbm_ratio(rbm_new, rbm_old, data))
+                    update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, rbm_plan)
+                    x += real(log_rbm_ratio(rbm_new, rbm_old, rbm_plan))
                 end
                 w = exp(2.0 * (x + log_ip_new - log_ip_old))
                 if !isfinite(w)
@@ -6083,9 +5793,9 @@ function vmc_make_sample_real!(
                 # Metropolis acceptance/rejection
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
                 if rbm_old !== nothing
-                    update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, data)
-                    update_rbm_cnt_hopping!(rbm_new, rbm_new, rj, ri, t, data)
-                    x += real(log_rbm_ratio(rbm_new, rbm_old, data))
+                    update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, rbm_plan)
+                    update_rbm_cnt_hopping!(rbm_new, rbm_new, rj, ri, t, rbm_plan)
+                    x += real(log_rbm_ratio(rbm_new, rbm_old, rbm_plan))
                 end
                 w = exp(2.0 * (x + log_ip_new - log_ip_old))
                 if !isfinite(w)
@@ -6193,7 +5903,7 @@ function vmc_make_sample_real!(
                 # [35] save electron config (after the validation `continue`)
                 ctimer_start!(c_timer, 35)
                 _save_sample!(sample, log_ip_old, tmp_ele_idx, tmp_ele_cfg, tmp_ele_num,
-                              tmp_ele_proj_cnt, data, state)
+                              tmp_ele_proj_cnt, data, state, rbm_old)
                 sampling === nothing || save_sampling_weight!(sampling, sample, log_ip_old, tmp_ele_proj_cnt, data)
                 n_saved_samples += 1
                 ctimer_stop!(c_timer, 35)
@@ -6818,18 +6528,22 @@ end
 
 # Preserve the sampler's running log amplitude. A full recomputation in
 # VMCMainCal can differ after a sequence of low-rank matrix updates.
-function sample_log_weight(log_ip, counts, num, data)
+function sample_log_weight(log_ip, counts, num, data, rbm = nothing, sample = 0)
     weight = 2 * (real(log_ip) + log_proj_val(counts, data))
-    has_rbm_terms(data) && (weight += 2real(log_rbm_val(num, data)))
+    if rbm !== nothing
+        weight += 2real(rbm_log_weight(@view(rbm.saved[:,sample+1]), rbm.plan.physical))
+    elseif has_rbm_terms(data)
+        weight += 2real(log_rbm_val(num, data))
+    end
     return weight
 end
 
 function save_log_weight!(state, sample, log_ip, counts, num, data)
     state.electron_config.log_sampling_weight[sample+1] =
-        sample_log_weight(log_ip, counts, num, data)
+        sample_log_weight(log_ip, counts, num, data, state.rbm, sample)
 end
 
 function sample_reweight(state, sample, ip, counts, num, data)
-    measured = sample_log_weight(log(abs(ip)), counts, num, data)
+    measured = sample_log_weight(log(abs(ip)), counts, num, data, state.rbm, sample)
     return exp(measured - state.electron_config.log_sampling_weight[sample+1])
 end
