@@ -282,7 +282,18 @@ function _lanczos_energy(qqqq::AbstractVector{ComplexF64}, sample_count::Int = 0
     tmp_cc < 0.0 && return _invalid_lanczos_energy("negative alpha discriminant")
     iszero(tmp_aa) && return _invalid_lanczos_energy("singular alpha equation")
 
-    root = sqrt(tmp_cc)
+    # Keep the C failure checks above. When cancellation costs more than
+    # half the significand, evaluate the same positive discriminant in
+    # the centered basis. With b = H3-H1*H2_1 and v = H2_1+H2_2-2H1²,
+    # D = b² + tmp_aa*v = (b-H1*v)² + (H2_1-H1²)*v².
+    scale = max(abs(h2_1 * (h2_1 + h2_2)^2), h3^2)
+    if 0 < tmp_cc < sqrt(eps(Float64))*scale
+        variance = h2_1 - h1^2
+        v = variance + (h2_2 - h1^2)
+        root = hypot(tmp_bb - h1*v, sqrt(variance)*v)
+    else
+        root = sqrt(tmp_cc)
+    end
     alpha_p = (tmp_bb + root) / tmp_aa
     alpha_m = (tmp_bb - root) / tmp_aa
     if !(isfinite(alpha_p) && isfinite(alpha_m))

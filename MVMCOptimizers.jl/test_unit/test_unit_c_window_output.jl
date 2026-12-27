@@ -174,3 +174,23 @@ end
     moments[indices] = [0.2, 6, -5.92, 1.2000000000000002, 4]
     @test_throws "negative alpha discriminant" energy(moments, 100)
 end
+
+@testset "First-step Lanczos with cancelling spin-chain moments" begin
+    # Nearby binary64 sums from the 16-site spin-chain fixture. Their
+    # expanded discriminants lose about 30 bits to cancellation.
+    moments = zeros(ComplexF64, 16)
+    for (h1, h21, h22, h3) in (
+        (-6.0948914076141785, 37.15399098555394, 37.15691267273214, -226.52824918564218),
+        (-6.0948914076141785, 37.15399098555394, 37.15691267273213, -226.5282491856421),
+        (-6.094891407614179, 37.15399098555397, 37.15691267273213, -226.5282491856423),
+    )
+        moments[[3, 4, 11, 12, 16]] = [h1, h21, h22, h3, 1381.2333670551463]
+        e, _, alpha = MVMCOptimizers._lanczos_energy(moments, 5000)
+        a, b, c, d = BigFloat.((h1, h21, h22, h3))
+        aa = b*(b+c) - 2a*d
+        bb = d - a*b
+        cc = b*(b+c)^2 - a^2*b*(b+2c) + 4a^3*d - 2a*(2b+c)*d + d^2
+        @test alpha ≈ Float64((bb-sqrt(cc))/aa) atol=1e-11 rtol=0
+        @test e ≈ -6.098695117701312 atol=1e-11 rtol=0
+    end
+end
