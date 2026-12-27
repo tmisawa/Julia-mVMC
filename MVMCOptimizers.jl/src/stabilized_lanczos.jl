@@ -408,5 +408,6 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
         end
         callback===nothing || callback(bin, data, complex(row[1], row[5]), 0)
     end
+    p.grand_canonical && gc_report_components!(stdout, ctx, cache.gc.stats)
     return 0
 end

@@ -75,6 +75,7 @@ function validate_grand_canonical(data)
 end
 
 include("skew_columns.jl")
+include("gc_audit.jl")
 include("gc_updates.jl")
 include("gc_green_updates.jl")
 
@@ -92,10 +93,13 @@ struct GrandCanonicalCache{K,B}
     pivots::Vector{Int}
     backflow::B
     green::Union{Nothing,GCGreen{K}}
+    stats::GCComponentStats
+    zero_components::Dict{K,BitVector}
 end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
-                             timer = CTIMER_DISABLED, kfull = 32) where {K}
+                             timer = CTIMER_DISABLED, kfull = 32,
+                             stats = GCComponentStats()) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -133,6 +137,8 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
             BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates),
         data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
             GCGreen(K, data, counts) : nothing,
+        stats,
+        Dict{K,BitVector}(),
     )
 end
 
@@ -188,6 +194,9 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     matrix = view(cache.matrix, 1:n, 1:n)
     weights = gc_weights(cache)
     amplitude = zero(ComplexF64)
+    data.modpara.grand_canonical && (cache.stats.direct_value += length(weights))
+    record = data.modpara.grand_canonical && 2sites <= GC_CACHE_BITS && length(weights) > 1
+    nodes = nothing
     envelope = 0.0
     for q in eachindex(weights)
         offset = (q-1)*(2sites)^2
@@ -196,18 +205,27 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
         end
         if n == 0
             amplitude += weights[q]
-        elseif _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix)
-            term = weights[q]*utu2pfa(n, matrix, n, cache.pivots)
-            amplitude += term
-            data.modpara.lanczos_guide_eps > 0 && (envelope += abs(term))
+            continue
         end
+        usable = _full_skew_usable(_ordinary_zsktf2_c_order!(matrix, cache.pivots), matrix)
+        pf = usable ? utu2pfa(n, matrix, n, cache.pivots) : zero(ComplexF64)
+        if record && iszero(pf)
+            nodes === nothing && (nodes = falses(length(weights)))
+            nodes[q] = true
+        end
+        usable || continue
+        term = weights[q]*pf
+        amplitude += term
+        data.modpara.lanczos_guide_eps > 0 && (envelope += abs(term))
     end
     isfinite(amplitude) && isfinite(projection) ||
         error("Nonfinite grand canonical amplitude")
     if length(cache.amplitudes) >= GC_AMPLITUDE_LIMIT
         empty!(cache.amplitudes)
         empty!(cache.envelopes)
+        empty!(cache.zero_components)
     end
+    nodes === nothing || (cache.zero_components[mask] = nodes)
     data.modpara.lanczos_guide_eps > 0 && (cache.envelopes[mask] = envelope)
     return cache.amplitudes[mask] = (amplitude, projection)
 end
@@ -288,6 +306,7 @@ function gc_start(cache::GrandCanonicalCache{K}, rng, labels, restart, updates) 
         end
         psi, proj = gc_current!(updates, cache, labels, mask)
         !iszero(psi) && return mask, log(abs(psi))+proj
+        cache.stats.composite_zero += 1
         n in (0, 2sites) && break
     end
     error("Could not initialize a nonzero grand canonical configuration")
@@ -326,6 +345,7 @@ function gc_spin_start(cache::GrandCanonicalCache{K}, rng, initial, restart, lab
         gc_sorted_labels!(labels, mask)
         psi, proj = gc_current!(updates, cache, labels, mask)
         !iszero(psi) && return mask, log(abs(psi))+proj
+        cache.stats.composite_zero += 1
     end
     error("No supported initial sector for S=$s and NGCInitNelec=$(p.gc_init_nelec)")
 end
@@ -374,7 +394,7 @@ function gc_bridge(cache, mask, logold, rng, u, sites, m, labels, updates)
                               :bridge, 0, 0, ratio, draw)
     end
     psi, proj = gc_amplitude!(cache, proposed)
-    iszero(psi) && return mask, logold
+    iszero(psi) && return gc_reject_zero!(cache, mask, logold)
     lognew = log(abs(psi))+proj
     if log(draw)<2*(lognew-logold)+log(ratio)
         labels === nothing || gc_sorted_labels!(labels, proposed)
@@ -475,9 +495,10 @@ function gc_step!(
                               move, a, b, ratio, draw)
     end
     psi, proj = gc_amplitude!(cache, proposed)
-    iszero(psi) && return mask, logold
+    iszero(psi) && return gc_reject_zero!(cache, mask, logold)
     lognew = log(abs(psi))+proj
     if log(draw) < 2*(lognew-logold)+log(ratio)
+        gc_count_nodes!(cache, mask, proposed)
         (!anti || trace) && gc_edit_labels!(labels, n, hop, add, a, b, i, j)
         return proposed, lognew
     end
@@ -622,7 +643,7 @@ function grand_canonical_phys!(data, state, rng, ctx, dir, callback, summary_dir
     n = data.modpara.nsite
     K = n<=32 ? UInt64 : n<=64 ? UInt128 : BigInt
     return gc_measure_bins!(
-        GrandCanonicalCache(K, data, state),
+        GrandCanonicalCache(K, data, state; stats=GCComponentStats(interval=gc_debug_interval())),
         state,
         rng,
         ctx,
@@ -647,6 +668,9 @@ function gc_sample_chain!(visits, cache::GrandCanonicalCache{K}, rng, ctx, label
     return gc_stage(ctx) do
         dump = gc_state_dump(ctx, cache, labels, stored)
         ctx.rank1 == 0 || return zero(K), dump
+        if ctx.size1 > 1 && length(gc_weights(cache)) > 1
+            resize!(cache.stats.partials, ctx.size1)
+        end
         updates = gc_sampler(cache)
         if stored !== nothing
             psi, proj = gc_current!(updates, cache, labels, stored)
@@ -661,6 +685,7 @@ function gc_sample_chain!(visits, cache::GrandCanonicalCache{K}, rng, ctx, label
             warmup = 1
         end
         mask, _ = gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates)
+        empty!(cache.stats.partials)
         return mask, dump
     end
 end
@@ -706,6 +731,7 @@ function gc_measure_bins!(
         end
         callback === nothing || callback(bin, d, state.energy.etot, 0)
     end
+    gc_report_components!(stdout, ctx, cache.stats)
     return 0
 end
 

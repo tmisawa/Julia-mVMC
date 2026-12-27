@@ -60,6 +60,7 @@ function gc_gradient!(o, cache, mask, psi, orbital, sign, trans, phase, weights,
         ss = weights.spgl_sin_sin[beta+1]
         factor = weights.qp_full_weight[q]/psi
         pf = gc_inverse_component!(cache, cfg.ele_idx, n, q, L, work, vt)
+        pf === nothing && n >= 4 && (cache.stats.cofactor_gradient += 1)
         if !isempty(d.opt_trans)
             opt, fixed = divrem(q-1, length(weights.qp_fix_weight))
             component = pf

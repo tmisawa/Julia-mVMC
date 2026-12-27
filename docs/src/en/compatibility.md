@@ -57,7 +57,17 @@ each projected Pfaffian and inverse after accepted hops and pair moves.
 It recomputes singular components directly. With `reweight 1`, a fresh
 factorization in the sampled particle order provides the measurement weight.
 For up to eight sites, runs without reweighting or simultaneous spin and
-momentum projection reuse amplitudes by occupation instead.
+momentum projection reuse amplitudes by occupation. Checking updates or
+splitting multiple projection components across MPI ranks disables this cache.
+
+Set `MVMC_GC_DEBUG_REBUILD_INTERVAL=N` (1 to 1,000,000,000) to compare
+the updated Pfaffians and inverses with a fresh factorization every N
+accepted moves, excluding spin bridges. The run stops if an entry differs
+by more than `1e-8 * max(1, abs(rebuilt))`. The `GC component stats` line
+on standard output sums counters over the job. Counts can differ from C
+with cached occupations, repeated measurements or different MPI reduction
+orders near a zero of the projected amplitude.
+
 For more than eight sites, Green functions reuse the inverse for the
 current occupation. One-body moves and pair creation or annihilation use
 the sampler's ratios. Simultaneous hops factor a small skew matrix built

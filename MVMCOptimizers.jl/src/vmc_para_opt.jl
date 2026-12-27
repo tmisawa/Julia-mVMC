@@ -175,6 +175,7 @@ function vmc_para_opt!(
     n_qp_full = get_n_qp_full(data)
     grand_canonical = data.modpara.grand_canonical
     gc_burn = nothing
+    gc_stats = GCComponentStats(interval=grand_canonical ? gc_debug_interval() : 0)
     sr_dump = grand_canonical && bcast_scalar(ctx, !isempty(get(ENV, "MVMC_GC_SR_DUMP", "")))
     histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
     # SR-CG uses one derivative column per sample, even for repeated masks.
@@ -240,7 +241,7 @@ function vmc_para_opt!(
         # 3. VMC Sampling
         if histogram_sampling
             K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
-            cache = GrandCanonicalCache(K, data, state; bf_path, timer, kfull)
+            cache = GrandCanonicalCache(K, data, state; bf_path, timer, kfull, stats=gc_stats)
             gc_burn = grand_canonical ?
                 gc_opt_step!(cache, state, rng, ctx, step, gc_burn, summary_dir) :
                 canonical_opt_step!(cache, state, rng, ctx, step, gc_burn;
@@ -333,6 +334,7 @@ function vmc_para_opt!(
 
         # If skip_sr is set, only run step 0 and return after output
         if skip_sr
+            grand_canonical && gc_report_components!(stdout, ctx, gc_stats)
             is_output_rank(ctx) && output_time!(data, state, step + 1, output_dir)
             ctimer_stop!(timer, 2)
             if callback !== nothing
@@ -384,6 +386,7 @@ function vmc_para_opt!(
         end
     end
 
+    grand_canonical && gc_report_components!(stdout, ctx, gc_stats)
     is_output_rank(ctx) && output_time!(data, state, n_steps, output_dir)
     # Final output (rank0 のみ; C `if(rank==0) outputData()` 相当)
     is_output_rank(ctx) && println("Start: Output opt params.")
