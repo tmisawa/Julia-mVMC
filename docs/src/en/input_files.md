@@ -47,6 +47,14 @@ and set `nelec` to the conduction electron count. The sum of `L` and
 `nelec` must be even. Both models accept XXZ couplings with equal `Jx`
 and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
 
+A `ladder` has `W` legs and `L` rungs. The width is open. Use `phase0`
+and `Lsub` along its length. Sites are numbered by leg within each rung.
+Use directional couplings, for example `J0` on rungs, `J1` and `J1'` along
+legs at distances one and two, and `J2` and `J2'` on the forward and
+backward diagonals. The same suffixes apply to `t` and `V`. StdFace in C
+mVMC 1.5.0 rejects unsuffixed `J`, `t` and `V` on ladders. This also rules
+out a nonzero on-site Kondo exchange in Standard mode on this lattice.
+
 For a square (`square`, `tetragonal`) or triangular (`triangular`) lattice,
 use `W` and `L` to set the dimensions. The site index is `w + W*l` with zero-based coordinates.
 Use `phase0` for the W boundary and `phase1` for L. Both are in degrees.

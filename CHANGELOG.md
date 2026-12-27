@@ -5,7 +5,7 @@
 ### Added
 
 - Native Standard-mode input generation for Hubbard, spin and Kondo models
-  on chains, square, triangular, honeycomb and kagome lattices. This includes
+  on chains, ladders, square, triangular, honeycomb and kagome lattices. This includes
   skew supercells and sublattices, complex hopping, boundary twists, directional
   exchange tensors, transverse fields and parallel orbitals for magnetized
   or spin-unrestricted systems. `OutputMode = full` generates all one- and

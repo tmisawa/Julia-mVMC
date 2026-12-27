@@ -1,0 +1,17 @@
+model=Spin
+lattice=Ladder
+W=2
+L=4
+J0=0.75
+J1=1
+J2=-0.125
+J1'=0.25
+J2'=0.5
+D=0.125
+2Sz=0
+Lsub=1
+phase0=0
+h=0.25
+NVMCSample=50
+NVMCWarmUp=3
+NSROptItrStep=3
