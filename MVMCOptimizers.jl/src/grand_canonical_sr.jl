@@ -116,22 +116,10 @@ function gc_opt_step!(
     d = cache.data
     p = d.modpara
     labels = burn === nothing ? zeros(Int, 2p.nsite) : burn[2]
-    dump = gc_state_dump(ctx, cache, labels, burn === nothing ? zero(K) : burn[1], step)
-    if ctx.rank1 != 0
-        mask, logold = zero(K), 0.0
-    elseif burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
-        restart = burn === nothing ? nothing : count_ones(burn[1])
-        mask, logold = gc_start(cache, rng, labels, restart)
-    else
-        mask = burn[1]
-        psi, proj = gc_amplitude!(cache, mask)
-        logold = log(abs(psi))+proj
-    end
+    stored = burn === nothing ? nothing : burn[1]
     visits = Dict{K,Float64}()
-    if ctx.rank1 == 0
-        mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, step, dump)
-    end
-    dump === nothing || finish_gc_dump!(dump, ctx)
+    mask, dump = gc_sample_chain!(visits, cache, rng, ctx, labels, stored)
+    assigned = local_visits(visits, ctx)
     clear_phys_quantity!(state)
     orbital, sign =
         cache.anti ? build_orbital_idx_sgn_matrices(d) :
@@ -142,28 +130,32 @@ function gc_opt_step!(
     sr = state.sr_opt
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
-    for (config, w) in local_visits(visits, ctx)
-        amplitude = gc_amplitude!(cache, config)
-        energy = gc_local_energy(cache, config, amplitude)
-        gc_accumulate_energy!(state, config, p.nsite, w, number, energy)
-        gc_gradient!(
-            sr.sr_opt_o,
-            cache,
-            config,
-            amplitude[1],
-            orbital,
-            sign,
-            trans,
-            phase,
-            d.qp_weights,
-            work,
-            vt,
-        )
-        calculate_oo!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o, w, energy, sr.sr_opt_size)
+    gc_stage(ctx) do
+        dump === nothing || finish_gc_dump!(dump, ctx)
+        for (config, w) in assigned
+            amplitude = gc_amplitude!(cache, config)
+            energy = gc_local_energy(cache, config, amplitude)
+            gc_accumulate_energy!(state, config, p.nsite, w, number, energy)
+            gc_gradient!(
+                sr.sr_opt_o,
+                cache,
+                config,
+                amplitude[1],
+                orbital,
+                sign,
+                trans,
+                phase,
+                d.qp_weights,
+                work,
+                vt,
+            )
+            calculate_oo!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o, w, energy, sr.sr_opt_size)
+        end
     end
     number[3] = real(state.energy.wc)
     reduce_sum_to_root!(ctx, number)
-    if is_output_rank(ctx)
+    gc_stage(ctx) do
+        is_output_rank(ctx) || return
         number[1] /= number[3]
         number[2] /= number[3]
         output_gc_number(number, step, dir)

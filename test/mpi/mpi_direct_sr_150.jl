@@ -260,6 +260,42 @@ function compare_split_fsz_lanczos(rank, split_size, samples, energies)
     end
 end
 
+function check_split_gc_failures(rank)
+    root = joinpath(@__DIR__, "..", "integration", "reference", "mvmc150", "gc")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "MomentumProjection", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        initial = joinpath(input, "initial.def")
+        para = joinpath(input, "modpara.def")
+        write(list, replace(read(list, String), r"(?m)^ *AnomalousG.*\n" => ""))
+        text = replace(read(para, String), r"NSplitSize +1" => "NSplitSize 2",
+                       r"NVMCSample +\d+" => "NVMCSample 16", r"NVMCWarmUp +\d+" => "NVMCWarmUp 8")
+        # Each leader fails before the visit broadcast. Every peer must
+        # leave both the measurement and optimization collectives.
+        msg = iseven(rank) ? "nonzero grand canonical configuration" : "another rank"
+        write(para, text, "NGCInitNelec 0\n")
+        @test_throws msg run_phys_cal_from_namelist(
+            list; mode=:cmp, opt_para=initial, output_dir=joinpath(dir, "phys"),
+        )
+        write(para, text, "NVMCCalMode 0\nNGCInitNelec 0\n")
+        @test_throws msg run_para_opt_from_namelist(
+            list; mode=:cmp, initial_def=initial, output_dir=joinpath(dir, "opt"), nsteps=1,
+        )
+
+        # Only rank one in the first split requests an invalid dump path.
+        # The second split must hear about it before reducing observables.
+        write(para, text)
+        dump = rank == 1 ? joinpath(dir, "missing-dir", "state") : nothing
+        withenv("MVMC_GC_STATE_DUMP" => dump) do
+            failure = rank == 1 ? "missing-dir" : "another rank"
+            @test_throws failure run_phys_cal_from_namelist(
+                list; mode=:cmp, opt_para=initial, output_dir=joinpath(dir, "dump"),
+            )
+        end
+    end
+end
+
 # Four ranks share one chain, so its measurements and updates must match
 # the single-chain C fixtures, including the normalization of N and N².
 function compare_split_gc(rank)
@@ -343,6 +379,7 @@ try
         compare_projected_sr(rank)
     end
     @testset "Grand canonical split and reweighting" begin
+        check_split_gc_failures(rank)
         compare_split_gc(rank)
     end
     @testset "FSZ split Lanczos" begin
