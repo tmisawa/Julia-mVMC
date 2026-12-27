@@ -23,14 +23,14 @@ function compare_standard_files(input, dir)
     end
 end
 
-function standard_reference(model)
+function standard_reference(model; mode=:real)
     ref = joinpath(@__DIR__, "reference", "mvmc150", "standard")
     mktempdir() do dir
         input = joinpath(ref, "$model.in")
         list = generate_standard_inputs(input; output_dir=dir)
         compare_standard_files(input, dir)
         out = joinpath(dir, "output")
-        job = run_para_opt_from_namelist(list; mode=:real, nsteps=3, output_dir=out)
+        job = run_para_opt_from_namelist(list; mode, nsteps=3, output_dir=out)
         @test job.status == 0
         numbers(path) = parse.(Float64, split(read(path, String)))
         @test numbers(joinpath(out, "zvo_out.dat")) ≈ numbers(joinpath(ref, "$(model)_out.dat")) rtol=0 atol=1e-9
@@ -89,7 +89,7 @@ end
 
         # Reject unsupported settings before touching an existing calculation.
         write(joinpath(out, "namelist.def"), "keep")
-        for invalid in ("Ncond = 2", "Lsub = 3", "2Sz = 2", "t0=2", "U=NaN",
+        for invalid in ("Ncond = 2", "Lsub = 3", "2Sz = 3", "t0=2", "U=NaN",
                         "Lsub=1\nNMPTrans=2", "unknown=1", "missing value")
             write(input, base, invalid)
             @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
@@ -158,5 +158,57 @@ end
         @test data.qp_trans_sgn[2] == [1, 1, -1, 1, 1, -1]
         write(input, base, "Ncond=2\n")
         @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+    end
+end
+
+@testset "Standard parallel pairing" begin
+    fixed = standard_reference("hubmz"; mode=:fsz)
+    @test fixed.modpara.two_sz == 2
+    @test fixed.i_flg_orbital_parallel == 1
+    @test fixed.n_orbital_anti_parallel == 12
+    @test fixed.modpara.n_orbital_idx == 22
+    @test fixed.orbital_sgn[1, 5] == -1
+    free = standard_reference("kondogc"; mode=:fsz)
+    @test !free.modpara.grand_canonical
+    @test free.modpara.nelec == 4
+    @test free.modpara.two_sz == -1
+    @test free.modpara.nex_update_path == 3
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = "model=SpinGC\nlattice=chain\nL=6\nLsub=2\nJ=1\nphase0=180\n"
+        write(input, base, "ComplexType=0\n")
+        out = mktempdir(dir)
+        list = generate_standard_inputs(input; output_dir=out)
+        compare_standard_files(input, out)
+        split_data = parse_expert_mode_files(list)
+        @test split_data.orbital_sgn[1, 5] == 1
+        @test all(t -> !t.is_complex, split_data.orbital_terms)
+        # Switch to the alternative table as described in namelist.def.
+        lines = filter(line -> !startswith(strip(line), "Orbital"), readlines(list))
+        write(list, replace(join(lines, "\n"), "# OrbitalGeneral" => "OrbitalGeneral"))
+        general = parse_expert_mode_files(list)
+        @test general.i_flg_orbital_parallel == 0
+        @test general.i_flg_orbital_general == 1
+        @test general.orbital_sgn == split_data.orbital_sgn
+        # Parallel parameters are interleaved in the split input. The
+        # general input stores all up-up entries before down-down entries.
+        function general_id(index)
+            index < 12 && return index
+            k, spin = divrem(index - 12, 2)
+            return 12 + k + 5spin
+        end
+        @test general.orbital_idx_matrix == general_id.(split_data.orbital_idx_matrix)
+        for extra in ("2Sz=0", "NSPGaussLeg=2", "NSPStot=1")
+            write(input, base, extra)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+        spin = replace(base, "SpinGC" => "Spin")
+        for extra in ("", "2Sz=8", "2Sz=-3", "2Sz=2\nNSPGaussLeg=1")
+            write(input, spin, extra)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+        write(input, spin, "2Sz=-2")
+        @test parse_expert_mode_files(generate_standard_inputs(input; output_dir=out)).modpara.two_sz == -2
     end
 end

@@ -5,7 +5,8 @@
 ### Added
 
 - Native Standard-mode input generation for Hubbard, spin and Kondo chains, including
-  sublattices, antiperiodic boundaries and third-neighbor couplings.
+  sublattices, antiperiodic boundaries, third-neighbor couplings and
+  parallel orbitals for magnetized or spin-unrestricted systems.
   `tool/vmcdry.jl` generates Expert definitions. `tool/vmc.jl -s` uses Julia
   when no external generator is configured or on PATH.
 - CPU sample reweighting for ordinary fixed-number runs. Real RBM

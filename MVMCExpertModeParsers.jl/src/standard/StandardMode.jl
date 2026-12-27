@@ -65,6 +65,10 @@ end
 function settings(options)
     take(name, default) = option!(options, name, default)
     name = lowercase(take("model", ""))
+    # The StdFace GC suffix releases Sz while retaining a fixed particle
+    # count. Its output omits 2Sz, which the Expert reader defaults to -1.
+    free_spin = endswith(name, "gc")
+    free_spin && (name = chop(name; tail=2))
     model = if name in ("hubbard", "fermionhubbard")
         :hubbard
     elseif name == "spin"
@@ -90,12 +94,19 @@ function settings(options)
         throw(ArgumentError("Specify Ncond or nelec in 1:2L"))
     end
     iseven(nlocal + electrons) || throw(ArgumentError("NlocalSpin + Ncond must be even"))
-    take("2Sz", model == :spin ? -1 : 0) == 0 ||
-        throw(ArgumentError("Specify 2Sz = 0 for fixed-Sz pairing"))
-    update = model == :hubbard ? 0 : model == :spin ? 2 : 1
+    if model == :spin && !free_spin && !haskey(options, "2sz")
+        throw(ArgumentError("Specify 2Sz for the Spin model"))
+    end
+    two_sz = free_spin ? nothing : take("2Sz", 0)
+    max_spin = nlocal + min(electrons, 2n - electrons)
+    if !free_spin && two_sz != -1 && !(iseven(two_sz) && abs(two_sz) <= max_spin)
+        throw(ArgumentError("Incompatible 2Sz for NlocalSpin and Ncond"))
+    end
+    parallel = free_spin || two_sz != 0
+    update = model == :hubbard ? 0 : model == :spin ? 2 : free_spin ? 3 : 1
     phase = take("phase0", 0.0)
     phase in (0, 180) || throw(ArgumentError("phase0 must be 0 or 180 degrees"))
-    complex_type = take("ComplexType", 0)
+    complex_type = take("ComplexType", Int(parallel))
     complex_type in (0, 1) || throw(ArgumentError("Expected ComplexType 0 or 1"))
     output = lowercase(take("OutputMode", "correlation"))
     correlations = output in ("cor", "corr", "correlation")
@@ -118,8 +129,9 @@ function settings(options)
     parameters = (
         CDataFileHead="zvo", CParaFileHead=head, NVMCCalMode=mode,
         NLanczosMode=take("NLanczosMode", 0), NDataIdxStart=take("NDataIdxStart", 1),
-        NDataQtySmp=take("NDataQtySmp", 1), Nsite=nsite, Ncond=electrons, var"2Sz"=0,
-        NSPGaussLeg=take("NSPGaussLeg", 8), NSPStot=take("NSPStot", 0),
+        NDataQtySmp=take("NDataQtySmp", 1), Nsite=nsite, Ncond=electrons, var"2Sz"=two_sz,
+        NSPGaussLeg=parallel ? nothing : take("NSPGaussLeg", 8),
+        NSPStot=parallel ? nothing : take("NSPStot", 0),
         NMPTrans=translations, NSROptItrStep=steps, NSROptItrSmp=window,
         DSROptRedCut=take("DSROptRedCut", 0.001), DSROptStaDel=take("DSROptStaDel", 0.02),
         DSROptStepDt=take("DSROptStepDt", 0.02), NVMCWarmUp=take("NVMCWarmUp", 10),
@@ -130,7 +142,7 @@ function settings(options)
     couplings = model_parameters!(options, model)
     isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
                                              join(sort!(collect(keys(options))), ", ")))
-    return (; model, n, sub, nsite, nlocal, layers, phase, complex_type, correlations,
+    return (; model, n, sub, nsite, nlocal, layers, parallel, phase, complex_type, correlations,
             parameters, couplings)
 end
 
@@ -138,6 +150,7 @@ function write_modpara(io, parameters)
     rule = "-"^20
     println(io, rule, "\nModel_Parameters   0\n", rule, "\nVMC_Cal_Parameters\n", rule)
     for (name, value) in pairs(parameters)
+        isnothing(value) && continue
         name in (:NVMCCalMode, :NDataIdxStart, :Nsite) && println(io, rule)
         print(io, rpad(string(name), 15))
         if value isa Float64
@@ -169,12 +182,16 @@ function write_geometry(io, p)
 end
 
 include("chain.jl")
+include("parallel_orbitals.jl")
 
 """
     generate_standard_inputs(path; output_dir=pwd())
 
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
-spin or Kondo chain. Return the path to namelist.def. Unimplemented settings are rejected
+spin or Kondo chain. For nonzero 2Sz or a GC model suffix, include parallel
+orbitals and the equivalent general orbital table. GC here denotes unfixed
+spin at fixed particle number, distinct from Expert NGrandCanonical.
+Return the path to namelist.def. Unimplemented settings are rejected
 before writing files. Like vmcdry.out, replace generated files on a rerun.
 """
 function generate_standard_inputs(path; output_dir=pwd())
@@ -193,7 +210,13 @@ function generate_standard_inputs(path; output_dir=pwd())
         open(io -> write_geometry(io, p), joinpath(dir, "geometry.dat"), "w")
         open(joinpath(dir, "namelist.def"), "w") do io
             for (key, filename) in files
-                @printf(io, "%16s  %s\n", key, filename)
+                if key == "OrbitalGeneral"
+                    # StdFace supplies this as a commented alternative to
+                    # the active Orbital + OrbitalParallel pair.
+                    println(io, "# OrbitalGeneral  ", filename)
+                else
+                    @printf(io, "%16s  %s\n", key, filename)
+                end
             end
         end
         names = [last.(files); "geometry.dat"; "namelist.def"]

@@ -1,0 +1,9 @@
+model = "KondoGC"
+lattice = "chain"
+L = 4
+Lsub = 2
+J = 4.0
+NSROptItrStep = 3
+NVMCSample = 100
+t = 1.0
+nelec = 4

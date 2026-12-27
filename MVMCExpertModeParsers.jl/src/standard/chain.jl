@@ -169,24 +169,31 @@ function write_density_factors(emit, p)
     end
 end
 
+function orbital_index(p, i, j)
+    li, x = divrem(i, p.n)
+    lj, y = divrem(j, p.n)
+    # Kondo stores (local,local), (itinerant,local),
+    # (local,itinerant), (itinerant,itinerant) for each cell pair.
+    id = orbital(x, y, p.n, p.sub) * p.layers^2 + lj * p.layers + li
+    sign = p.phase == 180 && y < x ? -1 : 1
+    return id, sign
+end
+
 function write_variational(emit, p)
     write_density_factors(emit, p)
     n, sub = p.n, p.sub
+    count = n * sub * p.layers^2
     emit("Orbital", "orbitalidx.def") do io
-        count = n * sub * p.layers^2
         header(io, "NOrbitalIdx", count, ""; complex_type=p.complex_type)
         for i in 0:p.nsite-1, j in 0:p.nsite-1
-            li, x = divrem(i, n)
-            lj, y = divrem(j, n)
-            # Kondo stores (local,local), (itinerant,local),
-            # (local,itinerant), (itinerant,itinerant) for each cell pair.
-            id = orbital(x, y, n, sub) * p.layers^2 + lj * p.layers + li
+            id, sign = orbital_index(p, i, j)
             @printf(io, "%5d  %5d  %5d", i, j, id)
-            p.phase == 180 && @printf(io, "  %5d", y < x ? -1 : 1)
+            p.phase == 180 && @printf(io, "  %5d", sign)
             println(io)
         end
         write_flags(io, count)
     end
+    p.parallel && write_parallel_orbitals(emit, p, count)
     emit("TransSym", "qptransidx.def") do io
         header(io, "NQPTrans", sub, "======== TrIdx_TrWeight_and_TrIdx_i_xi ======")
         for k in 0:sub-1

@@ -1,0 +1,11 @@
+model = "FermionHubbard"
+lattice = "chain"
+L = 6
+Lsub = 2
+t = 1
+U = 4
+V = 0.25
+ncond = 6
+NSROptItrStep = 3
+NVMCSample = 100
+2Sz=2
