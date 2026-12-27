@@ -145,3 +145,21 @@ function read_anomalous(path, interaction, nsite)
     end
     return terms
 end
+
+# C GetInfoInterAll checks the two bilinears separately, including for
+# general orbitals at fixed magnetization. Grand-canonical antiparallel
+# pairing checks the net spin change of the entire product in its solver.
+function validate_interall_spins(data::ExpertModeData)
+    p = data.modpara
+    (p.two_sz == -1 || (p.grand_canonical && data.i_flg_orbital_general == 0)) && return
+    for (i, term) in enumerate(data.inter_all_terms)
+        (term.spin0 == term.spin1 && term.spin2 == term.spin3) ||
+            throw(ArgumentError("spin-changing InterAll row $i requires 2Sz=-1"))
+    end
+    for term in data.ls_terms
+        length(term.factors) == 2 || continue  # LsTrans has one bilinear.
+        all(f -> f[2] == f[4], term.factors) ||
+            throw(ArgumentError("spin-changing LsInterAll requires 2Sz=-1"))
+    end
+    return nothing
+end

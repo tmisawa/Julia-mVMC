@@ -120,7 +120,7 @@ U = 4
 | `coulombinter.def` (`CoulombInter`) | inter-site Coulomb interaction | Supported |
 | `hund.def` (`Hund`) | Hund coupling | Supported |
 | `exchange.def` (`Exchange`) | spin exchange | Supported |
-| `interall.def` (`InterAll`) | general four-fermion interaction | Supported with documented spin-metadata fallback |
+| `interall.def` (`InterAll`) | general four-fermion interaction | Spin restrictions below |
 | `pairhop.def` / `pairhopp.def` (`PairHop`) | pair hopping | Supported for non-FSZ and FSZ paths |
 | `nbodyg.def` (`NBodyG`) | N-body correlation measurement | Supported; C 1.5 combination restrictions apply |
 | `nbodyinterall.def` (`NBodyInterAll`) | N-body interaction | Supported with complex variational parameters and `NLanczosMode = 0` |
@@ -129,6 +129,12 @@ U = 4
 | `rangebf.def` (`BFRange`) and `bf.def` (`BF`) | BackFlow range and parameter groups | Supported on CPU, fixed particle number |
 | `lstrans.def` (`LsTrans`) and `lsinterall.def` (`LsInterAll`) | independent Lanczos operator | Supported for the stabilized first step |
 | `Lattice` + `Twist` | twist operator and boundary phases | Supported on CPU |
+
+At fixed `2Sz`, each creation and annihilation pair in an `InterAll` or
+`LsInterAll` row must preserve spin. This includes products in which the
+two spin changes cancel. General orbitals with `2Sz = -1` allow spin
+changes. Grand-canonical antiparallel pairing checks the total spin
+change of the entire interaction.
 
 ## Variational-parameter and projection files
 
@@ -148,6 +154,10 @@ U = 4
 | `initial.def` | initial variational parameters, including RBM triples | Auto-detected when present |
 | `ChargeRBM_*`, `SpinRBM_*`, `GeneralRBM_*` | RBM layers and hidden/visible couplings | Supported; real RBM is supported on CPU |
 | `InChargeRBM_*`, `InSpinRBM_*`, `InGeneralRBM_*` | RBM parameter overlays | Supported |
+
+Every definition referenced in `namelist.def` must exist. Remove unused
+RBM definitions when using general orbitals or update paths 4–6. A listed
+RBM definition activates these restrictions even with no mapping rows.
 
 ## Measurement files
 

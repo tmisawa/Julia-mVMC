@@ -109,7 +109,7 @@ U = 4
 | `coulombinter.def` (`CoulombInter`) | inter-site Coulomb interaction | Supported |
 | `hund.def` (`Hund`) | Hund coupling | Supported |
 | `exchange.def` (`Exchange`) | spin exchange | Supported |
-| `interall.def` (`InterAll`) | general four-fermion interaction | spin metadata fallback 付きで supported |
+| `interall.def` (`InterAll`) | 一般の 4 フェルミオン相互作用 | スピンの制限は下記参照 |
 | `pairhop.def` / `pairhopp.def` (`PairHop`) | pair hopping | non-FSZ / FSZ path で supported |
 | `nbodyg.def` (`NBodyG`) | N 体相関関数の測定 | supported。C 1.5 と同じ組み合わせ制限あり |
 | `nbodyinterall.def` (`NBodyInterAll`) | N 体相互作用 | 複素変分パラメータと `NLanczosMode = 0` で supported |
@@ -118,6 +118,11 @@ U = 4
 | `rangebf.def` (`BFRange`) と `bf.def` (`BF`) | BackFlow の range と parameter group | CPU・粒子数固定で supported |
 | `lstrans.def` (`LsTrans`) と `lsinterall.def` (`LsInterAll`) | 独立 Lanczos 演算子 | 安定化第1ステップで supported |
 | `Lattice` + `Twist` | twist 演算子と境界位相 | CPU で supported |
+
+`2Sz` を固定すると、`InterAll` と `LsInterAll` の各行で生成・消滅演算子の各組が
+それぞれスピンを保存する必要があります。2 組のスピン変化が打ち消し合う場合も同じです。
+スピン反転には一般軌道と `2Sz = -1` を使います。グランドカノニカル計算で
+反平行ペアリングを使う場合は、相互作用全体のスピン変化を検査します。
 
 ## Variational-parameter / projection files
 
@@ -137,6 +142,10 @@ U = 4
 | `initial.def` | initial variational parameters, RBM triples | 存在すれば auto-detect |
 | `ChargeRBM_*`, `SpinRBM_*`, `GeneralRBM_*` | RBM layer と結合 | CPU で supported。実数 RBM も supported |
 | `InChargeRBM_*`, `InSpinRBM_*`, `InGeneralRBM_*` | RBM parameter overlay | Supported |
+
+`namelist.def` に列挙した定義ファイルはすべて必要です。一般軌道や更新経路 4〜6 を
+使う場合は RBM の指定を外します。対応表が空でもファイルを指定すると
+RBM の制限が適用されます。
 
 ## Measurement files
 
