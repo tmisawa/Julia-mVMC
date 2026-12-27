@@ -71,6 +71,7 @@ struct BackflowBasis{T<:CTimer,U,A}
     affected::BitVector
     # Nonzero (neighbor, channel, seam phase) entries per spin-orbital.
     rows::Vector{Vector{NTuple{3,Int}}}
+    groups::Vector{Vector{UnitRange{Int}}}
     update_rows::Bool
     timer::T
     updates::U
@@ -112,6 +113,7 @@ function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updat
         falses(L),
         falses(L),
         rows,
+        [sizehint!(UnitRange{Int}[], 4) for _ in rows],
         update_rows,
         timer,
         updates,
@@ -127,6 +129,27 @@ end
     num[k+spin*L]!=0 && return 0
     opposite = num[k+(1-spin)*L]!=0
     return 3*(shell-1) + (double==opposite ? 4 : double ? 2 : 3)
+end
+
+# The reference loops over the two channel types first and the two
+# neighbors second. Preserve BFRange order within a type, including bonds
+# in different shells. The on-site row is the only type-zero entry.
+@inline bf_theta_type(x) = x[2] == 1 ? 0 : mod1(x[2]-1, 3)
+
+function bf_group_row!(basis, idx)
+    row = basis.rows[idx]
+    groups = empty!(basis.groups[idx])
+    isempty(row) && return
+    sort!(row; by = bf_theta_type, alg = Base.Sort.InsertionSort)
+    first = 1
+    for j in 2:length(row)
+        if bf_theta_type(row[j]) != bf_theta_type(row[first])
+            push!(groups, first:j-1)
+            first = j
+        end
+    end
+    push!(groups, first:length(row))
+    return nothing
 end
 
 # A pair depends only on the two centers and their BFRange neighbors.
@@ -153,12 +176,16 @@ function bf_prepare_rows!(basis, num, L, nq, anti; columns = nothing)
             any(b -> num[b[1]+1] == num[b[1]+1+L] == 0, basis.neighbors[i])
         for s in 0:1
             row = empty!(basis.rows[i+s*L])
-            num[i+s*L] == 1 || continue
+            if num[i+s*L] == 0
+                empty!(basis.groups[i+s*L])
+                continue
+            end
             for (k0, shell, phase) in basis.neighbors[i]
                 k = k0 + 1
                 channel = bf_channel(num, i, k, shell, s, L)
                 channel == 0 || push!(row, (k, channel, phase))
             end
+            bf_group_row!(basis, i+s*L)
         end
     end
     profile = basis.timer.profile
@@ -166,39 +193,50 @@ function bf_prepare_rows!(basis, num, L, nq, anti; columns = nothing)
     copyto!(old, num)
 end
 
-function bf_pair(basis, L, u, v, q, gradient = nothing, weight = zero(ComplexF64))
-    s, i0=divrem(u, L)
-    t, j0=divrem(v, L)
-    i, j=i0+1, j0+1
-    general = size(basis.index, 1)==2L
-    trans=basis.trans[q]
-    phase=basis.phases[q]
-    result=zero(ComplexF64)
-    use_base=basis.active[i] || basis.active[j]
-    for (k, a, pk) in basis.rows[u+1]
-        for (l, b, pl) in basis.rows[v+1]
-            p=basis.channels[a, b]
-            x, y=trans[k]+1, trans[l]+1
-            if general
-                x+=s*L
-                y+=t*L
-            end
-            r=basis.index[x, y]+1
-            r==0 && continue
-            # Covariance of signed bonds reduces the product of transformed
-            # phases and center signs to the original phases and neighbor signs.
-            sign=pk*pl*phase[k]*phase[l]*basis.sign[x, y]
-            eta=p==1 ? (use_base ? real(basis.params[1]) : 1.0) : -basis.params[p]
-            result+=sign*eta*basis.orbitals[r]
-            if gradient !== nothing
-                gradient[length(basis.params)+r]+=weight*sign*eta
-                if p!=1 || use_base
-                    gradient[p]+=weight*sign*(p==1 ? 1 : -1)*basis.orbitals[r]
-                end
-            end
+@inline function bf_pair_term(basis, trans, phase, si, sj, left, right, use_base, gradient, weight)
+    k, a, pk = left
+    l, b, pl = right
+    p = basis.channels[a,b]
+    x, y = trans[k]+1+si, trans[l]+1+sj
+    r = basis.index[x,y]+1
+    r == 0 && return zero(ComplexF64)
+    # Covariance reduces the transformed phases and center signs to the
+    # original phases and the signs at the two neighbors.
+    sign = pk*pl*phase[k]*phase[l]*basis.sign[x,y]
+    eta = p == 1 ? (use_base ? real(basis.params[1]) : 1.0) : -basis.params[p]
+    if gradient !== nothing
+        gradient[length(basis.params)+r] += weight*sign*eta
+        if p != 1 || use_base
+            gradient[p] += weight*sign*(p == 1 ? 1 : -1)*basis.orbitals[r]
         end
     end
-    return result
+    return sign*eta*basis.orbitals[r]
+end
+
+function bf_pair(basis, L, u, v, q, gradient = nothing, weight = zero(ComplexF64);
+                 down_first = false)
+    s, i = divrem(u, L)
+    t, j = divrem(v, L)
+    trans, phase = basis.trans[q], basis.phases[q]
+    general = size(basis.index, 1) == 2L
+    si, sj = general ? (s*L, t*L) : (0, 0)
+    use_base = basis.active[i+1] || basis.active[j+1]
+    # Both directions use the same orbital. The lower triangle visits
+    # down-spin neighbors first, so its last bits can differ from -upper.
+    a, b = down_first ? (v+1, u+1) : (u+1, v+1)
+    left, right = basis.rows[a], basis.rows[b]
+    (isempty(left) || isempty(right)) && return zero(ComplexF64)
+    result = zero(ComplexF64)
+    for g in basis.groups[a], h in basis.groups[b]
+        first(g) == first(h) == 1 && continue
+        for r in g, c in h
+            x, y = down_first ? (right[c], left[r]) : (left[r], right[c])
+            result += bf_pair_term(basis, trans, phase, si, sj, x, y, use_base, gradient, weight)
+        end
+    end
+    # The on-site term is added last, after all nonlocal channels.
+    return result + bf_pair_term(basis, trans, phase, si, sj, basis.rows[u+1][1],
+                                 basis.rows[v+1][1], use_base, gradient, weight)
 end
 
 function bf_slater!(cache, cfg, n, L)
@@ -218,7 +256,7 @@ function bf_slater!(cache, cfg, n, L)
                 (u == v || (u > v && basis.affected[v%L+1])) && continue
                 i, j = minmax(u, v)
                 cache.anti && (i >= L || j < L) && continue
-                value = bf_pair(basis, L, i, j, q)
+                value = bf_pair(basis, L, i, j, q; down_first = cache.anti)
                 cache.anti || (value -= bf_pair(basis, L, j, i, q))
                 cache.slater[offset+i*2L+j+1] = value
                 cache.slater[offset+j*2L+i+1] = -value

@@ -177,3 +177,85 @@ function bf_checked_nbody!(cache, mask, amplitude, ops, index, kind)
     end
     return value
 end
+
+# A partial skew factorization computes only the Pfaffian. A zero pivot
+# gives a zero candidate, which is a valid result for an unoccupied trial.
+function bf_component_pf!(pf, slater, labels, stride, matrix, pivots)
+    n = length(labels)
+    if slater === nothing || isempty(pf) || n == 0 || isodd(n) ||
+       length(slater) < stride^2*length(pf) || length(pivots) < n ||
+       min(size(matrix)...) < n || !all(i -> 0 <= i < stride, labels)
+        return 3, 0
+    end
+    a = view(matrix, 1:n, 1:n)
+    for q in eachindex(pf)
+        bf_occupied_matrix!(a, slater, labels, stride, q)
+        info = _ordinary_zsktf2_c_order!(a, pivots, Val(true))
+        info < 0 && return 3, info
+        value = info == 0 ? utu2pfa(n, a, n, pivots) : zero(ComplexF64)
+        isfinite(value) || return 2, q-1
+        pf[q] = value
+    end
+    return 0, 0
+end
+
+function bf_component_dump!(io, cache, labels, base, ctx)
+    b = cache.backflow
+    before = copy(cache.slater)
+    params = copy(b.params)
+    active = copy(b.active)
+    rows = deepcopy(b.rows)
+    old_pf = copy(base.pf)
+    pf = similar(base.pf)
+    block = BFPairFactor(ComplexF64, length(labels) ÷ 2)
+    inverse = similar(block.f, length(labels), length(labels))
+    reference_status = 0
+    for q in eachindex(pf)
+        pf[q], ok = bf_pair_factor!(block, before, labels, cache.data.modpara.nsite, q, inverse)
+        ok || (reference_status = 1)
+    end
+
+    # The independent workspace must not share Slater, channel or pivot
+    # storage with the measurement. Rebuild all translations, including
+    # the empty endpoints that are omitted during ordinary sampling.
+    work = BFUpdateCheck(cache.data, BFCheckOptions())
+    gc_config!(work, base.mask)
+    bf_complete_slater!(work)
+    slater_diff = maximum(abs, before .- work.slater)
+    slater_changed = !isequal(before, cache.slater)
+    eta_changed = !isequal(params, b.params)
+    flags_changed = active != b.active || rows != b.rows
+
+    stride = length(cache.config.ele_num)
+    candidate = similar(pf)
+    factor!(out, slater, matrix = work.matrix) =
+        bf_component_pf!(out, slater, labels, stride, matrix, work.pivots)
+    status, detail = factor!(candidate, work.slater)
+    pf_diff = iszero(status) ? maximum(abs, pf .- candidate) : Inf
+    zero_status, _ = factor!(candidate, fill!(work.slater, 0))
+    nonzero = any(!iszero, candidate)
+    null_status, a = factor!(candidate, nothing)
+    range_status, c = factor!(view(candidate, 1:0), work.slater)
+    small = view(work.matrix, 1:length(labels)-1, :)
+    workspace_status, e = factor!(candidate, work.slater, small)
+    pf_changed = !isequal(old_pf, base.pf) || !isequal(before, cache.slater)
+
+    bf_dump_line(io, "slater_max_abs_diff", slater_diff)
+    println(io, "slater_global_state_changed ", Int(slater_changed))
+    println(io, "eta_state_changed ", Int(eta_changed))
+    println(io, "eta_flag_state_changed ", Int(flags_changed))
+    bf_dump_line(io, "pf_max_abs_diff", pf_diff)
+    println(io, "pf_reference_status ", reference_status)
+    println(io, "pf_status ", status)
+    println(io, "pf_failure_detail ", detail)
+    println(io, "pf_global_state_changed ", Int(pf_changed))
+    println(io, "pf_zero_status ", zero_status)
+    println(io, "pf_zero_candidate_nonzero ", Int(nonzero))
+    println(io, "pf_invalid_null_status ", null_status)
+    println(io, "pf_invalid_range_status ", range_status)
+    println(io, "pf_invalid_workspace_status ", workspace_status)
+    println(io, "pf_invalid_failure_detail ", Int(!iszero(a) || !iszero(c) || !iszero(e)))
+    println(io, "writer_parent_rank ", ctx.rank0)
+    println(io, "writer_child_rank ", ctx.rank1)
+    return nothing
+end

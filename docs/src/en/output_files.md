@@ -213,6 +213,15 @@ fixture (four particles and `Nrange = 3`) for the diagnostic. The
 
 ## BackFlow N-body samples
 
+Set `MVMC_BF_NBODY_COMPONENT_DUMP` to a path to check the antiparallel
+Slater matrix and Pfaffians on the first sample of each bin or optimization
+step. The output rank replaces the previous file. The check compares a
+pivoted LU factorization of the up/down block with a partial skew
+factorization of the full matrix. It also tests a zero matrix and invalid
+workspaces. The three `pf_invalid_*_status` fields should be 3.
+`pf_max_abs_diff` is an absolute difference and depends on the scale of the
+Pfaffians.
+
 Set `MVMC_BF_NBODY_ORACLE_DUMP` to a file path for a complex BackFlow
 PhysCal run with at least one `NBodyG` or `NBodyInterAll` term. An empty
 value or `0` disables the trace. Each bin replaces the previous one. Under

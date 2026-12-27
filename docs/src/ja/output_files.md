@@ -205,6 +205,14 @@ SR の各ステップまたは PhysCal の各ビンの先頭でファイルを�
 
 ## BackFlow の多体演算子の標本
 
+`MVMC_BF_NBODY_COMPONENT_DUMP` にパスを指定すると、各ビンまたは最適化の
+各ステップの最初の標本で、反平行軌道の Slater 行列と Pfaffian を検査します。
+出力ランクがファイルを上書きします。上向き・下向きスピン間のブロックを
+ピボット付き LU 分解した結果と、歪対称行列全体を部分分解した結果を比較します。
+零行列と不正な作業領域も検査し、正常なら 3 個の `pf_invalid_*_status` は
+すべて 3 になります。`pf_max_abs_diff` は絶対差であり、Pfaffian の大きさに
+依存します。
+
 複素数の BackFlow の PhysCal で `NBodyG` または `NBodyInterAll` が 1 項以上
 ある場合、`MVMC_BF_NBODY_ORACLE_DUMP` に出力先のパスを指定できます。
 空文字列と `0` は出力を無効にします。各ビンでファイルを上書きします。

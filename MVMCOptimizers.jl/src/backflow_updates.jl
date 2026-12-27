@@ -146,9 +146,9 @@ end
         # Only the up/down block is supplied. The lower block is its
         # negative transpose, including for complex orbital parameters.
         if a < L
-            return b < L ? 0.0im : bf_pair(basis, L, a, b, q)
+            return b < L ? 0.0im : bf_pair(basis, L, a, b, q; down_first = true)
         end
-        return b < L ? -bf_pair(basis, L, b, a, q) : 0.0im
+        return b < L ? -bf_pair(basis, L, b, a, q; down_first = true) : 0.0im
     end
     return a == b ? 0.0im : bf_pair(basis, L, a, b, q) - bf_pair(basis, L, b, a, q)
 end

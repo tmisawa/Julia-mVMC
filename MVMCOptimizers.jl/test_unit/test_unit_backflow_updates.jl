@@ -85,3 +85,35 @@ end
     end
     @test counts.warnings == 3
 end
+
+@testset "Antiparallel BackFlow pairing block" begin
+    M = MVMCOptimizers
+    rng = MersenneTwister(10392)
+    for T in (Float64, ComplexF64), m in (1, 2, 3, 4, 7, 16, 31, 64)
+        L = m + 3
+        labels = [randperm(rng, L)[1:m] .- 1; randperm(rng, L)[1:m] .+ (L-1)]
+        up, down = labels[1:m] .+ 1, labels[m+1:end] .+ 1
+        A = randn(rng, T, m, m) / sqrt(m)
+        S = zeros(T, 2L, 2L)
+        S[up, down] .= A
+        S[down, up] .= -transpose(A)
+        slater = [zeros(T, (2L)^2); vec(copy(transpose(S)))]
+        b = M.BFPairFactor(T, m)
+        B = fill(complex(NaN, NaN), 2m, 2m)
+        pf, regular = M.bf_pair_factor!(b, slater, labels, L, 2, B)
+        @test regular
+        @test pf ≈ (-1)^(m*(m-1)÷2) * det(A) rtol=1e-12
+        @test pf == first(M.bf_pair_factor!(b, slater, labels, L, 2))
+        @test B == -transpose(B)
+        @test norm(S[labels.+1, labels.+1] * B + I, Inf) < 1e-10
+        @test all(iszero, B[1:m,1:m])
+        @test all(iszero, B[m+1:end,m+1:end])
+        # A singular trial is a valid zero Pfaffian. It does not replace
+        # the accepted inverse with the inverse of a singular matrix.
+        old = copy(B)
+        @test M.bf_pair_factor!(b, slater, labels, L, 1, B) == (0im, false)
+        @test old == B
+        @test_throws DimensionMismatch M.bf_pair_factor!(b, slater, labels, L, 3)
+        @test_throws ArgumentError M.bf_pair_factor!(b, slater, reverse(labels), L, 2)
+    end
+end

@@ -116,3 +116,57 @@ end
         end
     end
 end
+
+@testset "BackFlow N-body Slater and Pfaffian components" begin
+    M = MVMCOptimizers
+    # The two occupied labels are out of order. A zero Pfaffian is valid.
+    matrix, pivots = zeros(ComplexF64, 2, 2), zeros(Int, 2)
+    pf = ones(ComplexF64, 2)
+    slater = ComplexF64[0, 2im, -2im, 0, 0, 0, 0, 0]
+    @test M.bf_component_pf!(pf, slater, [1, 0], 2, matrix, pivots) == (0, 0)
+    @test pf == [-2im, 0]
+    @test M.bf_component_pf!(pf, slater, [1, 2], 2, matrix, pivots) == (3, 0)
+    @test M.bf_component_pf!(pf, slater, [0, 1], 2, matrix, Int[]) == (3, 0)
+    @test pf == [-2im, 0]
+    for (name, cal) in (("real", 1), ("cmp", 0), ("mom", 1), ("fsz", 1))
+        mktempdir() do dir
+            (; input, list, initial, mode) = prepare_backflow(dir, name, cal)
+            params = joinpath(input, "modpara.def")
+            write(params, replace(read(params, String), "NVMCSample 256" => "NVMCSample 8"))
+            path = joinpath(dir, "components")
+            output_dir = joinpath(dir, "phys")
+            flag = "MVMC_BF_NBODY_COMPONENT_DUMP"
+            withenv(flag => path) do
+                result = if cal == 1
+                    run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                else
+                    run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+                end
+                @test result.status == 0
+            end
+            @test isfile(path) == (name != "fsz")
+            name == "fsz" && return
+            fields(p) = Dict(k => parse(Float64, v) for (k, v) in split.(readlines(p)))
+            report = fields(path)
+            @test length(report) == 17
+            for (k, v) in report
+                if k == "pf_max_abs_diff"
+                    @test v < 1e-10
+                elseif startswith(k, "pf_invalid_") && endswith(k, "_status")
+                    @test v == 3
+                else
+                    @test v == 0
+                end
+            end
+            if haskey(ENV, "MVMC_150_BIN")
+                ref = joinpath(dir, "components-c")
+                withenv(flag => ref) do
+                    run_mvmc_150(list; opt_para=initial)
+                end
+                expected = fields(ref)
+                @test keys(expected) == keys(report)
+                @test all(k -> isapprox(report[k], expected[k]; atol=1e-10), keys(report))
+            end
+        end
+    end
+end

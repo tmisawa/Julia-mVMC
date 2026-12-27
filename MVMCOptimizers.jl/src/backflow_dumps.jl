@@ -33,15 +33,16 @@ function bf_measurement_dumps(cache::GrandCanonicalCache{K}, ctx) where {K}
     fd = get(ENV, "MVMC_BF_FD_DUMP", "")
     green1 = get(ENV, "MVMC_BF_GREEN1_DUMP", "")
     green2 = isempty(cache.data.green_two_terms) ? "" : get(ENV, "MVMC_BF_GREEN2_DUMP", "")
+    component = get(ENV, "MVMC_BF_NBODY_COMPONENT_DUMP", "")
     green = !isempty(green1) || !isempty(green2)
-    isempty(identity) && isempty(diff) && isempty(fd) && !green && return nothing
+    isempty(identity) && isempty(diff) && isempty(fd) && isempty(component) && !green && return nothing
     _, limit = split_loop(cache.data.modpara.nvmc_sample, 0, ctx.size1)
     bare = isempty(identity) && isempty(diff) ? nothing : bf_dump_cache(K, cache.data; bare = true)
     dressed = bf_dump_cache(K, cache.data)
     legacy = cache.backflow.updates !== nothing
     path = legacy ? :legacy : :canonical
     probe = green ? bf_dump_cache(K, cache.data; bf_path = path) : nothing
-    return (; identity, diff, fd, green1, green2, limit, bare, dressed, legacy, probe)
+    return (; identity, diff, fd, green1, green2, component, limit, bare, dressed, legacy, probe, ctx)
 end
 
 function bf_write_dump(write_sample, path, sample)
@@ -79,15 +80,27 @@ function bf_complete_slater!(cache)
     L = cache.data.modpara.nsite
     bf_prepare_rows!(b, num, L, length(gc_weights(cache)), cache.anti)
     for u in 1:2L
-        iszero(num[u]) && push!(b.rows[u], (mod1(u, L), 1, 1))
+        if iszero(num[u])
+            push!(b.rows[u], (mod1(u, L), 1, 1))
+            bf_group_row!(b, u)
+        end
     end
     for q in eachindex(gc_weights(cache)), i in 0:(2L-2), j in (i+1):(2L-1)
         cache.anti && !(i < L <= j) && continue
         offset = (q-1)*(2L)^2
-        value = bf_trial_entry(b, L, i, j, q, cache.anti)
+        value = cache.anti ? bf_pair(b, L, i, j, q) : bf_trial_entry(b, L, i, j, q, false)
         cache.slater[offset+i*2L+j+1] = value
-        cache.slater[offset+j*2L+i+1] = -value
+        cache.slater[offset+j*2L+i+1] = cache.anti ?
+            -bf_pair(b, L, i, j, q; down_first = true) : -value
     end
+end
+
+function bf_occupied_matrix!(a, slater, labels, stride, q)
+    offset = (q-1)*stride^2
+    for j in eachindex(labels), i in eachindex(labels)
+        a[i, j] = -slater[offset + stride*labels[j] + labels[i]+1]
+    end
+    return a
 end
 
 function bf_dump_ip!(pf, cache, labels)
@@ -98,10 +111,7 @@ function bf_dump_ip!(pf, cache, labels)
     info = 0
     ip = zero(ComplexF64)
     for q in eachindex(weights)
-        offset = (q-1)*stride^2
-        for j in 1:n, i in 1:n
-            a[i, j] = cache.slater[offset + stride*labels[i] + labels[j]+1]
-        end
+        bf_occupied_matrix!(a, cache.slater, labels, stride, q)
         status = _ordinary_zsktf2_c_order!(a, cache.pivots)
         if _full_skew_usable(status, a)
             pf[q] = utu2pfa(n, a, n, cache.pivots)
@@ -375,12 +385,18 @@ end
 function bf_dump_visit!(audit, mask, idx, spin, sample)
     sample >= audit.limit && return
     identity = sample == 0 && !isempty(audit.identity)
+    component = sample == 0 && !isempty(audit.component)
     diff = !isempty(audit.diff)
     fd = !isempty(audit.fd)
-    identity || diff || fd || audit.probe !== nothing || return
+    component || identity || diff || fd || audit.probe !== nothing || return
     d = audit.dressed
     labels = idx .+ spin .* d.data.modpara.nsite
-    dressed = bf_dump_base!(d, mask, labels, identity)
+    dressed = bf_dump_base!(d, mask, labels, identity || component)
+    if component
+        open(audit.component, "w") do io
+            bf_component_dump!(io, d, labels, dressed, audit.ctx)
+        end
+    end
     if identity || diff
         plain = bf_dump_base!(audit.bare, mask, labels, false)
         if identity
