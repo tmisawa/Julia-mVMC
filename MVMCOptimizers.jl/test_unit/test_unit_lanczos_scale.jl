@@ -39,3 +39,34 @@ using Test, MVMCOptimizers
     @test M.power_tau(repeat([-1.0, 1.0], 4)) == 0.5
     @test M.power_tau([-1., -1., -1., -1., 1., 1., 1., 1.]) ≈ 1.25
 end
+
+@testset "Scaled Lanczos pivots and row assembly" begin
+    M = MVMCOptimizers
+    pfaffian(a) = M.power_pfaffian!(-ComplexF64.(a), zeros(Int, size(a,1)))
+    @test pfaffian(zeros(0,0)) == M.POWER_ONE
+    @test pfaffian(zeros(4,4)) == M.POWER_ZERO
+    @test M.power_ratio(pfaffian([0 1im; -1im 0]), M.POWER_ONE) ≈ im
+    # The last column selects row 1 as pivot, so the first pair is swapped.
+    # Pf(S) = S₁₂ S₃₄ - S₁₃ S₂₄ + S₁₄ S₂₃ = -1 + 4i.
+    a = [0 1 1 4; -1 0 im 2; -1 -im 0 1; -4 -2 -1 0]
+    for scale in (1e-300, 1.0, 1e300)
+        pf = pfaffian(scale .* a)
+        @test pf.phase ≈ sign(-1+4im)
+        @test pf.logabs ≈ 2log(scale) + log(sqrt(17)) atol=1e-12
+    end
+    for K in (UInt64, UInt128, BigInt)
+        row = M.PowerRow(K)
+        high = K == UInt64 ? K(4) : (one(K)<<64) + 1
+        append!(row.moves, [(high, 1e20), (3, 1im), (high, 2), (high, -1e20),
+                            (2, 4), (2, -4)])
+        visits = K[]
+        result = M.power_apply!(row) do x
+            push!(visits, x)
+            M.POWER_ONE
+        end
+        @test visits == (K == UInt64 ? [K(3), high] : [high, K(3)])
+        @test M.power_ratio(result, M.POWER_ONE) ≈ 2+im
+        empty!(row.moves)
+        @test M.power_apply!(identity, row) == M.POWER_ZERO
+    end
+end

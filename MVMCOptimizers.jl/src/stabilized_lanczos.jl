@@ -1,5 +1,3 @@
-include("lanczos_scale.jl")
-
 # The pilot, coefficient chain and final chain use deterministic SplitMix64
 # streams independent of the ordinary SFMT sampler.
 mutable struct PowerRNG
@@ -171,8 +169,8 @@ function stabilized_bin(
     gc && (cache.selected[]=-1)
     current=Ref(zero(K))
     function value(x, k)
+        gc && return gc_scaled_power!(cache, x, k)
         z = independent ? independent_value!(cache, x, k, data, state) :
-            gc ? fock_power!(cache.gc, cache.tables, x, k) :
             _power!(cache, x, k, data, state, complex_mode)
         return power_polar(z)
     end

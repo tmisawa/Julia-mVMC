@@ -107,6 +107,55 @@ end
     end
 end
 
+@testset "Grand canonical Lanczos beyond the range of raw amplitudes" begin
+    # N=4 makes the orbital scaling quadratic. APBC also exercises
+    # projection exponents whose exponentials cannot be stored as doubles.
+    for (name, change, energy, variance, hist4) in (
+        ("FirstLanczos", :large, 2.0, 0.0, 128),
+        ("FiniteSpin", :small, -2.6514183722678175, 0.2552490502757925, 128),
+        ("APBC", :jastrow, -5.109941683914726, 3.2402845844713184, 128),
+        ("APBC", :gutz, -7.329533152709879, 4.034576249027346, 82),
+    )
+        mktempdir() do dir
+            input = joinpath(dir, "inputs")
+            cp(joinpath(@__DIR__, "reference", "mvmc150", "gc", "PL$name", "inputs"), input)
+            list = joinpath(input, "namelist.def")
+            open(joinpath(input, "modpara.def"), "a") do io
+                println(io, "\nNVMCWarmUp 32\nNVMCSample 128")
+            end
+            opt_para = joinpath(input, "initial.def")
+            v = parse.(Float64, split(read(opt_para, String)))
+            if change == :jastrow
+                v[19:3:36] .= -1100
+            elseif change == :gutz
+                v[7] = -1100
+            else
+                v[7:end] .*= (change == :large ? 1e300 : 1e-300)
+            end
+            write(opt_para, join(v, ' '), "\n")
+            mode = name == "APBC" ? :fsz : :cmp
+            output_dir = joinpath(dir, "native")
+            run_phys_cal_from_namelist(list; mode, opt_para, output_dir)
+            numbers(out) = readlines(joinpath(out, "zvo_gc_pl_number_001.dat"))
+            result(out) = parse.(Float64, split(last(readlines(joinpath(out, "zvo_pl_out_001.dat")))))
+            row = result(output_dir)
+            @test all(isfinite, row)
+            @test row[1] ≈ energy atol=1e-9
+            @test row[3] ≈ variance atol=1e-9
+            @test "hist 4 $hist4" in numbers(output_dir)
+            key = change in (:small, :gutz) ? "MVMC_150_REFINED_BIN" : "MVMC_150_BIN"
+            if haskey(ENV, key)
+                run_mvmc_150(list; opt_para, executable=ENV[key])
+                reference = joinpath(input, "output")
+                columns = change == :large ? [1:6; 9:11] : 1:11
+                @test row[columns] ≈ result(reference)[columns] atol=1e-8 rtol=0
+                @test filter(startswith("hist "), numbers(output_dir)) ==
+                      filter(startswith("hist "), numbers(reference))
+            end
+        end
+    end
+end
+
 @testset "Grand canonical first-step Power-Lanczos" begin
     mktempdir() do dir
         # This chain meets the block requirements, but its 10 samples

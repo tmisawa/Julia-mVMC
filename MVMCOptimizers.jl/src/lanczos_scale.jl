@@ -7,7 +7,15 @@ struct KrylovAmplitude
 end
 
 const POWER_ZERO = KrylovAmplitude(0.0im, -Inf)
+const POWER_ONE = KrylovAmplitude(1.0+0.0im, 0.0)
 const POWER_LOG_FLOOR = log(0x1p-40)
+
+# Normalize again after phase arithmetic, leaving the tracked magnitude
+# unchanged. In particular a long pivot product must keep unit modulus.
+function power_unit(z)
+    scaled = z / max(abs(real(z)), abs(imag(z)))
+    return scaled / abs(scaled)
+end
 
 function power_polar(z::ComplexF64)
     isfinite(z) || error("Nonfinite Lanczos amplitude")
@@ -15,7 +23,31 @@ function power_polar(z::ComplexF64)
     iszero(scale) && return POWER_ZERO
     scaled = z / scale
     magnitude = abs(scaled)
-    return KrylovAmplitude(scaled / magnitude, log(scale) + log(magnitude))
+    return KrylovAmplitude(power_unit(scaled / magnitude), log(scale) + log(magnitude))
+end
+
+function power_product(x, y)
+    (x.logabs == -Inf || y.logabs == -Inf) && return POWER_ZERO
+    magnitude = x.logabs + y.logabs
+    isfinite(magnitude) || error("Nonfinite Lanczos product")
+    return KrylovAmplitude(power_unit(x.phase * y.phase), magnitude)
+end
+
+# U/P skew factorization of -S. Every row exchange changes the Pfaffian
+# sign, as does each pair of rows when converting from Pf(-S) to Pf(S).
+function power_pfaffian!(a, pivots)
+    n = size(a,1)
+    n == 0 && return POWER_ONE
+    _ordinary_zsktf2_c_order!(a, pivots, Val(true)) == 0 || return POWER_ZERO
+    product = POWER_ONE
+    for i in 1:2:n
+        z = a[i,i+1]
+        if (pivots[i] != i) == (pivots[i+1] != i+1)
+            z = -z
+        end
+        product = power_product(product, power_polar(z))
+    end
+    return product
 end
 
 function power_logadd(a, b)
@@ -34,6 +66,7 @@ end
 end
 
 function power_sum(values)
+    isempty(values) && return POWER_ZERO
     scale = maximum(v -> v.logabs, values)
     scale == -Inf && return POWER_ZERO
     a = b = ca = cb = 0.0
@@ -46,13 +79,54 @@ function power_sum(values)
     z = complex(a+ca, b+cb)
     iszero(z) && return POWER_ZERO
     magnitude = abs(z)
-    return KrylovAmplitude(z / magnitude, scale + log(magnitude))
+    return KrylovAmplitude(power_unit(z / magnitude), scale + log(magnitude))
 end
 
 function power_ratio(x, y)
     y.logabs == -Inf && return complex(NaN, NaN)
     x.logabs == -Inf && return zero(ComplexF64)
-    return sign(x.phase * conj(y.phase)) * exp(x.logabs - y.logabs)
+    return power_unit(x.phase * conj(y.phase)) * exp(x.logabs - y.logabs)
+end
+
+# The bounded Krylov engine first merges terms reaching the same Fock
+# configuration. Keep one row of scratch per depth because a child may
+# overwrite all workspaces at lower orders.
+struct PowerRow{K}
+    moves::Vector{Tuple{K,ComplexF64}}
+    terms::Vector{KrylovAmplitude}
+end
+PowerRow(::Type{K}) where {K} = PowerRow(Tuple{K,ComplexF64}[], KrylovAmplitude[])
+
+# Multiword occupations compare the lowest 64-bit word first.
+function power_mask_less(x, y)
+    while x != y
+        a, b = x % UInt64, y % UInt64
+        a == b || return a < b
+        x >>= 64
+        y >>= 64
+    end
+    return false
+end
+
+function power_apply!(child, row)
+    moves = row.moves
+    sort!(moves; by=first, lt=power_mask_less)
+    empty!(row.terms)
+    i = 1
+    while i <= length(moves)
+        mask = first(moves[i])
+        a = b = ca = cb = 0.0
+        while i <= length(moves) && first(moves[i]) == mask
+            z = last(moves[i])
+            a, ca = power_add(a, ca, real(z))
+            b, cb = power_add(b, cb, imag(z))
+            i += 1
+        end
+        coefficient = complex(a+ca, b+cb)
+        iszero(coefficient) && continue
+        push!(row.terms, power_product(power_polar(coefficient), child(mask)))
+    end
+    return power_sum(row.terms)
 end
 
 # The pilot estimates an RMS for each Krylov vector, including the last
@@ -121,7 +195,7 @@ function power_wave!(scratch, coeff, value, mask, offset)
     for i in eachindex(coeff)
         a = value(mask, i-1+offset)
         b = coeff[i]
-        scratch[i] = KrylovAmplitude(a.phase*b.phase, a.logabs + b.logabs)
+        scratch[i] = power_product(a, b)
     end
     return power_sum(scratch)
 end

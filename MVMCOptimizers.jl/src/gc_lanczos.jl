@@ -3,7 +3,9 @@
 struct GCPowerCache{K,B}
     gc::GrandCanonicalCache{K,B}
     selected::Base.RefValue{Int}
-    tables::NTuple{3,Dict{K,ComplexF64}}
+    tables::NTuple{3,Dict{K,KrylovAmplitude}}
+    components::Vector{KrylovAmplitude}
+    rows::NTuple{2,PowerRow{K}}
 end
 
 function gc_power_cache(data, state)
@@ -24,8 +26,55 @@ function gc_power_cache(data, state)
     return GCPowerCache(
         GrandCanonicalCache(K, data, state),
         Ref(-1),
-        ntuple(_->Dict{K,ComplexF64}(), 3),
+        ntuple(_->Dict{K,KrylovAmplitude}(), 3),
+        Vector{KrylovAmplitude}(undef, length(data.qp_weights.qp_full_weight)),
+        ntuple(_->PowerRow(K), 2),
     )
+end
+
+# Build every projected component in log space. Neither the Pfaffian
+# product nor exp(projection) need be representable in binary64.
+function gc_scaled_base!(c, mask)
+    cache = c.gc
+    n = count_ones(mask)
+    cfg = gc_config!(cache, mask)
+    make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, cache.data)
+    projection = log_proj_val(cfg.ele_proj_cnt, cache.data)
+    isfinite(projection) || error("Nonfinite GC Lanczos projection")
+    weights = gc_weights(cache)
+    for q in eachindex(weights)
+        a = gc_component_matrix!(cache, cfg.ele_idx, n, q)
+        pf = power_pfaffian!(a, cache.pivots)
+        c.components[q] = power_product(power_polar(weights[q]), pf)
+    end
+    projected = power_sum(c.components)
+    gc_projected_zero(cache, mask, n) && return POWER_ZERO
+    if !iszero(projection)
+        projected = power_product(KrylovAmplitude(1.0+0.0im, projection), projected)
+    end
+    return KrylovAmplitude(conj(projected.phase), projected.logabs)
+end
+
+function gc_scaled_power!(c, mask, order)::KrylovAmplitude
+    table = c.tables[order+1]
+    cached = get(table, mask, nothing)
+    cached === nothing || return cached
+    order == 0 && return table[mask] = gc_scaled_base!(c, mask)
+
+    data = c.gc.data
+    row = c.rows[order]
+    empty!(row.moves)
+    diagonal = _lanczos_hamiltonian0(data, gc_config!(c.gc, mask))
+    iszero(diagonal) || push!(row.moves, (mask, diagonal))
+    for t in data.transfer_terms
+        ops = gc_pair(data.modpara.nsite, t.site1, t.spin1, t.site2, t.spin2)
+        next, sign = fock_apply(mask, ops)
+        iszero(sign) || push!(row.moves, (next, -sign*t.value))
+    end
+    value = power_apply!(row) do next
+        gc_scaled_power!(c, next, order-1)
+    end
+    return table[mask] = value
 end
 
 function power_spin_start(c::GCPowerCache{K}, rng, initial) where {K}
@@ -55,7 +104,7 @@ function power_spin_start(c::GCPowerCache{K}, rng, initial) where {K}
                 left-=1
             end
         end
-        if chosen>=0 || !iszero(first(gc_amplitude!(c.gc, mask)))
+        if chosen>=0 || isfinite(gc_scaled_power!(c, mask, 0).logabs)
             c.selected[]=m
             return mask
         end
