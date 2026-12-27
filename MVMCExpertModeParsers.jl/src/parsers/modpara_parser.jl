@@ -5,32 +5,34 @@ Parser for modpara.def files containing main simulation parameters.
 """
 
 """
-    parse_modpara_def(filepath::String) -> ParseResult{ModParaParameters}
+    parse_modpara_def(filepath::String; antiparallel=true) -> ParseResult{ModParaParameters}
 
 Parse modpara.def file from file path.
 """
-function parse_modpara_def(filepath::String)::ParseResult{ModParaParameters}
+function parse_modpara_def(filepath::String; antiparallel::Bool=true)::ParseResult{ModParaParameters}
     try
         content = read_def_file(filepath)
-        return parse_modpara_content(content)
+        return parse_modpara_content(content; antiparallel)
     catch e
         return ParseResult{ModParaParameters}(false, nothing, "Error reading file: $e", 0)
     end
 end
 
 """
-    parse_modpara_content(content::String) -> ParseResult{ModParaParameters}
+    parse_modpara_content(content::String; antiparallel=true) -> ParseResult{ModParaParameters}
 
-Parse modpara.def content from string.
+Parse modpara.def content from string. Use `antiparallel=false` for general
+or parallel orbitals, where C retains the legacy conversion of `2Sz`.
 """
-function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
+function parse_modpara_content(content::String; antiparallel::Bool=true)::ParseResult{ModParaParameters}
     context = ParsingContext("modpara.def")
     params = ModParaParameters()
 
     lines = split(content, '\n')
-    # NGrandCanonical may follow the spin inputs. Keep the last definition
-    # of each field until the required numeric format is known.
+    # NGrandCanonical may follow the spin inputs. GetInfoFromModPara
+    # remembers every malformed antiparallel 2Sz, even if later overridden.
     spin_inputs = Dict{String,Tuple{Int,String,String}}()
+    invalid_two_sz = 0
 
     for (line_num, line) in enumerate(lines)
         context.line_number = line_num
@@ -70,6 +72,14 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
         end
 
         if key in ("nspgaussleg", "nspstot", "2sz")
+            if key == "2sz"
+                if !antiparallel && ncodeunits(line) > 255
+                    # The general reader does not consume a continuation.
+                    push!(context.errors, "Line $line_num: 2Sz exceeds the ModPara record size")
+                elseif !exact_spin_record(line) || isnothing(tryparse(Cint, param_value; base=10))
+                    invalid_two_sz = line_num
+                end
+            end
             spin_inputs[key] = (line_num, line, param_value)
             continue
         end
@@ -85,11 +95,14 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
 
     for (key, (line_num, line, value)) in spin_inputs
         try
-            if params.grand_canonical
-                occursin(r"^\s*\S+\s+[+-]?[0-9]+\s*$", line) ||
-                    error("expected one decimal integer")
-            elseif key != "2sz"
-                # C StoreModParaInt retains the legacy cast in canonical mode.
+            if params.grand_canonical && (key != "2sz" || antiparallel)
+                if key == "2sz" && invalid_two_sz != 0
+                    push!(context.errors, "Line $invalid_two_sz: expected 2Sz followed by one C integer")
+                    continue
+                end
+                exact_spin_record(line) || error("expected one decimal integer")
+            else
+                # The legacy conversion truncates finite values toward zero.
                 number = parse(Float64, value)
                 typemin(Cint) <= number <= typemax(Cint) || error("outside C int range")
                 value = string(trunc(Cint, number))
@@ -151,6 +164,10 @@ function parse_modpara_content(content::String)::ParseResult{ModParaParameters}
         context.line_number,
     )
 end
+
+# readdef.c uses fgets with a 256-byte buffer, including newline and NUL.
+exact_spin_record(line) =
+    ncodeunits(line) <= 254 && occursin(r"^\s*\S+\s+[+-]?[0-9]+\s*$", line)
 
 """
     parse_modpara_parameter!(params::ModParaParameters, name::AbstractString, value::AbstractString, context::ParsingContext)

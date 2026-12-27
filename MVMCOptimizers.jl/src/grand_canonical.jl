@@ -6,6 +6,18 @@ include("gc_input_dump.jl")
 # sector. Keep the supplied NSPStot in the input but ignore it in sampling.
 gc_projected_spin(p) = p.nsp_gauss_leg > 1 ? p.nsp_stot : 0
 
+const GCReal = Rational{BigInt}
+const GCExact = Complex{GCReal}
+
+# Vacuum and full filling are translation invariant. Test the original
+# binary weights before spin quadrature can introduce a rounding residue.
+function gc_zero_translation_sum(weights)
+    isempty(weights) && return false
+    all(isfinite, weights) || error("Nonfinite GC translation weight")
+    length(weights) == 1 && return iszero(first(weights))
+    return iszero(sum(GCExact, weights))
+end
+
 function validate_grand_canonical(data)
     p = data.modpara
     get_all_complex_flag(data) &&
@@ -67,6 +79,7 @@ struct GrandCanonicalCache{K,B}
     slater::Vector{ComplexF64}
     anti::Bool
     triplet::Bool
+    boundary_zero::Bool
     amplitudes::Dict{K,Tuple{ComplexF64,Float64}}
     envelopes::Dict{K,Float64}
     config::LanczosElectronConfig
@@ -89,11 +102,15 @@ function GrandCanonicalCache(::Type{K}, data, state) where {K}
             F == transpose(F) &&
             error("A singlet pairing matrix has no finite-spin component")
     end
+    nt = min(abs(data.modpara.nmp_trans), length(data.para_qp_trans))
+    boundary_zero = data.modpara.grand_canonical &&
+                    gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
     return GrandCanonicalCache(
         data,
         state.slater_matrix.slater_elm,
         data.i_flg_orbital_general == 0,
         triplet,
+        boundary_zero,
         Dict{K,Tuple{ComplexF64,Float64}}(),
         Dict{K,Float64}(),
         cfg,
@@ -118,24 +135,25 @@ function gc_config!(cache, mask)
     return cfg
 end
 
+function gc_projected_zero(cache, mask, n)
+    p = cache.data.modpara
+    sites = p.nsite
+    cache.boundary_zero && n in (0, 2sites) && return true
+    cache.anti && 2count_ones(mask >> sites) != n && return true
+    spin = gc_projected_spin(p)
+    doubles = count_ones(mask & (mask >> sites))
+    path = p.nex_update_path
+    return (path in (4, 5) && doubles != 0) || (path == 6 && 2doubles != n) ||
+           n-2doubles < 2spin || (cache.triplet && isodd(n÷2-spin))
+end
+
 function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     cached = get(cache.amplitudes, mask, nothing)
     cached === nothing || return cached
     n = count_ones(mask)
+    gc_projected_zero(cache, mask, n) && return (zero(ComplexF64), 0.0)
     data = cache.data
     sites = data.modpara.nsite
-    if cache.anti && 2count_ones(mask >> sites) != n
-        return (zero(ComplexF64), 0.0)
-    end
-    spin = gc_projected_spin(data.modpara)
-    doubles = count_ones(mask & (mask >> sites))
-    path = data.modpara.nex_update_path
-    if (path in (4, 5) && doubles != 0) || (path == 6 && 2doubles != n)
-        return (zero(ComplexF64), 0.0)
-    end
-    if n-2doubles < 2spin || (cache.triplet && isodd(n÷2-spin))
-        return (zero(ComplexF64), 0.0)
-    end
     cfg = gc_config!(cache, mask)
     make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, data)
     projection = log_proj_val(cfg.ele_proj_cnt, data)
@@ -194,17 +212,33 @@ end
     return first + offset
 end
 
-function gc_start(cache::GrandCanonicalCache{K}, rng, labels) where {K}
+function gc_initial_count(cache, restart = nothing)
+    p = cache.data.modpara
+    n = 2*((p.gc_init_nelec < 0 ? p.nsite : p.gc_init_nelec) ÷ 2)
+    gc_projected_spin(p) > 0 && return n
+    if restart !== nothing
+        # A changed pair function can make the previous SR state forbidden.
+        !(cache.triplet && isodd(restart÷2)) && return restart
+        (p.gc_init_nelec < 0 || isodd(n÷2)) && (n = 0)
+        n == 0 && cache.boundary_zero && (n = 4)
+        n <= 2p.nsite || error("No GC spin sector available for restart")
+    end
+    cache.triplet && isodd(n÷2) &&
+        error("NGCInitNelec=$n is forbidden by S=0 projection of an antisymmetric pair function")
+    return n
+end
+
+function gc_start(cache::GrandCanonicalCache{K}, rng, labels, restart = nothing) where {K}
     p = cache.data.modpara
     sites = p.nsite
-    n = 2*((p.gc_init_nelec < 0 ? sites : p.gc_init_nelec) ÷ 2)
+    n = gc_initial_count(cache, restart)
     fill!(labels, -1)
     if gc_projected_spin(p) > 0
-        mask, weight = gc_spin_start(cache, rng, n)
+        mask, weight = gc_spin_start(cache, rng, n, restart)
         gc_sorted_labels!(labels, mask)
         return mask, weight
     end
-    for attempt = 1:10000
+    for attempt = 1:100
         mask = zero(K)
         for j = 0:(n-1)
             first = cache.anti && j >= n÷2 ? sites : 0
@@ -221,13 +255,26 @@ function gc_start(cache::GrandCanonicalCache{K}, rng, labels) where {K}
     error("Could not initialize a nonzero grand canonical configuration")
 end
 
-function gc_spin_start(cache::GrandCanonicalCache{K}, rng, initial) where {K}
+function gc_spin_sectors(cache, initial, restart = nothing)
     p = cache.data.modpara
     sites, s = p.nsite, p.nsp_stot
     sectors = collect(s:(sites-s))
     cache.triplet && filter!(m->iseven(m-s), sectors)
-    p.gc_init_nelec >= 0 && filter!(m->2m==initial, sectors)
-    sort!(sectors; by = m->abs(2m-initial))
+    if restart === nothing
+        p.gc_init_nelec >= 0 && filter!(m->2m==initial, sectors)
+        return sort!(sectors; by = m->abs(2m-initial))
+    end
+    # Prefer the restored count, then an explicit initial count, then
+    # progressively more distant sectors (smaller N first for ties).
+    return sort!(sectors; by = m->2m == restart ? -2 :
+                                  p.gc_init_nelec >= 0 && 2m == initial ? -1 :
+                                  abs(2m-restart))
+end
+
+function gc_spin_start(cache::GrandCanonicalCache{K}, rng, initial, restart) where {K}
+    p = cache.data.modpara
+    sites, s = p.nsite, p.nsp_stot
+    sectors = gc_spin_sectors(cache, initial, restart)
     for m in sectors, _ = 1:100
         low = max(0, 2m-sites)
         doubles = low + gc_draw(rng, m-s-low+1, true)

@@ -55,6 +55,25 @@ end
     canonical = parse_options("NSPGaussLeg 4.0\nNSPStot 1e0")
     @test canonical.success
     @test (canonical.data.nsp_gauss_leg, canonical.data.nsp_stot) == (4, 1)
+    @test parse_options("2Sz 2.0").data.two_sz == 2
+    @test parse_options("2Sz -1.0\nNGrandCanonical 1"; antiparallel=false).data.two_sz == -1
+    for width in (255, 256)
+        result = parse_options(rpad("2Sz -1", width) * "\nNGrandCanonical 1"; antiparallel=false)
+        @test result.success == (width == 255)
+    end
+    for value in ("garbage", "2147483648", "0 extra", "0" * repeat(" ", 250))
+        @test !parse_options("2Sz $value\nNGrandCanonical 1\n2Sz 0").success
+        @test parse_options("2Sz $value\n2Sz 0\nNGrandCanonical 0").success
+    end
+    @test parse_options("2Sz 2\n2Sz 0\nNGrandCanonical 1").data.two_sz == 0
+    for key in ("NSPGaussLeg", "NSPStot", "2Sz")
+        @test parse_options(rpad("$key 1", 254) * "\nNGrandCanonical 1").success
+        @test !parse_options(rpad("$key 1", 255) * "\nNGrandCanonical 1").success
+    end
+    # Unlike 2Sz, the other spin records use only the final occurrence.
+    for key in ("NSPGaussLeg", "NSPStot")
+        @test parse_options("$key bad\n$key 1\nNGrandCanonical 1").success
+    end
 end
 
 @testset "C 1.5 optimization step contract" begin

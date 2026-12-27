@@ -369,6 +369,8 @@ function read_gc_antiparallel!(data::ExpertModeData, path::String)
         seen[i+1, j+1] = true
         # A periodic file may include a fourth integer, but its sign is ignored.
         sign = length(fields) == 4 ? integer(fields[4], row) : 1
+        # PBC ignores the sign only after checking that it fits a C int.
+        typemin(Cint) <= sign <= typemax(Cint) || error("$path:$row GC orbital sign out of range")
         apbc && !(sign in (-1, 1)) && error("$path:$row expected sign +1 or -1")
         terms[row-5] = OrbitalTerm(i, j, idx, zero(ComplexF64), is_complex, apbc ? sign : 1)
     end

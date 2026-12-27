@@ -48,7 +48,12 @@ NBodyG including spin flips with general orbitals, complex NBodyInterAll without
 OutputDir, single-sample restart triplets and the Power-Lanczos support test.
 Second-step Power-Lanczos uses `NLanczosMode=1` and `NLanczosStep=2` on
 supported electron or pure spin models. Grand-canonical measurements and direct SR
-optimization support complex general and antiparallel pairing. BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
+optimization support complex general and antiparallel pairing.
+If the input translation weights sum to exactly zero, the grand-canonical
+projection excludes vacuum and full filling. With spin projection and an
+antisymmetric pair matrix, the electron count must satisfy `N/2-S` even.
+This also applies to the initial state of stabilized Power-Lanczos.
+BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
 Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator. For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
 `MVMC_150_BIN` pointing to the external 1.5.0 executable.
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
