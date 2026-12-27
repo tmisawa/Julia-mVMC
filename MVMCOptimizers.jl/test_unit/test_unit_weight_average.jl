@@ -1,6 +1,25 @@
 using Test
 using MVMCOptimizers
 
+@testset "unit/weight_average: complex SR uses only active columns" begin
+    M = MVMCOptimizers
+    for nsrcg in (false, true)
+        state = M.VMCOptimizationState(2, 1, 0, 3, 1, 1, true, false)
+        state.energy.wc = 4
+        sr = state.sr_opt
+        n = 2 * sr.sr_opt_size
+        active = nsrcg ? 2n : n*n
+        fill!(sr.sr_opt_oo, 4 + 8im)
+        fill!(sr.sr_opt_ho, -8 + 4im)
+        fill!(sr.sr_opt_o, 12)
+        M.weight_average_sr_opt!(state; nsrcg)
+        @test all(==(1 + 2im), sr.sr_opt_oo[1:active])
+        @test all(==(4 + 8im), sr.sr_opt_oo[active+1:end])
+        @test all(==(-2 + 1im), sr.sr_opt_ho)
+        @test all(==(12), sr.sr_opt_o)
+    end
+end
+
 @testset "unit/weight_average: real SR active range and MPI size1 skip" begin
     state = MVMCOptimizers.VMCOptimizationState(2, 1, 0, 3, 1, 1, false, false)
     sr = state.sr_opt

@@ -308,7 +308,8 @@ function vmc_para_opt!(
                 nsrcg = data.modpara.nsrcg != 0,
             )
         else
-            weight_average_sr_opt!(ctx, state, weightavg_diag_timer)
+            weight_average_sr_opt!(ctx, state, weightavg_diag_timer;
+                                   nsrcg = data.modpara.nsrcg != 0)
         end
         sr_dump && dump_gc_sr(ctx, step, state.sr_opt, n_proj, data.modpara.nstore_o)
         ctimer_stop!(timer, 25)

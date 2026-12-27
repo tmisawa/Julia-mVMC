@@ -311,8 +311,8 @@ const CTIMER_DIAG_LINES = Tuple{String,Int}[
     ("WeightAverage diagnostic   [960] ", 960),
     ("  WE allreduce             [961] ", 961),
     ("  WE normalize             [962] ", 962),
-    ("  SR OO allreduce          [963] ", 963),
-    ("  SR HO allreduce          [964] ", 964),
+    ("  SR OO + HO allreduce     [963] ", 963),
+    ("  SR HO pack/unpack        [964] ", 964),
     ("  SR normalize             [965] ", 965),
     ("  ReduceCounter            [966] ", 966),
 ]

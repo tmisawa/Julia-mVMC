@@ -74,126 +74,84 @@ function weight_average_we!(
     return
 end
 
-"""
-    weight_average_sr_opt!(state::VMCOptimizationState)
+# C places HO directly after the active OO entries. MPI can change its
+# reduction order with the message length, even if every local sum is equal.
+# SROptData reserves two extra columns in OO. Exchange one with HO to get
+# the same chunk boundaries without copying the whole overlap matrix.
+function _swap_sr_ho!(oo, offset, ho)
+    for i in eachindex(ho)
+        oo[offset+i], ho[i] = ho[i], oo[offset+i]
+    end
+    return nothing
+end
 
-Calculate weighted average of SR optimization data (complex version).
-Equivalent to C's `WeightAverageSROpt()`.
-
-Normalizes SROptOO and SROptHO by Wc.
-Note: C implementation explicitly excludes SROptO from normalization.
-"""
-function weight_average_sr_opt!(state::VMCOptimizationState)
-    if abs(state.energy.wc) < 1e-15
-        @warn "Weight Wc is too small: $(state.energy.wc)"
+function _weight_average_sr!(ctx, state, diag_timer; all_complex, nsrcg)
+    wc = state.energy.wc
+    if abs(wc) < 1e-15
+        is_output_rank(ctx) && @warn "Weight Wc is too small: $wc"
         return
     end
-
-    inv_w = inverse_sample_weight(state.energy.wc)
-
-    # Normalize SROptOO and SROptHO (not SROptO - per C implementation)
-    state.sr_opt.sr_opt_oo .*= inv_w
-    state.sr_opt.sr_opt_ho .*= inv_w
+    sr = state.sr_opt
+    oo = all_complex ? sr.sr_opt_oo : sr.sr_opt_oo_real
+    ho = all_complex ? sr.sr_opt_ho : sr.sr_opt_ho_real
+    n = active_sr_opt_oo_length(sr; all_complex, nsrcg)
+    if ctx.is_mpi && ctx.size0 > 1
+        ctimer_start!(diag_timer, 964)
+        _swap_sr_ho!(oo, n, ho)
+        ctimer_stop!(diag_timer, 964)
+        ctimer_start!(diag_timer, 963)
+        try
+            allreduce_sum!(ctx, @view(oo[1:(n + length(ho))]); which = :comm0)
+        finally
+            ctimer_stop!(diag_timer, 963)
+            ctimer_start!(diag_timer, 964)
+            _swap_sr_ho!(oo, n, ho)
+            ctimer_stop!(diag_timer, 964)
+        end
+    end
+    ctimer_start!(diag_timer, 965)
+    inv_w = real(inverse_sample_weight(wc))
+    @views oo[1:n] .*= inv_w
+    ho .*= inv_w
+    ctimer_stop!(diag_timer, 965)
+    return nothing
 end
 
 """
-    weight_average_sr_opt!(ctx, state)
+    weight_average_sr_opt!([ctx,] state[, diag_timer]; nsrcg = false)
 
-C `WeightAverageSROpt(comm_parent)`: `SROptOO` / `SROptHO` の rank-local sum を
-comm0 allreduce し、`WeightAverageWE` 後の global `Wc` で全 rank が正規化する。
+Normalize the active complex OO and HO sums by the global weight. With MPI,
+reduce them together on comm0 as in C `WeightAverageSROpt`. SR-CG uses only
+two columns of OO. Leave the remaining workspace and SROptO unchanged.
 """
+weight_average_sr_opt!(state::VMCOptimizationState; nsrcg::Bool = false) =
+    weight_average_sr_opt!(serial_context(), state; nsrcg)
+
 function weight_average_sr_opt!(
     ctx::ParallelContext,
     state::VMCOptimizationState,
-    diag_timer::CTimer = CTIMER_DISABLED,
-)
-    ctx.is_mpi || return weight_average_sr_opt!(state)
-    if abs(state.energy.wc) < 1e-15
-        is_output_rank(ctx) && @warn "Weight Wc is too small: $(state.energy.wc)"
-        return
-    end
-    ctimer_start!(diag_timer, 963)
-    allreduce_sum!(ctx, state.sr_opt.sr_opt_oo; which = :comm0)
-    ctimer_stop!(diag_timer, 963)
-    ctimer_start!(diag_timer, 964)
-    allreduce_sum!(ctx, state.sr_opt.sr_opt_ho; which = :comm0)
-    ctimer_stop!(diag_timer, 964)
-    ctimer_start!(diag_timer, 965)
-    inv_w = inverse_sample_weight(state.energy.wc)
-    state.sr_opt.sr_opt_oo .*= inv_w
-    state.sr_opt.sr_opt_ho .*= inv_w
-    ctimer_stop!(diag_timer, 965)
-    return
-end
-
-"""
-    weight_average_sr_opt_real!(state::VMCOptimizationState)
-
-Calculate weighted average of SR optimization data (real version).
-Equivalent to C's `WeightAverageSROpt_real()`.
-
-Normalizes SROptOO_real and SROptHO_real by Wc.
-Note: C implementation explicitly excludes SROptO_real from normalization.
-"""
-@inline function active_sr_opt_oo_real_length(sr::SROptData; nsrcg::Bool = false)
-    return nsrcg ? 2 * sr.sr_opt_size : sr.sr_opt_size * sr.sr_opt_size
-end
-
-function weight_average_sr_opt_real!(state::VMCOptimizationState; nsrcg::Bool = false)
-    if abs(state.energy.wc) < 1e-15
-        @warn "Weight Wc is too small: $(state.energy.wc)"
-        return
-    end
-
-    inv_w = inverse_sample_weight(state.energy.wc)
-
-    # Normalize SROptOO_real and SROptHO_real (not SROptO_real - per C implementation)
-    oo_len = min(active_sr_opt_oo_real_length(state.sr_opt; nsrcg = nsrcg),
-                 length(state.sr_opt.sr_opt_oo_real))
-    @views state.sr_opt.sr_opt_oo_real[1:oo_len] .*= inv_w
-    state.sr_opt.sr_opt_ho_real .*= inv_w
-end
-
-"""
-    weight_average_sr_opt_real!(ctx, state)
-
-Real-valued counterpart of `WeightAverageSROpt_real(comm_parent)`.
-"""
-function weight_average_sr_opt_real!(
-    ctx::ParallelContext,
-    state::VMCOptimizationState;
+    diag_timer::CTimer = CTIMER_DISABLED;
     nsrcg::Bool = false,
 )
-    return weight_average_sr_opt_real!(ctx, state, CTIMER_DISABLED; nsrcg = nsrcg)
+    return _weight_average_sr!(ctx, state, diag_timer; all_complex = true, nsrcg)
 end
+
+"""
+    weight_average_sr_opt_real!([ctx,] state[, diag_timer]; nsrcg = false)
+
+Real-valued counterpart of `weight_average_sr_opt!`, following C
+`WeightAverageSROpt_real`.
+"""
+weight_average_sr_opt_real!(state::VMCOptimizationState; nsrcg::Bool = false) =
+    weight_average_sr_opt_real!(serial_context(), state; nsrcg)
 
 function weight_average_sr_opt_real!(
     ctx::ParallelContext,
     state::VMCOptimizationState,
-    diag_timer::CTimer;
+    diag_timer::CTimer = CTIMER_DISABLED;
     nsrcg::Bool = false,
 )
-    ctx.is_mpi || return weight_average_sr_opt_real!(state; nsrcg = nsrcg)
-    if abs(state.energy.wc) < 1e-15
-        is_output_rank(ctx) && @warn "Weight Wc is too small: $(state.energy.wc)"
-        return
-    end
-    ctx.size0 <= 1 && return weight_average_sr_opt_real!(state; nsrcg = nsrcg)
-
-    oo_len = min(active_sr_opt_oo_real_length(state.sr_opt; nsrcg = nsrcg),
-                 length(state.sr_opt.sr_opt_oo_real))
-    ctimer_start!(diag_timer, 963)
-    allreduce_sum!(ctx, @view(state.sr_opt.sr_opt_oo_real[1:oo_len]); which = :comm0)
-    ctimer_stop!(diag_timer, 963)
-    ctimer_start!(diag_timer, 964)
-    allreduce_sum!(ctx, state.sr_opt.sr_opt_ho_real; which = :comm0)
-    ctimer_stop!(diag_timer, 964)
-    ctimer_start!(diag_timer, 965)
-    inv_w = 1.0 / real(state.energy.wc)
-    @views state.sr_opt.sr_opt_oo_real[1:oo_len] .*= inv_w
-    state.sr_opt.sr_opt_ho_real .*= inv_w
-    ctimer_stop!(diag_timer, 965)
-    return
+    return _weight_average_sr!(ctx, state, diag_timer; all_complex = false, nsrcg)
 end
 
 """

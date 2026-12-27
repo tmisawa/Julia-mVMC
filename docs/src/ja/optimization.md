@@ -129,6 +129,10 @@ MPI 並列実行で利用できる設定は次のとおりです。
 - スピン保存系と一般軌道の直接法 SR では複数の OptTrans を含む射影成分も分割可能。
 - `NSplitSize = 1` の standard SR-CG (`NSRCG = 1`)。
 
+各ランクは重なり行列の使用部分（SR-CG では 2 列）とエネルギー微分の和を
+連続して配置し、C 版と同じく最大 2²⁰ 要素ずつまとめて集計します。
+MPI の実装によっては、通信する要素数が変わると加算順も変わります。
+
 Smoke gate では rank0-only output、comm0 reduction、direct-SR
 `NSplitSize/NStore` self-consistency、standard-projection self-consistency、
 `mpiexec` 下の one-step `NSRCG = 1` C-reference behavior を確認します。

@@ -400,10 +400,43 @@ function compare_projected_sr(rank)
     end
 end
 
+function check_packed_sr(rank)
+    M = MVMCOptimizers
+    ctx = M.build_parallel_context(1)
+    for complex_mode in (false, true), nsrcg in (false, true)
+        state = M.VMCOptimizationState(2, 1, 0, 102, 1, 1, complex_mode, false)
+        state.energy.wc = 4.0
+        sr = state.sr_opt
+        oo = complex_mode ? sr.sr_opt_oo : sr.sr_opt_oo_real
+        ho = complex_mode ? sr.sr_opt_ho : sr.sr_opt_ho_real
+        n = length(ho)
+        active = nsrcg ? 2n : n*n
+        # Cancellation makes the result sensitive to collective message size.
+        v = (1e16, 1.0, -1e16, 1.0)[rank+1]
+        fill!(oo, rank + 17)
+        fill!(ho, complex_mode ? complex(v, -v) : v)
+        oo[1:active] .= first(ho)
+        expected = vcat(view(oo, 1:active), ho)
+        MPI.Allreduce!(expected, +, ctx.comm0)
+        expected .*= 0.25
+        if complex_mode
+            M.weight_average_sr_opt!(ctx, state; nsrcg)
+        else
+            M.weight_average_sr_opt_real!(ctx, state; nsrcg)
+        end
+        @test oo[1:active] == expected[1:active]
+        @test ho == expected[active+1:end]
+        @test all(==(rank + 17), view(oo, active+1:length(oo)))
+    end
+end
+
 MPI.Init()
 try
     rank = MPI.Comm_rank(MPI.COMM_WORLD)
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
+    @testset "Packed OO and HO reduction" begin
+        check_packed_sr(rank)
+    end
     @testset "Sample order within a split chain" begin
         M = MVMCOptimizers
         ctx = M.build_parallel_context(4)

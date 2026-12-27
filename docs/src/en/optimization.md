@@ -135,6 +135,10 @@ Sample-parallel MPI supports:
 - multiple OptTrans sectors for spin-conserving or general orbitals;
 - standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`.
 
+Each rank reduces the active overlap matrix (two columns for SR-CG) and
+energy derivative sums together, in chunks of up to 2²⁰ entries as in C.
+MPI implementations may change the summation order with message length.
+
 Smoke gates cover rank0-only output, comm0 reductions, direct-SR
 `NSplitSize/NStore` self-consistency, standard-projection self-consistency, and
 one-step `NSRCG = 1` C-reference behavior under `mpiexec`.
