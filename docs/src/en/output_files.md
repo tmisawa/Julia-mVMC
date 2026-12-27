@@ -104,6 +104,13 @@ projection. For antiparallel pairing, the `legacy` path applies it to a
 single positive identity translation. Other translations and
 `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` select a full rebuild.
 
+The `legacy` path also updates the Pfaffian for hops, exchanges and Green
+function probes. It constructs the changed columns of the up/down block
+and its negative transpose. Only accepted moves update the inverse.
+Julia evaluates the full matrix when the update involves all electrons
+or at least 32 columns, or when the update is numerically unreliable.
+Drift and reweighting use a separate full evaluation of the sampled state.
+
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
 profiling, and counts are summed over the job. The report includes row and pair

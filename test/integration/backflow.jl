@@ -50,30 +50,35 @@ include("backflow_inputs.jl")
     end
 end
 
-@testset "BackFlow FSZ reference and pending rows" begin
+@testset "BackFlow reference and pending rows for $name" for name in ("real", "cmp", "fsz")
     M = MVMCOptimizers
     mktempdir() do dir
-        (; input, list, initial) = prepare_backflow(dir, "fsz", 1)
-        file = joinpath(input, "modpara.def")
-        write(file, replace(read(file, String), "NMPTrans -1" => "NMPTrans -2"))
-        trans = joinpath(input, "qptransidx.def")
-        write(trans, replace(read(trans, String), r"(?m)^ *1 +5 +0 +1 *$" => "1 5 0 -1"))
+        (; input, list, initial) = prepare_backflow(dir, name, 1)
+        fsz = name == "fsz"
+        if fsz
+            file = joinpath(input, "modpara.def")
+            write(file, replace(read(file, String), "NMPTrans -1" => "NMPTrans -2"))
+            trans = joinpath(input, "qptransidx.def")
+            write(trans, replace(read(trans, String), r"(?m)^ *1 +5 +0 +1 *$" => "1 5 0 -1"))
+        end
         data = MVMCExpertModeParsers.parse_expert_mode_files(list)
         M.read_opt_para_file!(data, initial)
         MVMCExpertModeParsers.init_qp_weight!(data)
         L = data.modpara.nsite
         data.modpara.nelec = L÷2
         nq = length(data.qp_weights.qp_full_weight)
-        @test nq == 2
+        @test nq == (fsz ? 2 : 1)
         function cache(path)
             slater_matrix = (; slater_elm=zeros(ComplexF64, nq*(2L)^2))
             electron_config = (; counter=zeros(Int, 6))
             state = (; slater_matrix, electron_config)
             return M.GrandCanonicalCache(UInt64, data, state; bf_path=path)
         end
-        full, rows = cache(:canonical), cache(:fsz)
+        full, rows = cache(:canonical), cache(fsz ? :fsz : :legacy)
+        @test full.backflow.updates === nothing
         u = rows.backflow.updates
-        masks = [UInt64(bits) for bits in 0:(1 << 2L)-1 if count_ones(bits) == L]
+        masks = [UInt64(bits) for bits in 0:(1 << 2L)-1 if count_ones(bits) == L &&
+                 (fsz || count_ones(bits >> L) == L÷2)]
         current = masks[57]
         accepted = rejected = direct = 0
         for (i, proposed) in enumerate(masks)
@@ -99,6 +104,12 @@ end
             end
         end
         @test min(accepted, rejected, direct) > 0
+        if !fsz
+            # Cross-spin Green probes leave the fixed-Sz subspace.
+            off_sector = UInt64((1 << L) - 1)
+            @test iszero(first(M.bf_trial!(u, rows, current, off_sector)))
+            @test u.path === :direct
+        end
     end
 end
 

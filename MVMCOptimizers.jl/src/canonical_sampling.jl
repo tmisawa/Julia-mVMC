@@ -78,6 +78,13 @@ function canonical_log_amplitude(cache, mask)
     return log(magnitude) + projection
 end
 
+canonical_trial_log!(::Nothing, cache, mask, proposed) = canonical_log_amplitude(cache, proposed)
+
+function canonical_trial_log!(updates, cache, mask, proposed)
+    psi, proj = bf_trial!(updates, cache, mask, proposed)
+    return log(abs(psi)) + proj
+end
+
 function canonical_sample!(
     cache::GrandCanonicalCache{K},
     rng,
@@ -148,12 +155,7 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
-                if updates === nothing
-                    lognew = canonical_log_amplitude(cache, proposed)
-                else
-                    psi, proj = bf_trial!(updates, cache, mask, proposed)
-                    lognew = log(abs(psi)) + proj
-                end
+                lognew = canonical_trial_log!(updates, cache, mask, proposed)
                 if log(rng_real2(rng)) < 2*(lognew-logold)
                     updates === nothing || bf_accept!(updates, cache, proposed)
                     counter[flip ? 6 : 2] += 1
@@ -190,10 +192,11 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
-            lognew = canonical_log_amplitude(cache, proposed)
+            lognew = canonical_trial_log!(updates, cache, mask, proposed)
             accepted = log(rng_real2(rng)) < 2*(lognew-logold)
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
+                updates === nothing || bf_accept!(updates, cache, proposed)
                 counter[hop ? 2 : 4] += 1
                 update_ele_config!(a, i, j, s, idx, cfg, num, L, m)
                 if pair
@@ -208,7 +211,8 @@ function canonical_sample!(
         sequence===nothing || push!(sequence, mask)
         weight=1.0
         if p.reweight==1 || drift !== nothing
-            # The histogram sampler already uses full Fock amplitudes.
+            # Re-evaluate the full amplitude for the drift and reweighting
+            # even when the accepted proposal used a low-rank update.
             psi, x=gc_amplitude!(cache,mask)
             logip = log(abs(psi))
             if drift !== nothing

@@ -92,7 +92,7 @@ function vmc_para_opt!(
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
     validate_supported_para_opt_data(data)
     bf_path = init_backflow_path(data, ctx)
-    kfull = bf_path === :fsz ? bf_fsz_kfull(ctx) : 1
+    kfull = bf_path === :fsz ? bf_fsz_kfull(ctx) : 32
 
     # C-compatible section timer. `nothing` -> disabled singleton (no-op
     # start/stop). When run_para_opt_from_namelist enables it, a concretely

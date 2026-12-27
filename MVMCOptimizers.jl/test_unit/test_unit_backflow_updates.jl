@@ -3,7 +3,7 @@ using Random
 using LinearAlgebra
 using MVMCOptimizers
 
-@testset "BackFlow FSZ skew updates" begin
+@testset "BackFlow skew updates" begin
     M = MVMCOptimizers
     for (raw, expected) in ((nothing, 32), ("", 32), ("0", 32), (" -2", 32),
                             ("1", 1), (" +004a", 4), ("33", 32), ("1"^64, 32))
@@ -32,7 +32,7 @@ using MVMCOptimizers
     rng = MersenneTwister(1701)
     for n in (2, 4, 8, 16, 32), k in 1:n-1
         # Exercise noncontiguous changes and a separate commit permutation.
-        u = M.BFFSZUpdates(UInt64, n, 2, n, 32)
+        u = M.BFUpdates(UInt64, n, 2, n, 32)
         append!(u.affected, randperm(rng, n)[1:k])
         u.order .= randperm(rng, n)
         for q in eachindex(u.pf)

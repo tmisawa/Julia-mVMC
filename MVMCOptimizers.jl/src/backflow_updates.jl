@@ -1,7 +1,7 @@
-# Fixed-number BackFlow with general orbitals. Keep the accepted state in
+# Fixed-number BackFlow with general or antiparallel orbitals. Keep the accepted state in
 # sorted Fock order. Neither rejected probes nor a materialized Slater table
 # (which may belong to a different configuration) modify the reference.
-mutable struct BFFSZUpdates{K}
+mutable struct BFUpdates{K}
     anchor::Union{Nothing,K}
     regular::Bool
     path::Symbol
@@ -26,9 +26,9 @@ mutable struct BFFSZUpdates{K}
     work::Matrix{ComplexF64}
 end
 
-function BFFSZUpdates(::Type{K}, n, nq, L, kfull) where {K}
+function BFUpdates(::Type{K}, n, nq, L, kfull) where {K}
     k = min(n-1, kfull-1)
-    return BFFSZUpdates{K}(
+    return BFUpdates{K}(
         nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
@@ -135,20 +135,39 @@ function bf_pf_ratio!(u, q)
     return ratio
 end
 
+@inline function bf_trial_entry(basis, L, a, b, q, anti)
+    if anti
+        # Only the up/down block is supplied. The lower block is its
+        # negative transpose, including for complex orbital parameters.
+        if a < L
+            return b < L ? 0.0im : bf_pair(basis, L, a, b, q)
+        end
+        return b < L ? -bf_pair(basis, L, b, a, q) : 0.0im
+    end
+    return a == b ? 0.0im : bf_pair(basis, L, a, b, q) - bf_pair(basis, L, b, a, q)
+end
+
 # Generate only the selected columns. The channel cache tracks changes
 # separately, so a later full evaluation includes all pending rows.
 function bf_trial_columns!(u, cache, L)
     basis = cache.backflow
     ctimer_start!(basis.timer, 91)
-    bf_prepare_rows!(basis, cache.config.ele_num, L, length(u.pf), false; materialize=false)
+    # The ordering permutation is complete. Reuse the position map to
+    # look up the selected column of an endpoint, or zero if unchanged.
+    fill!(u.positions, 0)
+    for (j, r) in enumerate(u.affected)
+        u.positions[u.trial[r]+1] = j
+    end
+    bf_prepare_rows!(basis, cache.config.ele_num, L, length(u.pf), cache.anti; columns=u.positions)
     ctimer_stop!(basis.timer, 91)
     ctimer_start!(basis.timer, 92)
     for q in eachindex(u.pf), (j, r) in enumerate(u.affected)
         a = u.trial[r]
         for i in eachindex(u.trial)
             b = u.trial[i]
-            u.columns[i,j,q] = a == b ? 0.0im :
-                bf_pair(basis, L, a, b, q) - bf_pair(basis, L, b, a, q)
+            prior = u.positions[b+1]
+            u.columns[i,j,q] = 0 < prior < j ? -u.columns[r,prior,q] :
+                bf_trial_entry(basis, L, a, b, q, cache.anti)
         end
     end
     ctimer_stop!(basis.timer, 92)
@@ -207,7 +226,7 @@ function bf_trial!(u, cache, current, proposed)
     L = cache.data.modpara.nsite
     value = bf_low_rank!(u, cache, current, proposed, L)
     profile = cache.backflow.timer.profile
-    if profile !== nothing
+    if profile !== nothing && !cache.anti
         stats = profile.sampling ? profile.sample : profile.green
         bf_profile_fsz!(stats, cache.backflow, current, proposed, L)
         id = u.path === :optimized ? 1 : u.path === :direct ? 2 : 3
@@ -261,7 +280,7 @@ function bf_accept!(u, cache, proposed)
         u.anchor = proposed
     end
     ctimer_stop!(timer, 63)
-    timer.profile === nothing || (timer.profile.paths[id] += 1)
+    timer.profile === nothing || cache.anti || (timer.profile.paths[id] += 1)
     u.path = :none
     return nothing
 end
