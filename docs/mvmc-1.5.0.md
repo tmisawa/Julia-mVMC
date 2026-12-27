@@ -145,7 +145,9 @@ W 方向の境界条件は `phase0`、L 方向は `phase1` で指定する。
 
 ### Wannier90
 
-RESPACK の出力から `tool/respack2wan90.jl` で変換したファイルを使う。
+RESPACK の出力は `tool/respack2wan90.jl` で変換できる。
+Wannier90 の出力から格子だけを作る場合は
+`julia tool/wout2geom.jl seed.wout zvo_geom.dat` を実行し、行列は別に用意する。
 [2 軌道の Hubbard 模型](../test/integration/reference/mvmc150/standard/wannier90)
 のように `lattice = Wannier90` と指定し、`stan.in` と同じディレクトリに
 `zvo_geom.dat`（格子と軌道中心）、`zvo_hr.dat`（ホッピング）、
@@ -253,6 +255,10 @@ Julia 版は追加ビルドなしで利用できる。
 - RESPACK から Wannier90 への変換は、RESPACK の出力ルートで
   `julia /path/to/Julia-mVMC/tool/respack2wan90.jl [seedname]` を実行する。
   既定のファイル接頭辞は `zvo`。最終行の後に空行がなくても末尾の行列を読み取る。
+- `tool/wout2geom.jl` は `.wout` の `Final State` から軌道中心を読み、
+  逆格子ベクトルで分率座標に変換する。出力先を省くと標準出力に書く。
+  既定では mVMC 1.5.0 が読む座標 3 列を出力する。上流の `wout2geom.sh` と
+  同じ番号列を付けるには入力ファイル名の前に `--indexed` を指定する。
 
 ## greenr2k での後処理
 
@@ -266,6 +272,9 @@ Julia の物理量測定で別のディレクトリに出力した場合は `out
 一体相関には境界位相を掛け、電荷中性の密度・スピン構造因子には掛けない。
 複数サンプルの場合、平均と実部・虚部別の標準誤差を `zvo_corr.dat` に書く。
 `kpath.gp` は namelist と同じディレクトリに生成する。
+上流の Fortran 版と同様に、格子情報や Green 関数のデータでは
+`D` 指数、値の繰り返し（`3*0` など）、カンマ区切り、空行、行をまたぐ
+入力に対応する。空白を含む k 点の名前は引用符で囲む。
 この境界位相の処理と、占有数から期待値を測定する `Twist` 演算子は独立している。
 
 ## 使い方

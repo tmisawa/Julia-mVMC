@@ -112,6 +112,15 @@ to leave out those terms. Spin superexchange requires nonzero on-site
 Coulomb integrals for both orbitals of each retained hopping.
 The additional `wan2site.dat` maps zero-based sites to cells and orbitals.
 
+To extract the geometry from [Wannier90 output](https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/files/),
+run `julia tool/wout2geom.jl seed.wout zvo_geom.dat` from the repository root.
+Omit the output path to print the geometry. The converter keeps the lattice
+units in the input and uses the reciprocal vectors to express the final
+centres in fractional coordinates, including translations outside the unit
+cell. Supply the hopping and interaction files separately. The optional
+`--indexed` flag before the input adds the zero-based column from the
+legacy shell script. Omit that flag for the three-column mVMC 1.5.0 reader.
+
 Set `lambda` to scale both interactions or override it separately with
 `lambda_U` and `lambda_J`. The magnitude thresholds `cutoff_t`, `cutoff_u`
 and `cutoff_j` default to `1e-8`. Distance cutoffs `cutoff_length_t`,

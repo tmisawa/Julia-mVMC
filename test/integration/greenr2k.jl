@@ -72,3 +72,94 @@ using MVMCOptimizers
         @test_throws ErrorException greenr2k(list, geometry)
     end
 end
+
+@testset "greenr2k list-directed records and multi-orbital batches" begin
+    G = MVMCOptimizers.GreenR2K
+    @test G.read_fields(IOBuffer("1000000*1\n"), 2) == ["1", "1"]
+    @test G.read_fields(IOBuffer("'K'' point' 2*0\n1\n"), 4) == ["'K'' point'", "0", "0", "1"]
+    for text in ("0*1", "3*", "1,2/", "1\n2", "'unfinished 0 1")
+        @test_throws ErrorException G.read_fields(IOBuffer(text), 3)
+    end
+    @test_throws ArgumentError G.real_field("1-2-3")
+    cases = (
+        (0, [".dat"], [".dat"]),
+        (1, ["_set$(i)step$k.dat" for k in (0,2) for i in 0:1], ["_step0.dat", "_step2.dat"]),
+        (2, ["_eigen0.dat", "_eigen1.dat"], ["_eigen0.dat", "_eigen1.dat"]),
+        (3, ["_eigen0.dat", "_eigen1.dat"], ["_eigen0.dat", "_eigen1.dat"]),
+        (4, ["_007.dat", "_008.dat"], [".dat"]),
+    )
+    for (mode, samples, outputs) in cases
+        mktempdir() do dir
+            out = mkpath(joinpath(dir, "output"))
+            list, geom = joinpath(dir, "namelist.def"), joinpath(dir, "geometry.dat")
+            write(list, "ModPara p.def\nOneBodyG one.def\nTwoBodyG two.def\nCalcMod m.def\n")
+            count_key = mode == 4 ? "NumAve" : "NDataQtySmp"
+            write(joinpath(dir, "p.def"),
+                  "CDataFileHead zvo\nNsite, 2\nNDataIdxStart 7/\n$count_key 2\n",
+                  "Lanczos_max 1*3\nExpecInterval\n2\n'exct' 2\n")
+            write(joinpath(dir, "m.def"), "CalcType,\n$mode\n")
+            write(joinpath(out, "CHECK_Memory.dat"), "MAX DIMENSION idim_max=2\n")
+            write(geom, """
+                1.0D+00, 2*0
+                0, 1, 0
+                0 0
+                1
+                3*0
+
+                1, 0, 0
+                0, 1, 0
+                0, 0, 1
+                3*0, 0
+                3*0, 1
+                2 1
+                "K point" 3*0.0
+                1X* 5.0-001 2*0
+                2, 1, 1/
+                """)
+            one = [(i,s,j,s) for i in 0:1 for j in 0:1 for s in 0:1]
+            two = [(i,s,i,s,j,t,j,t) for (i,s,j,_) in one for t in 0:1]
+            for (i,s,j,_) in one
+                push!(two, mode == 4 ? (i,s,j,s,j,1-s,i,1-s) : (i,s,i,1-s,j,1-s,j,s))
+            end
+            for (table, file, suffix) in ((one,"one","cisajs"), (unique(two),"two","cisajscktalt"))
+                rows = [join(t, ",") for t in table]
+                write(joinpath(dir, "$file.def"), "*****\nNCis, $(length(rows))\n===\n===\n===\n",
+                      join(rows, " unused\n\n"), "\n")
+                for (i, tail) in enumerate(samples)
+                    open(joinpath(out, "zvo_$(suffix)$tail"), "w") do io
+                        for (j, row) in enumerate(rows)
+                            println(io, row, ",\n", i*j, "d-2, 0.0\n")
+                        end
+                    end
+                end
+            end
+            paths = greenr2k(list, geom)
+            @test paths == [joinpath(out, "zvo_corr$name") for name in outputs]
+            @test occursin("'K point'", readline(joinpath(dir, "kpath.gp")))
+            @test occursin("'1X*'", readline(joinpath(dir, "kpath.gp")))
+            data(path) = [parse.(Float64, split(line)) for line in eachline(path)
+                          if !startswith(strip(line), "#") && !isempty(strip(line))]
+            actual = data.(paths)
+            for rows in actual
+                @test length(rows) == 2
+                @test last(rows)[1] ≈ 0.5
+                @test length(first(rows)) == (mode in (1,4) ? 97 : 49)
+            end
+            @test first(first(actual))[2] ≈ (mode in (1,4) ? 0.015 : 0.01)
+            grids = [joinpath(out, "zvo_corr$tail.frmsf") for tail in samples]
+            native = data.(grids)
+            @test all(rows -> rows[3] == [2] && length(rows) == 14, native)
+            if haskey(ENV, "MVMC_GREENR2K_BIN")
+                bin = abspath(ENV["MVMC_GREENR2K_BIN"])
+                run(pipeline(Cmd(`$bin namelist.def geometry.dat`; dir=dir), stdout=devnull))
+                for (rows, file) in zip([actual; native], [paths; grids])
+                    expected = data(file)
+                    @test length(rows) == length(expected)
+                    for (x, y) in zip(rows, expected)
+                        @test x ≈ y atol=1e-6 rtol=5.1e-5
+                    end
+                end
+            end
+        end
+    end
+end

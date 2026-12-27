@@ -95,8 +95,14 @@ Julia 版で個別に計測しない区間には 0 を出力します。
 
 ## greenr2k による後処理
 
-`greenr2k` は入力／出力 directory に `zvo_corr.dat` と FermiSurfer 用の
-`*.frmsf` file を書きます。namelist と同じ directory に `kpath.gp` も書きます。
+`greenr2k` は入出力ディレクトリに `zvo_corr.dat` と FermiSurfer 用の
+`*.frmsf` を書きます。namelist と同じディレクトリに `kpath.gp` も書きます。
+格子情報、演算子の添字、測定値ではカンマと空白のどちらも区切りに使えます。
+空行は読み飛ばし、必要な数の値がそろうまで次の行から読み取ります。
+例えば `1.0D+00, 2*0` はベクトル `1 0 0` を表します。
+空白を含む経路上の点の名前は `"K point" 0.5 0 0` のように引用符で囲みます。
+このツールでは `ModPara` と `CalcMod` の数値設定も複数行に分けられます。
+標本数には `NumAve` と `NDataQtySmp` のうち最後に指定した値を使います。
 
 ## MPI での rank0 output
 
