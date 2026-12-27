@@ -8,8 +8,12 @@ function merge_terms(terms::Vector{Pair{K,V}}; symmetric=false) where {K,V}
         if symmetric && haskey(sums, reverse(key))
             key = reverse(key)
         end
-        haskey(sums, key) || push!(order, key)
-        sums[key] = get(sums, key, zero(V)) + value
+        if haskey(sums, key)
+            sums[key] += value
+        else
+            push!(order, key)
+            sums[key] = value
+        end
         isfinite(sums[key]) || throw(ArgumentError("Nonfinite coefficient at $key"))
     end
     return [key => sums[key] for key in order if abs(sums[key]) > 1e-6]
@@ -47,8 +51,22 @@ function lattice_terms(p; check_hamiltonian=true)
             value = mu + (spin == 0 ? c.field : -c.field) / 2
             abs(value) >= 1e-12 && push!(hops, (i, spin, i, spin) => value)
         end
-        if abs(c.transverse) >= 1e-12
-            push!(hops, (i,1,i,0) => c.transverse, (i,0,i,1) => conj(c.transverse))
+        if i < p.nlocal
+            # StdFace_MagField combines both axes before calling StdFace_trans.
+            if abs(c.transverse) >= 1e-12
+                push!(hops, (i,1,i,0) => c.transverse, (i,0,i,1) => conj(c.transverse))
+            end
+        else
+            # StdFace_HubbardLocal emits the two axes separately. Each must
+            # pass the transfer cutoff before the duplicate rows are summed.
+            x, y = reim(c.transverse)
+            if abs(x) >= 1e-12
+                push!(hops, (i,1,i,0) => x, (i,0,i,1) => x)
+            end
+            if abs(y) >= 1e-12
+                field_y = im * y
+                push!(hops, (i,1,i,0) => field_y, (i,0,i,1) => -field_y)
+            end
         end
     end
     basis = p.grid.basis

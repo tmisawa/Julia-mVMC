@@ -189,7 +189,13 @@ The alternative `OrbitalGeneral` file groups parallel parameters by spin.
 The active `Orbital` and `OrbitalParallel` pair interleaves them.
 
 To model spin flips, use a GC model or `2Sz = -1`. The transverse fields
-`Gamma` and `Gamma_y` couple to the x and y spin components. For the spin
+`Gamma` and `Gamma_y` couple to the x and y spin components. For itinerant
+electrons, StdFace drops each component whose half-field magnitude is below
+`1e-12` before combining the two transfer entries. For localized spins it
+applies that cutoff to the combined complex entry. This distinction also
+applies to the two sets of sites in a Kondo lattice.
+
+For the spin
 exchange or on-site Kondo interaction, specify the diagonal components
 `Jx`, `Jy`, `Jz` and any of `Jxy`, `Jyx`, `Jxz`, `Jzx`, `Jyz`, `Jzy`.
 Unspecified components are zero. For a direction-dependent bond, put the

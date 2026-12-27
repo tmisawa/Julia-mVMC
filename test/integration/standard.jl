@@ -953,3 +953,34 @@ end
         end
     end
 end
+
+@testset "Standard transverse fields on itinerant and local spins" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        for model in ("HubbardGC", "KondoGC", "SpinGC")
+            spec = "model=$model\nlattice=Chain\nL=4\nOutputMode=none\nGamma=0.25\n"
+            model == "SpinGC" || (spec *= "Ncond=4\n")
+            for y in (1e-12, -2e-12, 3e-12)
+                write(input, spec, "ComplexType=1\nGamma_y=$y\n")
+                out = mktempdir(dir)
+                data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+                compare_standard_files(input, out)
+                @test !isempty(data.transfer_terms)
+                for t in data.transfer_terms
+                    local_spin = model == "SpinGC" || (model == "KondoGC" && t.site1 < 4)
+                    value = local_spin || abs(y) >= 2e-12 ? y/2 : 0.0
+                    @test real(t.value) == 0.125
+                    @test abs(imag(t.value)) ≈ abs(value) rtol=1e-14
+                end
+            end
+            out = mktempdir(dir)
+            write(input, spec, "ComplexType=0\nGamma_y=1e-12\n")
+            if model == "HubbardGC"
+                generate_standard_inputs(input; output_dir=out)
+                compare_standard_files(input, out)
+                write(input, spec, "ComplexType=0\nGamma_y=2e-12\n")
+            end
+            @test_throws "Complex interactions" generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end
