@@ -24,6 +24,8 @@
 | ガイド付きサンプリング | 実数・スピン保存・RBM なしの第1ステップのエネルギー測定で `DLanczosGuideEps > 0` を指定。サンプルごとに元の重みへ補正し `zvo_nzguide_001.dat` などに統計を出力 |
 | 射影成分の自動再計算 | 実数・スピン保存・RBM なしの第1ステップのエネルギー測定で `NExUpdatePath=1`、`NSplitSize=1`、ガイドなしのときに有効。受理後に必要な射影成分を再計算する |
 | BackFlow | 符号付き近接結合、全行指定と `BFCompact 1`、運動量射影、実数・複素数・一般軌道の物理量測定、直接法 SR、第1ステップの Power-Lanczos。一般軌道の最適化では変分パラメータを少なくとも 1 つ最適化対象にする。物理量測定では全固定も可能 |
+| ブロック更新 | 通常の粒子数固定サンプリングで `VMC_BLOCK_UPDATE_SIZE` を指定すると、C の `PFAFFIAN_BLOCKED` に対応する逆行列の遅延更新を使う。[適用範囲とブロック幅](src/ja/optimization.md) |
+| 検査と再現 | グランドカノニカルの[移動別統計と Lanczos の記録](src/ja/compatibility.md)、BackFlow の[配置の保存・再生、重み、微分と更新失敗の検査](src/ja/output_files.md)、[第2ステップの状態検査](src/ja/physics_calc.md) |
 | Power-Lanczos の安定化推定 | 電子数固定の電子系と純スピン系で第1・第2ステップ。別演算子 `LsTrans` と `LsInterAll` は実数・電子数固定の第1ステップで使用可能 |
 | 実数 RBM | ホッピングと交換の受理判定に RBM 因子を反映。一般軌道では全 RBM、実数 RBM では Lanczos と更新経路 2 を拒否。10 サイトの GeneralRBM でエネルギー、Green 関数、SR 3 ステップと再開ファイルを比較 |
 | 再重み付け | 粒子数固定およびグランドカノニカルの通常計算で `reweight 1` に対応。実数・複素数ともに各配置の保存時に対数重みを記録する。[2 電子のサイト 0 二重占有と再重み付けのテスト](../test/integration/sample_weights.jl)。グランドカノニカルの Lanczos、一般軌道の BackFlow、ガイド、安定化推定、第2ステップとの併用は対象外 |
@@ -476,6 +478,37 @@ run_mvmc_150("standard/stan.in", standard=true)
 上流のビルドオプションと機能の組み合わせに関する制約が適用される。
 
 ## 検証
+
+### 上流の Standard モード全 7 例
+
+[比較スクリプト](../benchmark/compare_standard_150.jl) は、上流の
+`samples/Standard` の各入力を一時ディレクトリに複製し、C と Julia で
+それぞれ入力の生成から最適化まで実行する。上流のチェックアウトに
+シリアル版 `build/src/mVMC/vmc.out` を用意し、Julia のリポジトリで実行する。
+
+```sh
+julia -t1 --project=. benchmark/compare_standard_150.jl /path/to/mVMC Hubbard/square
+julia -t1 --project=. benchmark/compare_standard_150.jl /path/to/mVMC
+```
+
+最初のコマンドは正方格子の Hubbard 模型だけを実行する。例の指定を省略すると
+以下のすべてを比較する。実行ファイルの場所は `MVMC_150_BIN` で変更できる。
+
+| 模型 | SR ステップ数 |
+|---|---:|
+| Hubbard 正方格子、三角格子 | 各 500 |
+| 近藤鎖 | 300 |
+| Heisenberg 鎖、正方格子 | 300、200 |
+| かごめ格子 | 600 |
+| Kitaev | 1,000 |
+
+Linux x86-64、Julia 1.13.5、C 1.5.0 のシリアル版で、既定の更新方法を使い、
+BLAS と OpenMP を各 1 スレッドにした。合計 3,400 ステップの `zvo_out`、
+`zvo_var`、`zvo_SRinfo` と各例の `zqp_opt.dat` について、読み取った数値が
+すべて一致した。数値ライブラリや並列度によって丸めとサンプル列は変わり得る。
+検証時には最初に差が出た行を確認する。
+
+### 個別機能と参照値
 
 `julia -t1 --project=. test/integration/runtests.jl` で
 [1.5.0 の参照値](../test/integration/reference/mvmc150/README.md) と比較する。

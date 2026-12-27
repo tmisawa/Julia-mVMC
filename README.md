@@ -6,6 +6,12 @@ Julia port of the [mVMC](https://github.com/issp-center-dev/mVMC) (many-variable
 
 [Partial C mVMC 1.5.0 support](docs/mvmc-1.5.0.md) includes native CPU grand-canonical measurements and optimization, N-body operators, weighted spin updates and second-step Power-Lanczos. See the [CPU and MPI comparisons with C and Rust](benchmark/results/mvmc150.md).
 
+The [full Standard comparison](benchmark/README.md#complete-standard-examples-from-c-mvmc-150)
+runs the seven upstream Hubbard, Kondo and spin examples through 3,400 SR steps.
+It checks energy, parameters, SR diagnostics and the final restart file.
+The [compatibility notes](docs/src/en/compatibility.md) describe restrictions
+on combining features and the available diagnostics.
+
 | Component | Status | Notes |
 |-----------|--------|-------|
 | VMCParaOpt (parameter optimization) | ✅ Verified | Strict first-10-step C-reference checks, C ctest-equivalent gates for supported standard fixtures, and `NSRCG = 1` first-step tolerance gates for serial and `mpiexec -n 2`; see `test/integration/` and `test/mpi/`. |
