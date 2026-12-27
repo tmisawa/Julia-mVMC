@@ -400,6 +400,35 @@ function compare_projected_sr(rank)
     end
 end
 
+function check_nbody_oracle(rank)
+    mktempdir() do dir
+        (; input, list, initial, mode) = prepare_backflow(dir, "fsz", 1)
+        open(io -> println(io, "NBodyG ng.def"), list, "a")
+        write(joinpath(input, "ng.def"), "=====\nNNBodyG 1\n=====\n=====\n=====\n1 0 0 0 0\n")
+        params = joinpath(input, "modpara.def")
+        text = replace(read(params, String), r"NSplitSize +1" => "NSplitSize 2")
+        base = joinpath(dir, "oracle")
+        solve() = run_phys_cal_from_namelist(list; mode, opt_para=initial,
+                                             output_dir=joinpath(dir, "phys"))
+        for count in (1, 5)
+            write(params, replace(text, "NVMCSample 256" => "NVMCSample $count"))
+            if count == 1
+                broken = rank == 1 ? joinpath(dir, "missing", "oracle") : base
+                withenv("MVMC_BF_NBODY_ORACLE_DUMP" => broken) do
+                    @test_throws (rank == 1 ? "missing" : "another rank") solve()
+                end
+            end
+            withenv("MVMC_BF_NBODY_ORACLE_DUMP" => base) do
+                @test solve().status == 0
+            end
+            @test !isfile(base)
+            records = readlines(base * ".rank" * lpad(rank, 4, '0'))
+            lo, hi = MVMCOptimizers.split_loop(count, rank % 2, 2)
+            @test [parse(Int, split(r)[2]) for r in records] == collect(lo:hi-1)
+        end
+    end
+end
+
 function check_packed_sr(rank)
     M = MVMCOptimizers
     ctx = M.build_parallel_context(1)
@@ -436,6 +465,9 @@ try
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
     @testset "Packed OO and HO reduction" begin
         check_packed_sr(rank)
+    end
+    @testset "Per-rank N-body trace and collective I/O failure" begin
+        check_nbody_oracle(rank)
     end
     @testset "Sample order within a split chain" begin
         M = MVMCOptimizers

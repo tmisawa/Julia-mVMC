@@ -2,6 +2,11 @@
 # basis and Fock signs are shared with the variable-number measurement code.
 function validate_backflow(data)
     p=data.modpara
+    if !isempty(bf_nbody_oracle_path())
+        p.vmc_calc_mode == 1 && get_all_complex_flag(data) &&
+            (!isempty(data.nbody_g) || !isempty(data.nbody_inter_all)) ||
+            throw(ArgumentError("MVMC_BF_NBODY_ORACLE_DUMP requires complex BackFlow PhysCal with NBodyG or NBodyInterAll terms"))
+    end
     !p.grand_canonical &&
     !p.stabilized_lanczos &&
     p.nsp_gauss_leg==1 &&

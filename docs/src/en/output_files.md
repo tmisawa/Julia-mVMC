@@ -211,6 +211,23 @@ fixture (four particles and `Nrange = 3`) for the diagnostic. The
 `configuration` row always describes the fixture. The
 `fixed_configuration` flag records whether it was used.
 
+## BackFlow N-body samples
+
+Set `MVMC_BF_NBODY_ORACLE_DUMP` to a file path for a complex BackFlow
+PhysCal run with at least one `NBodyG` or `NBodyInterAll` term. An empty
+value or `0` disables the trace. Each bin replaces the previous one. Under
+MPI each rank writes a separate `.rank0000`, `.rank0001`, … file, including
+an empty file for a rank without samples.
+
+Rows follow the original sample order, including repeated occupations.
+For each sample the `g` rows precede the `h` rows. Sample and term numbers
+start at zero. Each row records the original and reduced order, the
+occupations, independently rebuilt amplitudes, the measured Green function
+and the coefficient. For a blocked move, `target_valid` is zero and
+`target_occ` shows the partial occupation when the move failed. For a
+valid move, the Green function should equal the fermionic sign times
+`conj(target_psi / base_psi)`.
+
 ## Power-Lanczos diagnostics
 
 | File | Contents |

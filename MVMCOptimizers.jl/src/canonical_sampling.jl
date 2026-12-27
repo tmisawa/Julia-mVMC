@@ -299,6 +299,7 @@ function canonical_phys!(
 ) where {K}
     d=cache.data
     burn=nothing
+    oracle = cache.backflow === nothing ? "" : bf_nbody_oracle_path()
     drift = cache.backflow === nothing ? nothing : sampler_repair(d, ctx; backflow = true)
     for bin = 0:(d.modpara.n_data_qty_smp-1)
         drift === nothing || reset_repair_bin!(drift, bin)
@@ -306,9 +307,10 @@ function canonical_phys!(
         clear_phys_quantity!(state; clear_sr = false)
         # Repeated occupations can have different running amplitudes. Send
         # the weight with each sample, as for stored SR columns.
-        sequence=d.modpara.lanczos_mode>0 ? Pair{K,Float64}[] : nothing
+        sequence = d.modpara.lanczos_mode > 0 || !isempty(oracle) ? Pair{K,Float64}[] : nothing
         visits, burn = canonical_sample_chain!(cache, state, rng, ctx, bin, burn, sequence, drift)
-        if sequence === nothing
+        if d.modpara.lanczos_mode == 0
+            isempty(oracle) || bf_nbody_oracle!(cache, ctx, oracle, visits, sequence)
             visits = local_visits(visits, ctx)
         else
             if ctx.size1 > 1
