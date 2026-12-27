@@ -92,6 +92,7 @@ function vmc_para_opt!(
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
     validate_supported_para_opt_data(data)
     bf_path = init_backflow_path(data, ctx)
+    kfull = bf_path === :fsz ? bf_fsz_kfull(ctx) : 1
 
     # C-compatible section timer. `nothing` -> disabled singleton (no-op
     # start/stop). When run_para_opt_from_namelist enables it, a concretely
@@ -239,7 +240,7 @@ function vmc_para_opt!(
         # 3. VMC Sampling
         if histogram_sampling
             K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
-            cache = GrandCanonicalCache(K, data, state; bf_path, timer)
+            cache = GrandCanonicalCache(K, data, state; bf_path, timer, kfull)
             gc_burn = grand_canonical ?
                 gc_opt_step!(cache, state, rng, ctx, step, gc_burn, summary_dir) :
                 canonical_opt_step!(cache, state, rng, ctx, step, gc_burn;

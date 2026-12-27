@@ -90,7 +90,7 @@ struct GrandCanonicalCache{K,B}
 end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
-                             timer = CTIMER_DISABLED) where {K}
+                             timer = CTIMER_DISABLED, kfull = 32) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -106,6 +106,12 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     nt = min(abs(data.modpara.nmp_trans), length(data.para_qp_trans))
     boundary_zero = data.modpara.grand_canonical &&
                     gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
+    updates = bf_path === :fsz ?
+        BFFSZUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
+                     data.modpara.nsite, kfull) : nothing
+    if updates !== nothing && timer.profile !== nothing
+        timer.profile.kfull = kfull
+    end
     return GrandCanonicalCache(
         data,
         state.slater_matrix.slater_elm,
@@ -119,7 +125,7 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
         isempty(data.bf_params) ? nothing :
-            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer),
+            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates),
     )
 end
 
@@ -473,7 +479,9 @@ end
 function gc_green(cache, mask, amplitude, ops)
     next, sign=fock_apply(mask, ops)
     next == mask && return complex(sign)
-    psi, proj = gc_amplitude!(cache, next)
+    updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+    psi, proj = updates === nothing ? gc_amplitude!(cache, next) :
+                bf_trial!(updates, cache, mask, next)
     iszero(psi) && return zero(ComplexF64)
     return sign*conj(exp(proj-amplitude[2])*psi/amplitude[1])
 end

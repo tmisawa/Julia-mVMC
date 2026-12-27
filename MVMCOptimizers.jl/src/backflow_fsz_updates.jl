@@ -1,0 +1,303 @@
+# Fixed-number BackFlow with general orbitals. Keep the accepted state in
+# sorted Fock order. Neither rejected probes nor a materialized Slater table
+# (which may belong to a different configuration) modify the reference.
+mutable struct BFFSZUpdates{K}
+    anchor::Union{Nothing,K}
+    regular::Bool
+    path::Symbol
+    accepted::Int
+    kfull::Int
+    reference::Vector{Int}
+    labels::Vector{Int}
+    trial::Vector{Int}
+    positions::Vector{Int}
+    order::Vector{Int}
+    permutation::Vector{Int}
+    affected::Vector{Int}
+    pf::Vector{ComplexF64}
+    candidate::Vector{ComplexF64}
+    inverse::Array{ComplexF64,3}
+    original::Matrix{ComplexF64}
+    columns::Array{ComplexF64,3}
+    update::Array{ComplexF64,3}
+    small::Array{ComplexF64,3}
+    factor::Matrix{ComplexF64}
+    pivots::Vector{Int}
+    work::Matrix{ComplexF64}
+end
+
+function BFFSZUpdates(::Type{K}, n, nq, L, kfull) where {K}
+    k = min(n-1, kfull-1)
+    return BFFSZUpdates{K}(
+        nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
+        zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
+        zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
+        zeros(ComplexF64, n, n), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, n, 2k, nq),
+        zeros(ComplexF64, 2k, 2k, nq), zeros(ComplexF64, 2k, 2k), zeros(Int, 2k),
+        zeros(ComplexF64, n, 2k),
+    )
+end
+
+function bf_fsz_kfull(ctx)
+    raw = get(ENV, "MVMC_BF_FSZ_PF_UPDATE_KFULL", "")
+    m = match(r"^\s*\+?([0-9]+)", raw)
+    k = m === nothing ? nothing : tryparse(Int, m[1])
+    return bcast_scalar(ctx, k !== nothing && 1 <= k <= 32 ? k : 32)
+end
+
+# A generic LU inverse has a small symmetric part. Remove it before the
+# skew update, where large intermediates could amplify it. Reject skew
+# errors above the C solver's 1e-9 relative limit before projecting.
+function bf_skew!(A)
+    norm2 = 1.0
+    skew2 = 0.0
+    for j in axes(A,2)
+        skew2 = max(skew2, 4abs2(A[j,j]))
+        A[j,j] = 0
+        for i in 1:j-1
+            x, y = A[i,j], A[j,i]
+            norm2 = max(norm2, abs2(x), abs2(y))
+            skew2 = max(skew2, abs2(x+y))
+            A[i,j] = 0.5*(x-y)
+            A[j,i] = -A[i,j]
+        end
+    end
+    return isfinite(norm2) && skew2 <= 1e-18*norm2
+end
+
+function bf_anchor!(u, cache, mask, L)
+    if u.anchor != mask || u.accepted > L
+        n = length(u.labels)
+        cfg = gc_config!(cache, mask)
+        bf_slater!(cache, cfg, n, L)
+        copyto!(u.labels, 1, cfg.ele_idx, 1, n)
+        copyto!(u.reference, cfg.ele_num)
+        u.regular = true
+        for q in eachindex(u.pf)
+            u.pf[q], ok = gc_component!(cache, u.labels, n, q, u)
+            if !ok || iszero(u.pf[q]) || !bf_skew!(view(u.inverse, :, :, q))
+                u.regular = false
+                break
+            end
+        end
+        u.accepted = 0
+        u.anchor = mask
+    end
+    return u.regular
+end
+
+# Match insertions to the holes in the old list of electron labels. Return
+# the sign for restoring sorted order, preserving the permutation for commit.
+function bf_trial_order!(u, basis, cfg, L)
+    empty!(u.affected)
+    num = cfg.ele_num
+    for r in eachindex(u.labels)
+        u.positions[cfg.ele_idx[r]+1] = r
+    end
+    next = 1
+    for r in eachindex(u.labels)
+        a = u.labels[r]
+        if iszero(num[a+1])
+            while !iszero(u.reference[cfg.ele_idx[next]+1])
+                next += 1
+            end
+            a = cfg.ele_idx[next]
+            next += 1
+            push!(u.affected, r)
+        else
+            s, i = divrem(a, L)
+            if bf_endpoint_changed(basis, u.reference, num, i+1, s, L)
+                push!(u.affected, r)
+            end
+        end
+        u.trial[r] = a
+        u.order[r] = u.positions[a+1]
+    end
+    p = copyto!(u.permutation, u.order)
+    parity = 1
+    for i in eachindex(p)
+        while p[i] != i
+            j = p[i]
+            p[i], p[j] = p[j], j
+            parity = -parity
+        end
+    end
+    return parity
+end
+
+# A = -S, B = inv(A), E selects the k changed columns, V = A_new E.
+# The skew matrix determinant lemma reduces the ratio of Pfaffians to
+# (-1)^(k(k+1)/2) Pf(M) where
+#     M = [ VᵀBV + EᵀV    -(EᵀBV)ᵀ ]
+#         [ EᵀBV             EᵀBE  ] .
+# Use ordinary transposes, including for complex-valued orbitals. Keep
+# W = [BV-E BE] and M for the inverse update only if the move is accepted.
+function bf_pf_ratio!(u, q)
+    k = length(u.affected)
+    B = view(u.inverse, :, :, q)
+    V = view(u.columns, :, 1:k, q)
+    W = view(u.update, :, 1:2k, q)
+    X = view(W, :, 1:k)
+    M = view(u.small, 1:2k, 1:2k, q)
+    mul!(X, B, V)
+    mul!(view(M, 1:k, 1:k), transpose(V), X)
+    for j in 1:k
+        r = u.affected[j]
+        M[j,j] = M[k+j,k+j] = 0
+        for i in 1:j-1
+            a = u.affected[i]
+            M[i,j] += V[a,j]
+            M[j,i] = -M[i,j]
+            M[k+i,k+j] = B[a,r]
+            M[k+j,k+i] = -B[a,r]
+        end
+        for i in 1:k
+            M[k+i,j] = X[u.affected[i],j]
+            M[j,k+i] = -M[k+i,j]
+        end
+        X[r,j] -= 1
+        for i in axes(B,1)
+            W[i,k+j] = B[i,r]
+        end
+    end
+    F = view(u.factor, 1:2k, 1:2k)
+    copyto!(F, M)
+    scale = maximum(abs, M)
+    isfinite(scale) || return zero(ComplexF64)
+    _ordinary_zsktf2_c_order!(F, u.pivots, Val(true)) == 0 || return zero(ComplexF64)
+    pivot = minimum(i -> abs(F[i,i+1]), 1:2:2k-1)
+    pivot > 64eps(Float64)*k*scale || return zero(ComplexF64)
+    ratio = utu2pfa(2k, F, 2k, u.pivots)
+    return isodd(k*(k+1)÷2) ? -ratio : ratio
+end
+
+# Generate only the selected columns. The channel cache tracks changes
+# separately, so a later full evaluation includes all pending rows.
+function bf_trial_columns!(u, cache, L)
+    basis = cache.backflow
+    ctimer_start!(basis.timer, 91)
+    bf_prepare_rows!(basis, cache.config.ele_num, L, length(u.pf), false; materialize=false)
+    ctimer_stop!(basis.timer, 91)
+    ctimer_start!(basis.timer, 92)
+    for q in eachindex(u.pf), (j, r) in enumerate(u.affected)
+        a = u.trial[r]
+        for i in eachindex(u.trial)
+            b = u.trial[i]
+            u.columns[i,j,q] = a == b ? 0.0im :
+                bf_pair(basis, L, a, b, q) - bf_pair(basis, L, b, a, q)
+        end
+    end
+    ctimer_stop!(basis.timer, 92)
+    return nothing
+end
+
+function bf_try_pf!(u, cache, parity)
+    envelope = 0.0
+    psi = zero(ComplexF64)
+    weights = gc_weights(cache)
+    for q in eachindex(weights)
+        pf = parity * bf_pf_ratio!(u, q) * u.pf[q]
+        isfinite(pf) && !iszero(pf) || return nothing
+        u.candidate[q] = pf
+        term = weights[q] * pf
+        psi += term
+        envelope += abs(term)
+    end
+    # Rebuild if cancellation between projections costs more than four
+    # bits. A good inverse residual alone cannot bound this amplification.
+    isfinite(psi) && abs(psi) > envelope/16 || return nothing
+    return psi
+end
+
+function bf_low_rank!(u, cache, current, proposed, L)
+    u.path = :direct
+    n = length(u.labels)
+    if u.kfull == 1 || count_ones(proposed) != n || gc_projected_zero(cache, proposed, n)
+        return nothing
+    end
+    if !bf_anchor!(u, cache, current, L)
+        u.path = :fallback
+        return nothing
+    end
+    cfg = gc_config!(cache, proposed)
+    parity = bf_trial_order!(u, cache.backflow, cfg, L)
+    k = length(u.affected)
+    0 < k < min(n, u.kfull) || return nothing
+    bf_trial_columns!(u, cache, L)
+    timer = cache.backflow.timer
+    ctimer_start!(timer, 61)
+    psi = bf_try_pf!(u, cache, parity)
+    ctimer_stop!(timer, 61)
+    if psi === nothing
+        u.path = :fallback
+        return nothing
+    end
+    make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, cache.data)
+    proj = log_proj_val(cfg.ele_proj_cnt, cache.data)
+    isfinite(proj) || error("Nonfinite BackFlow projection")
+    u.path = :optimized
+    return psi, proj
+end
+
+function bf_trial!(u, cache, current, proposed)
+    L = cache.data.modpara.nsite
+    value = bf_low_rank!(u, cache, current, proposed, L)
+    profile = cache.backflow.timer.profile
+    if profile !== nothing
+        stats = profile.sampling ? profile.sample : profile.green
+        bf_profile_fsz!(stats, cache.backflow, current, proposed, L)
+        id = u.path === :optimized ? 1 : u.path === :direct ? 2 : 3
+        profile.paths[profile.sampling ? id : id+3] += 1
+    end
+    return value === nothing ? gc_amplitude!(cache, proposed) : value
+end
+
+# Woodbury in the old label order. Verify the new columns before storing
+# the inverse in sorted order. A failed check invalidates the whole anchor.
+function bf_commit_component!(u, q)
+    k = length(u.affected)
+    n = length(u.labels)
+    B = view(u.inverse, :, :, q)
+    W = view(u.update, :, 1:2k, q)
+    M = view(u.small, 1:2k, 1:2k, q)
+    tmp = view(u.work, :, 1:2k)
+    gc_inverse!(M, u.factor) || return false
+    mul!(tmp, W, M)
+    C = copyto!(u.original, B)
+    mul!(C, tmp, transpose(W), 1.0, 1.0)
+    bf_skew!(C) || return false
+    V = view(u.columns, :, 1:k, q)
+    residual = view(tmp, :, 1:k)
+    mul!(residual, C, V)
+    for j in 1:k
+        residual[u.affected[j],j] -= 1
+    end
+    # Cap the absolute residual on changed rows as in pfupdate_fsz.c.
+    # Use a tighter roundoff budget for short columns to limit drift
+    # across successive accepted moves before a full refresh.
+    maximum(abs, residual) <= min(1e-9, 4096eps(Float64)*n) || return false
+    for j in 1:n, i in 1:n
+        B[u.order[i],u.order[j]] = C[i,j]
+    end
+    return true
+end
+
+function bf_accept!(u, cache, proposed)
+    timer = cache.backflow.timer
+    ctimer_start!(timer, 63)
+    if u.path !== :optimized || !all(q -> bf_commit_component!(u, q), eachindex(u.pf))
+        u.anchor = nothing
+        id = u.path === :direct ? 8 : 9
+    else
+        id = 7
+        copyto!(u.pf, u.candidate)
+        copyto!(u.reference, cache.config.ele_num)
+        copyto!(u.labels, 1, cache.config.ele_idx, 1, length(u.labels))
+        u.accepted += 1
+        u.anchor = proposed
+    end
+    ctimer_stop!(timer, 63)
+    timer.profile === nothing || (timer.profile.paths[id] += 1)
+    u.path = :none
+    return nothing
+end

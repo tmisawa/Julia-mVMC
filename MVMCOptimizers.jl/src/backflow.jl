@@ -49,7 +49,7 @@ function validate_backflow(data)
     return nothing
 end
 
-struct BackflowBasis{T<:CTimer}
+struct BackflowBasis{T<:CTimer,U}
     index::Matrix{Int}
     sign::Matrix{Int}
     orbitals::Vector{ComplexF64}
@@ -59,16 +59,19 @@ struct BackflowBasis{T<:CTimer}
     active::BitVector
     neighbors::Vector{Vector{NTuple{3,Int}}}
     params::Vector{ComplexF64}
-    # Occupations of the last materialized matrix, including rejected moves.
+    # Channel occupations, including rejected moves, and rows that have
+    # changed since the last materialization of the full Slater table.
     previous::Vector{Int}
+    pending::BitVector
     affected::BitVector
     # Nonzero (neighbor, channel, seam phase) entries per spin-orbital.
     rows::Vector{Vector{NTuple{3,Int}}}
     update_rows::Bool
     timer::T
+    updates::U
 end
 
-function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED)
+function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updates = nothing)
     if data.i_flg_orbital_general == 0
         idx, sgn, v=build_orbital_idx_sgn_matrices(data)
     else
@@ -100,9 +103,11 @@ function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED)
         data.bf_params,
         fill(-1, 2L),
         falses(L),
+        falses(L),
         rows,
         update_rows,
         timer,
+        updates,
     )
 end
 
@@ -119,7 +124,7 @@ end
 # A pair depends only on the two centers and their BFRange neighbors.
 # Compare to the matrix actually in memory, since a rejected proposal or
 # a cached amplitude can separate successive calls by several moves.
-function bf_prepare_rows!(basis, num, L, nq, anti)
+function bf_prepare_rows!(basis, num, L, nq, anti; materialize = true)
     old = basis.previous
     for i in 1:L
         changed = !basis.update_rows
@@ -133,7 +138,8 @@ function bf_prepare_rows!(basis, num, L, nq, anti)
                 end
             end
         end
-        basis.affected[i] = changed
+        basis.affected[i] = changed || basis.pending[i]
+        basis.pending[i] = !materialize && basis.affected[i]
         changed || continue
         basis.active[i] = num[i] == num[i+L] == 1 &&
             any(b -> num[b[1]+1] == num[b[1]+1+L] == 0, basis.neighbors[i])
