@@ -72,7 +72,7 @@ function bf_record_sizes!(s, changed, affected, total)
     s.affected_max = max(s.affected_max, affected)
 end
 
-@inline bf_occupied(mask::Integer, i) = isodd(mask >> (i-1))
+@inline bf_occupied(mask::Integer, i) = fock_occupied(mask, i-1)
 @inline bf_occupied(num::AbstractVector, i) = !iszero(num[i])
 
 # Nonlocal theta state for one directed BFRange bond. A center lacking

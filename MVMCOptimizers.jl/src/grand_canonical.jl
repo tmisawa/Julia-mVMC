@@ -129,11 +129,16 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     )
 end
 
+# Zero-based spin orbital. Systems above 64 sites use BigInt masks.
+# Inspect one bit without allocating a shifted copy of the entire state.
+@inline fock_occupied(mask::Integer, i) = isodd(mask >> i)
+@inline fock_occupied(mask::BigInt, i) = Base.GMP.MPZ.tstbit(mask, i)
+
 function gc_config!(cache, mask)
     cfg = cache.config
     n = 0
     for i in eachindex(cfg.ele_num)
-        occupied = isodd(mask >> (i-1))
+        occupied = fock_occupied(mask, i-1)
         cfg.ele_num[i] = occupied
         if occupied
             n += 1
@@ -227,6 +232,19 @@ end
     offset = trailing_zeros(bits)
     offset < n || error("Invalid grand canonical proposal")
     return first + offset
+end
+
+function gc_pick(mask::BigInt, first, n, full, k)
+    0 <= k < n || error("Invalid grand canonical proposal")
+    # The GMP scans include zero bits beyond the highest occupied orbital.
+    # Check the sector bound and the no-match sentinel before advancing.
+    i = first
+    for _ in 0:k
+        bit = full ? Base.GMP.MPZ.scan1(mask, i) : Base.GMP.MPZ.scan0(mask, i)
+        i <= bit < first+n || error("Invalid grand canonical proposal")
+        i = bit+1
+    end
+    return i-1
 end
 
 function gc_initial_count(cache, restart = nothing)
@@ -364,7 +382,7 @@ function gc_sorted_labels!(labels, mask)
     fill!(labels, -1)
     k = 0
     for i in eachindex(labels)
-        isodd(mask >> (i-1)) || continue
+        fock_occupied(mask, i-1) || continue
         k += 1
         labels[k] = i-1
     end

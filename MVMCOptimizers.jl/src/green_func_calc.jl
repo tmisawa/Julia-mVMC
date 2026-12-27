@@ -7,7 +7,7 @@ Calculate and accumulate Green's functions for physical quantity measurement.
 # Occupations are stored as spin blocks in canonical sampling and as
 # bits in grand-canonical sampling. Twist phases are in turns.
 @inline _twist_occ(num::AbstractVector, i) = num[i]
-@inline _twist_occ(mask::Integer, i) = isodd(mask >> (i - 1))
+@inline _twist_occ(mask::Integer, i) = fock_occupied(mask, i-1)
 
 function accumulate_twist!(values, twist, occupations, w)
     for t in axes(twist, 2)
