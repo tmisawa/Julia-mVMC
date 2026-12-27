@@ -51,7 +51,7 @@ function bf_green_compare!(stats, audit, labels, base, ref, ops, at)
         return
     end
     probe = audit.probe
-    fast = gc_green(probe, base.mask, ref.amplitude, ops)
+    fast = gc_green(probe, base.mask, ref.amplitude, ops, :diagnostic, at[1])
     stats.checked += 1
     stats.changed += !bf_green_unchanged(probe, base.mask, ref)
     mask = base.mask

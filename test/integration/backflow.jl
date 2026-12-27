@@ -8,6 +8,7 @@ include("backflow_nbody.jl")
 include("backflow_dispatch.jl")
 include("backflow_sr.jl")
 include("backflow_multiqp.jl")
+include("backflow_canonical_green.jl")
 
 @testset "BackFlow affected rows across configuration changes" begin
     M = MVMCOptimizers

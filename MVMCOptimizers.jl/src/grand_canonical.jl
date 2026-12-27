@@ -531,11 +531,19 @@ function fock_apply(mask, ops)
     return next, parity ? -1.0 : 1.0
 end
 
-function gc_green(cache, mask, amplitude, ops)
+function gc_green(cache, mask, amplitude, ops, kind=:none, index=-1)
     next, sign=fock_apply(mask, ops)
     next == mask && return complex(sign)
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
-    psi, proj = if updates !== nothing
+    check = kind === :none || cache.backflow === nothing ? nothing : cache.backflow.green_check
+    if check !== nothing
+        # Contractions of a two-body term can leave a single hop.
+        order = count_ones(xor(mask, next))÷2
+        bf_green_failure(check, kind, order, index, length(ops)÷2)
+    end
+    psi, proj = if check !== nothing && check.zero_first
+        bf_zero_first!(cache, next)
+    elseif updates !== nothing
         bf_trial!(updates, cache, mask, next)
     elseif cache.green !== nothing
         gc_green_candidate!(cache.green, cache, mask, next, amplitude[1])
@@ -565,7 +573,7 @@ function gc_nbody(cache, mask, amplitude, term, index = -1, kind = :NBodyG)
 end
 
 function gc_local_energy(cache, mask, amplitude)
-    green(ops) = gc_green(cache, mask, amplitude, ops)
+    green(ops, k) = gc_green(cache, mask, amplitude, ops, :energy, k)
     nbody(t, k) = gc_nbody(cache, mask, amplitude, t, k, :NBodyInterAll)
     return gc_hamiltonian(cache, mask, green, nbody)
 end
@@ -576,33 +584,37 @@ function gc_hamiltonian(cache, mask, green, nbody)
     d = cache.data
     n = d.modpara.nsite
     energy = _lanczos_hamiltonian0(d, gc_config!(cache, mask))
-    for t in d.transfer_terms
-        energy -= t.value*green(gc_pair(n, t.site1, t.spin1, t.site2, t.spin2))
+    for (k, t) in enumerate(d.transfer_terms)
+        energy -= t.value*green(gc_pair(n, t.site1, t.spin1, t.site2, t.spin2), k-1)
     end
+    index = 0
     for t in d.pair_hop_terms
         i, j = t.site1+1, t.site2+1
-        energy += t.value*green((i, -j, i+n, -j-n))
+        energy += t.value*green((i, -j, i+n, -j-n), index)
+        index += 1
     end
     for t in d.exchange_terms
         i, j = t.site1+1, t.site2+1
         energy +=
             t.value*(
-                green((i, -j, j+n, -i-n)) +
-                green((i+n, -j-n, j, -i))
+                green((i, -j, j+n, -i-n), index) +
+                green((i+n, -j-n, j, -i), index)
             )
+        index += 1
     end
     for t in d.inter_all_terms
         ops = (
             gc_pair(n, t.site0, t.spin0, t.site1, t.spin1)...,
             gc_pair(n, t.site2, t.spin2, t.site3, t.spin3)...,
         )
-        energy += t.value*green(ops)
+        energy += t.value*green(ops, index)
+        index += 1
     end
     for (k, t) in enumerate(d.nbody_inter_all)
         energy += t.value*nbody(t, k-1)
     end
     for t in d.anomalous_terms
-        energy += t.value*green(gc_anomalous(n, t))
+        energy += t.value*green(gc_anomalous(n, t), -1)
     end
     return energy
 end
@@ -615,7 +627,7 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
     gc_accumulate_energy!(state, mask, n, w, number, energy, !d.modpara.grand_canonical)
     phys = state.phys_quantities
     for (k, pair) in enumerate(phys.cis_ajs_idx)
-        g = gc_green(cache, mask, amplitude, gc_pair(n, pair...))
+        g = gc_green(cache, mask, amplitude, gc_pair(n, pair...), :observable, k-1)
         phys.local_cis_ajs[k] = g
         phys.phys_cis_ajs[k] += w*g
     end
@@ -625,7 +637,7 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
             gc_pair(n, t.site1, t.spin1==:down, t.site2, t.spin2==:down)...,
             gc_pair(n, t.site3, t.spin3==:down, t.site4, t.spin4==:down)...,
         )
-        phys.phys_cis_ajs_ckt_alt_dc[k] += w*gc_green(cache, mask, amplitude, ops)
+        phys.phys_cis_ajs_ckt_alt_dc[k] += w*gc_green(cache, mask, amplitude, ops, :observable, k-1)
     end
     accumulate_twist!(phys.phys_twist, d.twist, mask, w)
     for (k, t) in enumerate(d.nbody_g)

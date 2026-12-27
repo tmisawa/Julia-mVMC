@@ -161,6 +161,18 @@ discrepancy or if no proposal is accepted or none is rejected.
 discards the first valid hopping trial before retrying it without drawing
 another random number. An unused injection fails the check.
 
+Two additional test controls affect the canonical antiparallel path.
+`MVMC_BF_CANONICAL_GREEN_INJECT_FAILURE` takes `real1`, `real2`,
+`complex1` or `complex2`. It fails a Green function that requires a
+rebuild of the indicated arithmetic and order. A contraction may reduce
+a two-body term to one hop. The observable loop uses complex arithmetic
+even for real parameters. Setting `MVMC_BF_CANONICAL_PF_INJECT_ZERO` to
+any value, including `0`, zeros the first component of each nonempty
+projection range for trial moves and the first component of the full
+range for Green functions. Provisional accepts must still pass the full
+recalculation with the same random draw. **Unset both variables before
+production runs.** Zero injection changes both sampling and observables.
+
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
 profiling, and counts are summed over the job. The report includes row and pair

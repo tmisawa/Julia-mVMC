@@ -309,6 +309,17 @@ function check_backflow_rebuild(rank)
                 @test isempty(lines)
             end
         end
+        withenv("MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"1") do
+            measure(out) = run_phys_cal_from_namelist(list; mode=:real, opt_para=initial,
+                                                       output_dir=joinpath(dir, out))
+            withenv("MVMC_BF_CANONICAL_GREEN_INJECT_FAILURE"=>(rank == 1 ? "real1" : nothing)) do
+                error_text = rank == 1 ? "canonical Green evaluation failed" : "another rank"
+                @test_throws error_text measure("green-failure")
+            end
+            withenv("MVMC_BF_CANONICAL_PF_INJECT_ZERO"=>"0") do
+                @test measure("green-zero").status == 0
+            end
+        end
     end
 end
 

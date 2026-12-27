@@ -207,12 +207,17 @@ function bf_legacy_hop!(work, cache, mask, next, dest, spin, complex)
     return only(gc_weights(cache))*first(bf_pair_det!(b.pair))
 end
 
-function bf_projected_hop!(work, cache)
+function bf_projected_hop!(work, cache, index=-1)
+    check = cache.backflow.green_check
+    check === nothing || bf_green_failure(check, :energy, 1, index, 1)
     L = cache.data.modpara.nsite
     bf_slater!(cache, cache.config, length(work.trial), L)
     status, detail = bf_component_pf!(work.candidate, cache.slater, work.trial, 2L,
                                       cache.matrix, cache.pivots)
     iszero(status) || error("BackFlow transfer failed at component $detail")
+    if check !== nothing && check.zero_first
+        work.candidate[1] = 0
+    end
     ip = zero(ComplexF64)
     for (q, weight) in enumerate(gc_weights(cache))
         ip += weight*work.candidate[q]
@@ -255,7 +260,7 @@ function bf_transfer_energy!(work, cache, visit, ip, complex)
         ratio = proj_ratio(cfg.ele_proj_cnt, work.counts, d)
         work.trial[m] = i
         candidate = legacy ? bf_legacy_hop!(work, cache, mask, next, i+1, t.spin1, complex) :
-            bf_projected_hop!(work, cache)
+            bf_projected_hop!(work, cache, index-1)
         work.trial[m] = j
         green = complex ? conj(_ordinary_complex_divide(ratio*candidate, ip)) :
             ratio*real(candidate)/real(ip)

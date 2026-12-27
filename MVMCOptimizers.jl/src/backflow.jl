@@ -54,6 +54,8 @@ function validate_backflow(data)
     return nothing
 end
 
+include("backflow_canonical_green.jl")
+
 struct BackflowBasis{T<:CTimer,U,A}
     index::Matrix{Int}
     sign::Matrix{Int}
@@ -77,6 +79,7 @@ struct BackflowBasis{T<:CTimer,U,A}
     timer::T
     updates::U
     nbody::A
+    green_check::Union{Nothing,BFCanonicalGreen}
 end
 
 function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updates = nothing,
@@ -122,6 +125,7 @@ function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updat
         timer,
         updates,
         nbody,
+        bf_canonical_green(data, updates),
     )
 end
 

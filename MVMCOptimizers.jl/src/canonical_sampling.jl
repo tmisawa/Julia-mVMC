@@ -86,12 +86,21 @@ function canonical_log_amplitude(cache, mask)
     return log(magnitude) + projection
 end
 
-function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop, spin=0)
+function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop, spin=0, ranks=1)
     lognew = canonical_log_amplitude(cache, proposed)
-    return lognew, log(rng_real2(rng)) < 2*(lognew-logold)
+    draw = log(rng_real2(rng))
+    check = cache.backflow === nothing ? nothing : cache.backflow.green_check
+    if check !== nothing && check.zero_first
+        # The prepared candidate retains all projections. A provisional
+        # rejection stands, and a provisional accept must pass the full
+        # decision with the very same random number.
+        ip, projection = bf_zero_first!(cache, proposed, ranks)
+        draw < 2*(log(abs(ip))+projection-logold) || return lognew, false
+    end
+    return lognew, draw < 2*(lognew-logold)
 end
 
-function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin=0)
+function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin=0, ranks=1)
     check = updates.check
     legacy_check = check !== nothing && cache.anti && (hop || check.options.check_pf)
     force_reject = check !== nothing && check.options.check_reject
@@ -235,9 +244,9 @@ function canonical_sample!(
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
             lognew, accepted = if audit !== nothing
-                bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop)
+                bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop, ranks)
             elseif sector === nothing
-                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s)
+                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s, ranks)
             else
                 sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, hop ? -1 : b, t)
             end
@@ -582,8 +591,13 @@ function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owne
             saved = capture_lanczos_state!(saved, canonical_lanczos_state(cache, mask))
         end
         psi=fock_power!(cache, tables, mask, 0)
-        h1=fock_power!(cache, tables, mask, 1)/psi
-        h2=fock_power!(cache, tables, mask, 2)/psi
+        check = cache.backflow === nothing ? nothing : cache.backflow.green_check
+        if check !== nothing && check.zero_first
+            h1, h2 = bf_green_lanczos!(cache, mask)
+        else
+            h1=fock_power!(cache, tables, mask, 1)/psi
+            h2=fock_power!(cache, tables, mask, 2)/psi
+        end
         if check_state
             check_lanczos_state(saved, canonical_lanczos_state(cache, mask), i-1)
             check_lanczos_state(chain, lanczos_chain_state(cache, burn), i-1)

@@ -52,7 +52,7 @@ function bf_multiqp_rebuild!(audit, mask)
     return ip, log_proj_val(cfg.ele_proj_cnt, ref.data)
 end
 
-function bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop)
+function bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop, ranks)
     audit.checked += 1
     if hop && audit.inject && iszero(audit.injected)
         # Fail the first completed hopping proposal. Drop the trial
@@ -62,7 +62,7 @@ function bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop
         audit.injected += 1
     end
     reference = bf_multiqp_rebuild!(audit, proposed)
-    lognew, accepted = canonical_trial!(nothing, cache, mask, proposed, logold, rng, hop)
+    lognew, accepted = canonical_trial!(nothing, cache, mask, proposed, logold, rng, hop, 0, ranks)
     trial = gc_amplitude!(cache, proposed)
     if !bf_multiqp_state(audit, chain, mask) || trial != reference ||
        canonical_log_amplitude(cache, mask) != logold

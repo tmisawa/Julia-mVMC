@@ -207,7 +207,7 @@ function bf_fsz_measure!(cache, state, visit, work)
     # N-body probes use their own sorted amplitude and dispatch diagnostics.
     # They run after the one- and two-body terms, when the label buffers
     # can be reused for other occupations.
-    green(ops) = bf_fsz_sr_green!(work, cache, mask, ip, ops)
+    green(ops, k) = bf_fsz_sr_green!(work, cache, mask, ip, ops)
     nbody(t, k) = gc_nbody(cache, mask, gc_amplitude!(cache, mask), t, k, :NBodyInterAll)
     return gc_hamiltonian(cache, mask, green, nbody), weight
 end
