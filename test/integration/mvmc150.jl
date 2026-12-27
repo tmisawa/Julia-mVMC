@@ -476,3 +476,37 @@ end
         end
     end
 end
+
+@testset "mVMC 1.5 numeric ModPara inputs" begin
+    mktempdir() do dir
+        input = joinpath(dir, "input")
+        cp(joinpath(@__DIR__, "reference", "hubbard_chain_fsz", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        path = joinpath(input, "modpara.def")
+        contents = read(path, String)
+        for (key, value) in (("NVMCCalMode", ".9"), ("NSROptItrStep", "2.9"),
+                             ("NSROptItrSmp", "1.25"), ("Nsite", "6.8"), ("Ncond", "6e0"),
+                             ("NStore", "1.5"), ("NDataIdxStart", "3.9"), ("RndSeed", "231.5"),
+                             ("NSplitSize", "1e0"), ("NVMCWarmUp", "2.75"),
+                             ("NExUpdatePath", "0.1"), ("NVMCSample", "2.5e1"))
+            contents = replace(contents, Regex("(?m)^$key[ \\t]+.*\$") => "$key $value")
+        end
+        write(path, contents)
+        @test parse_expert_mode_files(list).modpara.nsr_opt_itr_step == 2
+        initial = joinpath(input, "initial.def")
+        output_dir = joinpath(dir, "native")
+        run_para_opt_from_namelist(list; mode=:fsz, initial_def=initial, nsteps=2, output_dir)
+        numbers(file) = parse.(Float64, split(read(file, String)))
+        # Two SR steps from the C v1.5.0 run, including the truncated RNG seed.
+        energies = numbers(joinpath(output_dir, "zvo_out.dat"))[1:6:end]
+        @test energies ≈ [-3.855987427159456, -4.110775381804311] atol=1e-8 rtol=0
+        if haskey(ENV, "MVMC_150_BIN")
+            run_mvmc_150(list; opt_para=initial)
+            for file in ("zvo_out_003.dat", "zvo_var_003.dat", "zqp_opt.dat")
+                reference = numbers(joinpath(input, "output", file))
+                actual = numbers(joinpath(output_dir, replace(file, "_003"=>"")))
+                @test actual ≈ reference atol=1e-8 rtol=1e-8
+            end
+        end
+    end
+end

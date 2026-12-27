@@ -172,6 +172,16 @@ U = 4
 
 ## Core files
 
+Expert モードの `modpara.def` で、`Nsite`、`NSROptItrStep`、`RndSeed`
+など従来の整数項目に浮動小数点数を指定すると、小数部分をゼロ方向に
+切り捨てます。例えば `Nsite 6.75` は 6 サイトを指定します。意図しない
+切り捨てを避けるため、整数での指定を推奨します。Julia 版は非有限値と、
+切り捨て後に符号付き 32 ビット整数の範囲を超える値を受け付けません。
+
+`NVMCInterval` と `NVMCSample` には正の整数値が必要です。`NLanczosStep`、
+`NLanczosEstimatorMode`、`NLanczosSupportMode` も整数値を指定します。
+`NMPTrans` は十進整数で記述し、行末に別の項目を追加しないでください。
+
 | File / keyword | Purpose | Status |
 |----------------|---------|--------|
 | `namelist.def` | 他の入力 file の一覧 | Supported |

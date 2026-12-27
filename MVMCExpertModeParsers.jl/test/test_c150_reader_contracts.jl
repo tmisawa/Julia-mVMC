@@ -303,3 +303,56 @@ end
         @test parse_expert_mode_files(list).modpara.nlocspin == 2
     end
 end
+
+@testset "C 1.5 numeric ModPara conversions" begin
+    options = MVMCExpertModeParsers.parse_modpara_content
+    result = options("""
+        NVMCCalMode 0.9
+        Nsite 6.75
+        Nelectron 3e0
+        Ncond 6.8
+        RndSeed -117.9
+        NDataIdxStart 3tail
+        NDataQtySmp 2.3
+        NExUpdatePath 1.8
+        NSROptItrStep 1.29e1
+        NSROptItrSmp 2.4
+        NSROptCGMaxIter 53.2
+        NSRCG 2.5
+        NSRCGFallback 0.75
+        NSRCGAbortOnFail 1e0
+        RescaleSmat 1.0
+        NSplitSize 1.0
+        NStore .9
+        NVMCWarmUp 3.99
+        NVMCInterval 2.0
+        NVMCSample 1.2e1
+        NneuronCharge 8.5
+        NBlockSize_RBMRatio 23.9
+        reweight 1.5
+        DSROptStaDel 2.4e-2suffix
+        """)
+    @test result.success
+    p = result.data
+    @test (p.nsite, p.nelec, p.ncond, p.rnd_seed) == (6, 3, 6, -117)
+    @test (p.vmc_calc_mode, p.nex_update_path, p.n_data_idx_start, p.n_data_qty_smp) ==
+          (0, 1, 3, 2)
+    @test (p.nsr_opt_itr_step, p.nsr_opt_itr_smp, p.nsr_opt_cg_max_iter) == (12, 2, 53)
+    @test (p.nsrcg, p.use_diag_scale, p.rescale_smat, p.nsrcg_fallback, p.nsrcg_abort_on_fail) ==
+          (1, 1, 1, 0, 1)
+    @test (p.nsplit_size, p.nstore_o, p.nvmc_warmup, p.nvmc_interval, p.nvmc_sample) ==
+          (1, 0, 3, 2, 12)
+    @test (p.nneuron_charge, p.nblock_size_rbm_ratio, p.reweight, p.dsr_opt_sta_del) ==
+          (8, 16, 1, 0.024)
+    @test options("Nsite 0x1.8p+2suffix").data.nsite == 6
+    @test options("NStore 1e-500").data.nstore_o == 0
+    @test options("NGrandCanonical 1.9\nNGCInitNelec 4.5").data.gc_init_nelec == 4
+    @test options("NVMCCalMode 1e0\nNLanczosMode 1.2\nNLanczosStep 1.0\n" *
+                  "NLanczosEstimatorMode 1e0\nNLanczosSupportMode 0.0").success
+    for row in ("NMPTrans 1.0", "NVMCInterval 1.5", "NVMCSample 12tail", "NVMCSample 1.5",
+                "NLanczosStep 1.1", "NLanczosEstimatorMode 0.1", "NLanczosSupportMode .7",
+                "NSplitSize 0.1", "Nsite 1e30", "RndSeed 2147483648", "RndSeed -2147483649",
+                "NStore NaN", "NSROptCGMaxIter Inf", "NSRCG bad")
+        @test !options(row).success
+    end
+end

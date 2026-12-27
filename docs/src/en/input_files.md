@@ -185,6 +185,17 @@ U = 4
 
 ## Core files
 
+In Expert `modpara.def`, legacy integer fields such as `Nsite`,
+`NSROptItrStep` and `RndSeed` accept a floating-point number and truncate
+toward zero. For instance, `Nsite 6.75` selects six sites. Use plain
+integers to avoid losing a fractional part. Julia rejects nonfinite
+numbers and values outside the signed 32-bit range after truncation.
+
+`NVMCInterval` and `NVMCSample` require positive, integral values.
+`NLanczosStep`, `NLanczosEstimatorMode` and `NLanczosSupportMode` also
+require integral values. `NMPTrans` requires a decimal integer with no
+extra fields.
+
 | File / keyword | Purpose | Status |
 |----------------|---------|--------|
 | `namelist.def` | Lists all other input files | Supported |
