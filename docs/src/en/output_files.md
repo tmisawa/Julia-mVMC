@@ -207,6 +207,23 @@ vector `1 0 0`. Quote a path label containing spaces, as in
 `ModPara` and `CalcMod` can also span lines. The last `NumAve` or
 `NDataQtySmp` setting supplies the sample count.
 
+### Legacy FermiSurfer grids
+
+For an older correlation table with four header lines and a uniform
+three-dimensional grid, use the Julia equivalent of `gen_frmsf.sh`.
+
+```sh
+julia tool/gen_frmsf.jl mesh.dat 8 6 4
+```
+
+This example expects 192 data rows, with the first index varying fastest.
+Columns 1–3 give Cartesian wave vectors starting at the origin. The tool
+infers the reciprocal vectors from one step in each direction, so each
+axis needs at least two points. Columns 4, 6, 8 and 14 produce
+`mesh.dat.up.frmsf`, `mesh.dat.down.frmsf`, `mesh.dat.density.frmsf`
+and `mesh.dat.s2.frmsf`. For current mVMC 1.5.0 output use the grid
+files written directly by `greenr2k`. Its `zvo_corr.dat` describes a path.
+
 ## Rank0 output under MPI
 
 MPI runs write user-facing files from rank0 only. Non-root ranks participate in

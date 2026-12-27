@@ -55,13 +55,14 @@ grid_index(grid, point) = grid.index[fold_cell(grid.box, point)]
 
 const UNIT_CELL = ((1,0,0), (0,1,0), (0,0,1))
 
-function read_box!(options, suffix, defaults; three_dimensional=false)
+function read_box!(options, suffix, defaults)
     take(key, default) = option!(options, key * suffix, default)
     # The full box uses Height, while the sublattice uses Hsub.
     height = isempty(suffix) ? "height" : "h"
-    dimensions = three_dimensional ? ("w", "l", height) : ("w", "l")
-    if any(key -> haskey(options, key * suffix), dimensions)
-        w, l, h = take("W", 1), take("L", 1), three_dimensional ? take(height, 1) : 1
+    # StdFace_InitSite and the sublattice reader always use three coordinates,
+    # even when the bond list and lattice.gp use only the W and L axes.
+    if any(key -> haskey(options, key * suffix), ("w", "l", height))
+        w, l, h = take("W", 1), take("L", 1), take(height, 1)
         min(w, l, h) > 0 || throw(ArgumentError("Lattice dimensions must be positive"))
         # Vector keywords left in options are rejected as conflicting inputs.
         return Supercell(((w,0,0), (0,l,0), (0,0,h)))
@@ -69,12 +70,7 @@ function read_box!(options, suffix, defaults; three_dimensional=false)
     axes = ("W", "L", "H")
     vectors = ntuple(3) do i
         ntuple(3) do j
-            component = defaults[i][j]
-            if three_dimensional || (i <= 2 && j <= 2)
-                take("a$(i-1)$(axes[j])", component)
-            else
-                component
-            end
+            take("a$(i-1)$(axes[j])", defaults[i][j])
         end
     end
     return Supercell(vectors)

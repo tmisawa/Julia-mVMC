@@ -199,6 +199,23 @@ BackFlow で Power-Lanczos の厳格な support 検査に失敗すると、
 このツールでは `ModPara` と `CalcMod` の数値設定も複数行に分けられます。
 標本数には `NumAve` と `NDataQtySmp` のうち最後に指定した値を使います。
 
+### 旧形式の FermiSurfer 格子データ
+
+4 行のヘッダーに 3 次元の等間隔格子が続く旧形式の相関データには、
+`gen_frmsf.sh` に相当する Julia ツールを使えます。
+
+```sh
+julia tool/gen_frmsf.jl mesh.dat 8 6 4
+```
+
+この例では先頭の添字を最も速く変えて 192 行のデータを並べます。
+第 1～3 列は原点から始まる波数の直交座標です。各軸の 1 ステップ目から
+逆格子ベクトルを求めるため、各軸に 2 点以上必要です。第 4、6、8、14 列を
+それぞれ `mesh.dat.up.frmsf`、`mesh.dat.down.frmsf`、
+`mesh.dat.density.frmsf`、`mesh.dat.s2.frmsf` に変換します。
+mVMC 1.5.0 の `zvo_corr.dat` は経路上の値です。格子データには
+`greenr2k` が直接出力する `.frmsf` を使ってください。
+
 ## MPI での rank0 output
 
 MPI run では user-facing file は rank0 だけが書きます。non-root rank は sampling と

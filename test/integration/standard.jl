@@ -203,6 +203,48 @@ end
     end
 end
 
+@testset "One-cell Standard Kondo models" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        for (model, lattice) in (("Kondo", "chain"), ("KondoGC", "square\nW=1"))
+            write(input, """
+                Model=$model
+                Lattice=$lattice
+                L=1
+                Ncond=1
+                t=1
+                U=3
+                mu=0.75
+                h=-0.03
+                J=1.7
+                NVMCCalMode=1
+                NVMCSample=64
+                NVMCWarmUp=8
+                RndSeed=4142023
+                """)
+            out = mktempdir(dir)
+            list = generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            data = parse_expert_mode_files(list)
+            @test data.modpara.nsite == 2
+            @test data.modpara.nlocspin == data.modpara.nelec == 1
+            @test only(data.qp_trans) == [0, 1]
+            if model == "Kondo"
+                output_dir = mktempdir(dir)
+                result = run_phys_cal_from_namelist(list; mode=:real, opt_para=nothing, output_dir)
+                @test result.status == 0
+                # The two periodic hops are on-site. The spin singlet
+                # has exchange energy -3J/4 and no Zeeman contribution.
+                path = joinpath(output_dir, "zvo_out_001.dat")
+                energy = parse(Float64, first(split(read(path, String))))
+                @test energy ≈ -2 - 0.75 - 3*1.7/4 atol=1e-11
+            end
+        end
+        write(input, "Model=Hubbard\nLattice=chain\nL=1\nNcond=2\n")
+        @test_throws "at least two sites" generate_standard_inputs(input; output_dir=mktempdir(dir))
+    end
+end
+
 @testset "Standard parallel pairing" begin
     fixed = standard_reference("hubmz"; mode=:fsz)
     @test fixed.modpara.two_sz == 2
@@ -444,11 +486,21 @@ end
         generate_standard_inputs(kagome_input; output_dir=out)
         @test last.(standard_rows(joinpath(out, "jastrowidx.def"))[6:16]) ==
               [0, 1, 3, 4, 6, 9, 10, 12, 15, 16, 18]
-        for extra in ("NMPTrans=-3", "t''=0.5", "Lsub=3")
-            write(input, replace(base, "Honeycomb"=>"Kagome", "NMPTrans=-2"=>"", "Lsub=2"=>""),
-                  extra)
+        kagome_gc = replace(base, "Honeycomb"=>"Kagome", "NMPTrans=-2"=>"", "Lsub=2"=>"")
+        for extra in ("NMPTrans=-3", "Lsub=3")
+            write(input, kagome_gc, extra)
             @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
         end
+        # StdFace accepts t'' on kagome but emits no third-neighbor bonds.
+        plain = mktempdir(dir)
+        write(input, kagome_gc)
+        generate_standard_inputs(input; output_dir=plain)
+        write(input, kagome_gc, "t''=0.5")
+        out = mktempdir(dir)
+        @test_logs (:warn, r"mVMC 1.5 ignores") generate_standard_inputs(input; output_dir=out)
+        compare_standard_files(input, out)
+        @test readdir(out) == readdir(plain)
+        @test all(f -> read(joinpath(plain, f)) == read(joinpath(out, f)), readdir(out))
     end
 end
 
@@ -796,6 +848,139 @@ include("wout2geom.jl")
                     "U=2", "2Sz=2147483648", "NMPTrans=invalid")
             write(input, base, bad)
             @test_throws ArgumentError generate_standard_inputs(input; output_dir=mktempdir(dir))
+        end
+    end
+end
+
+@testset "Standard planar height and sublattice axes" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = "model=Hubbard\nlattice=Square\nNcond=4\nt=0.5\nV=0.75\nU=3\nOutputMode=none\n"
+        for shape in ("W=2\nL=2\nHeight=2\nHsub=1", "a0W=2\na1L=2\na2H=2\na2Hsub=1")
+            out = mktempdir(dir)
+            write(input, base, shape)
+            list = @test_logs (:warn, r"bonds at height zero") generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            data = parse_expert_mode_files(list)
+            @test data.modpara.nsite == 8
+            @test length(data.coulomb_intra_terms) == 8
+            @test length(data.transfer_terms) == 16
+            @test all(t -> max(t.site1, t.site2) < 4 && t.value == 2, data.transfer_terms)
+            @test standard_rows(joinpath(out, "coulombinter.def"))[6] == [0, 1, 3.0]
+            @test standard_rows(joinpath(out, "geometry.dat"))[end] == [1, 1, 1, 0]
+        end
+        for lattice in ("Chain", "Ladder")
+            spec = "model=Hubbard\nlattice=$lattice\nL=4\nNcond=4\n" * (lattice=="Ladder" ? "W=2\n" : "")
+            write(input, spec, "Height=1\nHsub=1\nOutputMode=none")
+            out = mktempdir(dir)
+            generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            @test standard_rows(joinpath(out, "qptransidx.def"))[2][2] == 1
+            write(input, spec, "Height=2")
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+        for invalid in ("W=2\nL=2\nHeight=2\nHsub=3", "a0W=2\na1L=2\na2H=2\na2W=2",
+                        "W=2\nL=2\na0H=1", "L=2\nHeight=0")
+            write(input, base, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=dir)
+        end
+    end
+end
+
+@testset "Standalone Standard generator" begin
+    cmd = MVMCExpertModeParsers.StandardMode.vmcdry
+    mktempdir() do dir
+        out = joinpath(dir, "inputs")
+        io = IOBuffer()
+        @test cmd(String[]; io, program="vmcdry.jl", output_dir=out) == 1
+        @test String(take!(io)) == "Usage: vmcdry.jl StdFace.def\n"
+        for flag in ("-v", "--version")
+            @test cmd([flag]; io, output_dir=out) == 0
+            @test startswith(String(take!(io)), "Julia-mVMC version 1.5.0 (")
+        end
+        @test !ispath(out)
+        input = joinpath(dir, "stan.in")
+        for (model, terms) in (("Spin", "2Sz=0\nJx=1"), ("Hubbard", "Ncond=4\nGamma_y=0.25"))
+            write(input, "Lattice=Chain\nL=4\nModel=$model\nComplexType=0\n$terms\n")
+            target = mktempdir(dir)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=target)
+            @test isempty(readdir(target))
+            @test cmd([input, "extra"]; output_dir=target) == 0
+            compare_standard_files(input, target)
+            list = joinpath(target, "namelist.def")
+            if model == "Spin"
+                @test isfile(joinpath(target, "interall.def"))
+                @test_throws "spin-changing InterAll" parse_expert_mode_files(list)
+            else
+                data = parse_expert_mode_files(list)
+                @test any(t -> !isreal(t.value), data.transfer_terms)
+                @test_throws "complex coefficient" MVMCOptimizers.validate_supported_para_opt_data(data)
+            end
+        end
+    end
+end
+
+@testset "Unused Standard settings in mVMC 1.5" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        for (lattice, model, active, ignored) in (
+            ("Chain", "Spin", "J=1", "t0'=0.25\nJ2''xy=3"),
+            ("Ladder", "Kondo", "t1=1", "V0'=0.25\nJ0'x=2"),
+            ("Square", "Hubbard", "t=1", "J1'yz=3\nt2''=0.5,0.25"),
+            ("Triangular", "Kondo", "t=1\nJ=2", "J''=3"),
+            ("Honeycomb", "Spin", "J=1", "t''=0.5\nV0''=3"),
+            ("Kagome", "Spin", "J=1", "J2''=3\nt''=0.5"),
+            ("Cubic", "Hubbard", "t=1", "cutoff_t_a0H=0.25"),
+        )
+            base = "model=$model\nlattice=$lattice\nL=4\n2Sz=0\nOutputMode=none\n$active\n"
+            lattice == "Chain" || (base *= "W=2\n")
+            model == "Spin" || (base *= "Ncond=4\n")
+            out, plain = mktempdir(dir), mktempdir(dir)
+            write(input, base)
+            generate_standard_inputs(input; output_dir=plain)
+            extras = lattice == "Cubic" ? "" : "phase2=180\nWz=2\n"
+            write(input, base, extras, ignored, "\ncutoff_j=0.4\nlambda_u=1.5\n")
+            @test_logs (:warn, r"mVMC 1.5 ignores") generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            @test readdir(out) == readdir(plain)
+            @test all(f -> read(joinpath(plain, f)) == read(joinpath(out, f)), readdir(out))
+        end
+        base = "model=Hubbard\nlattice=Square\nW=2\nL=2\nNcond=4\nt=1\n"
+        for invalid in ("V2=1", "J1'xx=1", "cutoff_v=1", "phase2=bad", "t2''=1,2,3",
+                        "t0=2", "J0=1", "t3''=1", "Wz=Inf")
+            write(input, base, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=mktempdir(dir))
+        end
+    end
+end
+
+@testset "Standard transverse fields on itinerant and local spins" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        for model in ("HubbardGC", "KondoGC", "SpinGC")
+            spec = "model=$model\nlattice=Chain\nL=4\nOutputMode=none\nGamma=0.25\n"
+            model == "SpinGC" || (spec *= "Ncond=4\n")
+            for y in (1e-12, -2e-12, 3e-12)
+                write(input, spec, "ComplexType=1\nGamma_y=$y\n")
+                out = mktempdir(dir)
+                data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+                compare_standard_files(input, out)
+                @test !isempty(data.transfer_terms)
+                for t in data.transfer_terms
+                    local_spin = model == "SpinGC" || (model == "KondoGC" && t.site1 < 4)
+                    value = local_spin || abs(y) >= 2e-12 ? y/2 : 0.0
+                    @test real(t.value) == 0.125
+                    @test abs(imag(t.value)) ≈ abs(value) rtol=1e-14
+                end
+            end
+            out = mktempdir(dir)
+            write(input, spec, "ComplexType=0\nGamma_y=1e-12\n")
+            if model == "HubbardGC"
+                generate_standard_inputs(input; output_dir=out)
+                compare_standard_files(input, out)
+                write(input, spec, "ComplexType=0\nGamma_y=2e-12\n")
+            end
+            @test_throws "Complex interactions" generate_standard_inputs(input; output_dir=out)
         end
     end
 end

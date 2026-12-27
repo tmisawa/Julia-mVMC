@@ -55,7 +55,7 @@ julia --project="$repo" "$repo/tool/vmc.jl" -s stan.in
 ```
 
 `-s` は `MVMC_150_DRY_BIN`、PATH 上の `vmcdry.out`、Julia の順に入力生成を選ぶ。
-その後は Julia で最適化または測定を実行する。MPI ではランク 0 だけが生成する。
+その後は Julia で最適化または測定を実行する。MPI では各グループのランク 0 だけが生成する。
 Julia での入力生成だけを行う場合は `tool/vmcdry.jl stan.in` または
 `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output_dir="inputs")`
 を使う。既定の出力先は作業ディレクトリで、同名の生成ファイルは上書きする。
@@ -88,7 +88,8 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 [近藤格子鎖](../test/integration/reference/mvmc150/standard/kondo.in)は
 `model = "Kondo"` または `"KondoLattice"` とし、`J` は各サイトの局在スピンと
 伝導電子の結合、`nelec` は伝導電子数を表す。`L + nelec` は偶数でなければならない。
-出力は先頭の `L` サイトが局在スピン、後半が伝導電子となる。両模型で
+出力は先頭の `L` サイトが局在スピン、後半が伝導電子となる。
+`L = 1`、`nelec = 1` の近藤格子も 2 サイト系として生成できる。両模型で
 等方的な `J` の代わりに `Jx`、`Jy`、`Jz`（`Jx = Jy`）を指定できる。
 全模型で縦磁場 `h` に対応する。未対応の模型や設定には C 版を使う。
 
@@ -205,6 +206,18 @@ MPI.jl と同じ MPI の `mpiexec` を使う。最後の例では空白区切り
 `dirs` の先頭 2 件に 2 ランクずつ割り当てる。割り切れない場合は先頭のグループから
 1 ランクずつ多く割り当てる。各グループは指定されたディレクトリに移動し、
 独立に `namelist.def` と初期値を読み込む。異なる計算で出力先を共有しないこと。
+
+Standard モードでも MultiDef を利用できる。各ディレクトリに独立した
+`stan.in` を用意し、`-s` の後に `-m` を指定する。
+
+```sh
+printf '%s\n' hubbard spin > dirs
+mpiexec -n 4 julia -t1 --project=. tool/vmc.jl -s -m 2 dirs stan.in
+```
+
+この例では `hubbard/stan.in` と `spin/stan.in` を使い、各ディレクトリに
+定義ファイルを生成してから 2 ランクずつで計算する。C 版と同じく `-s` と
+`-e` は、それ以前の `-m` 設定を解除する。一度指定した `-s` は有効なまま残る。
 グループ数は 1 以上ランク数以下、ディレクトリ名は 255 バイト以内とする。
 
 `NVMCCalMode` に従い最適化または物理量測定を実行する。`initial.def` の指定を
@@ -218,6 +231,8 @@ CLI で `OptTrans` の射影重みを使うには C 版と同様に `-o` を指�
 省略時は定義があっても無効になる。Julia API は既定で定義があれば使用し、
 `opt_trans=false` で無効にできる。
 `-F N` には正の整数を指定する。Julia では毎ステップ出力ファイルを閉じる。
+`-m` と `-F` は C の `int` の範囲で先頭の十進整数を読み取り、後続の文字には
+警告を出す。入力ファイルと初期値ファイルの後に続く位置引数は無視する。
 
 一般軌道にスピン射影は適用できない。通常の粒子数固定計算で `NSPGaussLeg > 1` を
 指定すると、C 版と同様に警告を出して 1 に補正する。一般軌道で Lanczos または
@@ -293,6 +308,12 @@ Julia の物理量測定で別のディレクトリに出力した場合は `out
 `D` 指数、値の繰り返し（`3*0` など）、カンマ区切り、空行、行をまたぐ
 入力に対応する。空白を含む k 点の名前は引用符で囲む。
 この境界位相の処理と、占有数から期待値を測定する `Twist` 演算子は独立している。
+
+旧形式の 3 次元格子上の相関表には `julia tool/gen_frmsf.jl mesh.dat 8 6 4`
+のように各軸の点数を指定する。各軸は 2 点以上で、第 1 軸の添字を最も速く変える。
+4 行のヘッダー後の第 4、6、8、14 列から `up`、`down`、`density`、`s2` の
+FermiSurfer ファイルを作る。現行の `zvo_corr.dat` は経路データのため、
+格子の表示には `greenr2k` が直接書き出す `.frmsf` を使用する。
 
 ## 使い方
 

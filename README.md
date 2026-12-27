@@ -28,6 +28,11 @@ lattices. Run `julia --project=. tool/vmc.jl -s stan.in` in the working
 directory for the calculation. To generate only the Expert files
 with Julia, use `julia --project=. tool/vmcdry.jl stan.in`.
 See the [example inputs](test/integration/reference/mvmc150/standard).
+For separate Standard jobs in MPI, use
+`mpiexec -n 4 julia -t1 --project=. tool/vmc.jl -s -m 2 dirs stan.in`.
+Put one `stan.in` in each directory listed in `dirs`. The first rank of
+each group generates that group's Expert files. The order matters because
+`-s` clears an earlier `-m` setting.
 For a [Wannier90 model](test/integration/reference/mvmc150/standard/wannier90),
 place the `zvo_*.dat` inputs from `tool/respack2wan90.jl` beside `stan.in`.
 To generate the geometry directly from a Wannier90 calculation, run

@@ -4,18 +4,30 @@ module ExpertCLI
 using MPI
 using ..MVMCOptimizers: run_para_opt_from_namelist, run_phys_cal_from_namelist
 using MVMCExpertModeParsers: parse_namelist_content, parse_modpara_def, generate_standard_inputs
+using MVMCExpertModeParsers.StandardMode: print_mvmc_version
 using Printf
 
 const USAGE = """
-Usage: vmc.jl [-b] [-o] [-F interval] [-e | -m N dirs | -s] input [initial.def]
+Usage: vmc.jl [-b] [-o] [-F interval] [-e | -s] input [initial.def]
+       vmc.jl [-s] -m N [options] [--] dirs input [initial.def]
   -e   read an Expert namelist (default)
   -s   generate Expert inputs from Standard mode, then run the Julia solver
-  -m   divide MPI ranks among N directories
+  -m   divide MPI ranks among N directories (place -s before -m for Standard jobs)
   -o   use OptTrans weights specified by the namelist
   -b   write binary parameter records
   -F   maximum steps between flushes (Julia closes the files every step)
   -v, --version   print compatibility version and source revision
 Short options can be grouped, e.g. -beF2 or -om2 dirs input."""
+
+function option_number(flag, value)
+    # vmcmain.c uses strtol(..., 10), checks the C int range and warns on a suffix.
+    fields = match(r"^[\t-\r ]*([+-]?[0-9]+)(.*)$"s, value)
+    isnothing(fields) && error("Expected an integer for -$flag")
+    number = tryparse(Cint, fields[1]; base=10)
+    isnothing(number) && error("Integer out of range for -$flag")
+    isempty(fields[2]) || println(stderr, "warning: -$flag: Further characters after number: ", fields[2])
+    return Int(number)
+end
 
 function options(args)
     count = nothing
@@ -55,17 +67,16 @@ function options(args)
                 else
                     value = SubString(flags, nextind(flags, j))
                 end
-                number = tryparse(Cint, value; base=10)
-                isnothing(number) && error("Expected an integer for -$flag")
+                number = option_number(flag, value)
                 if flag == 'm'
-                    standard = false
-                    count = Int(number)
+                    count = number
                 else
                     number >= 1 || error("Expected -F with a positive interval")
                 end
                 break
             elseif flag in ('e', 's')
-                standard = flag == 's'
+                # Both flags clear MultiDef. Once set, Standard stays enabled.
+                standard |= flag == 's'
                 count = nothing
             elseif flag == 'o'
                 opt_trans = true
@@ -81,17 +92,9 @@ function options(args)
         end
     end
     first_input = isnothing(count) ? 1 : 2
-    first_input <= length(files) <= first_input+1 || error(USAGE)
+    first_input <= length(files) || error(USAGE)
     list = files[first_input]
-    if standard
-        if MPI.Comm_rank(MPI.COMM_WORLD) == 0
-            generator = get(ENV, "MVMC_150_DRY_BIN", Sys.which("vmcdry.out"))
-            isnothing(generator) ? generate_standard_inputs(list) : run(`$generator $list`)
-        end
-        MPI.Barrier(MPI.COMM_WORLD)
-        list = "namelist.def"
-    end
-    return (; count, binary, opt_trans, dirs=isnothing(count) ? nothing : files[1],
+    return (; count, binary, opt_trans, standard, dirs=isnothing(count) ? nothing : files[1],
             list, initial=get(files, first_input+1, nothing))
 end
 
@@ -124,20 +127,31 @@ function split_jobs(count, path)
 end
 
 function run_job(opt, group)
-    files = parse_namelist_content(read(opt.list, String))
+    comm = isnothing(group) ? MPI.COMM_WORLD : group
+    root = MPI.Comm_rank(comm) == 0
+    list = opt.list
+    # In MultiDef, each group has already changed to its own working directory.
+    if opt.standard
+        if root
+            generator = get(ENV, "MVMC_150_DRY_BIN", Sys.which("vmcdry.out"))
+            isnothing(generator) ? generate_standard_inputs(list) : run(`$generator $list`)
+        end
+        MPI.Barrier(comm)
+        list = "namelist.def"
+    end
+    files = parse_namelist_content(read(list, String))
     para = only(file for (key,file) in files if lowercase(key) == "modpara")
-    result = parse_modpara_def(joinpath(dirname(opt.list), para))
+    result = parse_modpara_def(joinpath(dirname(list), para))
     result.success || error(result.error_message)
     p = result.data
     output_dir = isempty(p.output_dir) ? "output" : p.output_dir
     mode = any(x -> first(x) in ("OrbitalGeneral", "OrbitalParallel"), files) ? :fsz : :real
     # Solver dispatch uses the flags read from the orbital and RBM definitions.
     args = (; mode, output_dir, binary_output=opt.binary, opt_trans=opt.opt_trans, _group=group, _cli=true)
-    root = MPI.Comm_rank(isnothing(group) ? MPI.COMM_WORLD : group) == 0
     if p.vmc_calc_mode == 1
-        job = run_phys_cal_from_namelist(opt.list; opt_para=opt.initial, args...)
+        job = run_phys_cal_from_namelist(list; opt_para=opt.initial, args...)
     elseif p.vmc_calc_mode == 0
-        job = run_para_opt_from_namelist(opt.list; nsteps=p.nsr_opt_itr_step,
+        job = run_para_opt_from_namelist(list; nsteps=p.nsr_opt_itr_step,
                                          initial_def=opt.initial, args...)
         if root
             for table in (opt.binary ? ("out",) : ("out", "var"))
@@ -158,13 +172,7 @@ function print_info(action)
     if action === :help
         println(USAGE)
     else
-        root = dirname(dirname(@__DIR__))
-        revision = try
-            strip(read(pipeline(`git -C $root rev-parse --short=8 HEAD`; stderr=devnull), String))
-        catch
-            "unknown"
-        end
-        println("Julia-mVMC version 1.5.0 ($revision)")
+        print_mvmc_version()
     end
 end
 
@@ -201,7 +209,7 @@ end
 if ccall(:jl_generating_output, Cint, ()) != 0
     precompile(main, (Vector{String},))
     for initial in (String, Nothing)
-        args = NamedTuple{(:count,:binary,:opt_trans,:dirs,:list,:initial),Tuple{Nothing,Bool,Bool,Nothing,String,initial}}
+        args = NamedTuple{(:count,:binary,:opt_trans,:standard,:dirs,:list,:initial),Tuple{Nothing,Bool,Bool,Bool,Nothing,String,initial}}
         precompile(run_job, (args, Nothing))
     end
 end

@@ -155,14 +155,21 @@ function lattice_settings!(options, input_dir)
     box = if linear
         l = take("L", 0)
         l > 0 || throw(ArgumentError("Expected positive length L"))
+        take("Height", 1) == 1 || throw(ArgumentError("Chains and ladders require Height=1"))
         Supercell(((1,0,0), (0,l,0), (0,0,1)))
     else
-        read_box!(options, "", UNIT_CELL; three_dimensional)
+        read_box!(options, "", UNIT_CELL)
     end
-    box.count * basis >= 2 || throw(ArgumentError("Expected at least two sites"))
     box.count <= isqrt(typemax(Cint)) ÷ basis || throw(ArgumentError("Nsite² exceeds C index range"))
-    subbox = read_box!(options, "sub", box.vectors; three_dimensional)
+    subbox = read_box!(options, "sub", box.vectors)
     mapping = cell_map(box, subbox)
+    if !three_dimensional && any(point -> point[3] != 0, mapping.cells)
+        # StdFace_FindSite searches for the source at height zero without
+        # folding it first. A skew box may have no such representative.
+        all(p -> haskey(mapping.index, (p[1], p[2], 0)), mapping.cells) ||
+            throw(ArgumentError("A planar lattice needs every bond source at height zero"))
+        @warn "In planar mVMC 1.5 lattices, Height repeats bonds at height zero. Local terms use every cell."
+    end
     phase0 = take("phase0", 0.0)
     phase2 = three_dimensional ? take("phase2", 0.0) : 0.0
     phases = linear ? (0.0, phase0, 0.0) : (phase0, take("phase1", 0.0), phase2)
@@ -181,6 +188,10 @@ function lattice_settings!(options, input_dir)
     return (; mapping..., kind, basis, phases, twists, anti, vectors, bonds, groups,
             wannier, rectangular, three_dimensional, conventional)
 end
+
+# StdFace_SetLabel always passes iH=0 for a planar lattice. The local
+# Hamiltonian and the variational parameters retain the full cell index.
+bond_origin(grid, p) = grid.three_dimensional ? p : (p[1], p[2], 0)
 
 function write_geometry(io, p)
     grid = p.grid

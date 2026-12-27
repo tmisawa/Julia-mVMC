@@ -108,6 +108,57 @@ function model_parameters!(options, model, grid)
     return (; field, transverse, t, v, u, mu, j)
 end
 
+# StdFace's lattice readers reject some unused couplings explicitly and
+# leave others unreferenced. Only match the latter after consuming the
+# active couplings, so conflicting shared and directional terms still fail.
+function unused_bond(kind, model, key)
+    m = match(r"^([jtv])([012]?'{1,2})([xyz]*)$", key)
+    isnothing(m) && return false
+    family, suffix, component = m.captures
+    spin = family == "j"
+    isempty(component) || (spin && component in SPIN_COMPONENTS) || return false
+    if kind == :ladder
+        return suffix in ("0'", "''", "0''", "1''", "2''")
+    elseif kind == :kagome
+        return endswith(suffix, "''")
+    elseif kind == :chain
+        suffix in ("1''", "2''") && return true
+        return spin ? model != :spin && suffix in ("'", "''") :
+                      model == :spin && suffix in ("0'", "''", "0''")
+    elseif kind == :square
+        suffix == "2''" && return true
+        return spin && model != :spin && suffix in ("0'", "1'", "''", "0''", "1''")
+    elseif kind == :triangular
+        return spin && model != :spin && suffix in ("'", "''")
+    elseif kind == :honeycomb
+        return spin ? model != :spin && (endswith(suffix, "''") || suffix in ("0'", "1'", "2'")) :
+                      model == :spin && endswith(suffix, "''")
+    end
+    return false
+end
+
+function check_unused!(options, model, grid)
+    isempty(options) && return
+    ignored = String[]
+    for key in sort!(collect(keys(options)))
+        if grid.kind != :wannier90 && (key in ("lambda", "lambda_j", "lambda_u", "alpha", "doublecounting") ||
+                occursin(r"^cutoff_(length_[tuj]|[tuj]([wlh]|_a[012][wlh])?)$", key))
+            option!(options, key, key == "doublecounting" ? "" : 0.0)
+        elseif !grid.three_dimensional && key in ("hlength", "hx", "hy", "hz", "wz", "lz", "phase2")
+            # StdFace_InitSite resets these values for all planar lattices.
+            option!(options, key, 0.0)
+        elseif unused_bond(grid.kind, model, key)
+            startswith(key, "t") ? hopping!(options, key) : option!(options, key, 0.0)
+        else
+            continue
+        end
+        push!(ignored, key)
+    end
+    isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
+                                             join(sort!(collect(keys(options))), ", ")))
+    @warn "mVMC 1.5 ignores these Standard keywords for $(grid.kind) $model" keywords=join(ignored, ", ")
+end
+
 function settings(options, input_dir)
     take(name, default) = option!(options, name, default)
     name = lowercase(take("model", ""))
@@ -132,6 +183,8 @@ function settings(options, input_dir)
         throw(ArgumentError("Nsite² exceeds C index range"))
     n = ncells * grid.basis
     nsite = layers * n
+    # One Kondo cell already contains a local spin and an itinerant site.
+    nsite >= 2 || throw(ArgumentError("Expected at least two sites"))
     nlocal = model == :hubbard ? 0 : n
     electrons = model == :spin ? 0 : take("Ncond", -1)
     if model != :spin && !(0 < electrons <= 2n)
@@ -192,8 +245,7 @@ function settings(options, input_dir)
         NSplitSize=take("NSplitSize", 1), NStore=take("NStore", 1), NSRCG=take("NSRCG", 0),
     )
     couplings = model_parameters!(options, model, grid)
-    isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
-                                             join(sort!(collect(keys(options))), ", ")))
+    check_unused!(options, model, grid)
     return (; model, n, ncells, sub, nsite, nlocal, layers, parallel, grid, complex_type, correlations,
             parameters, couplings)
 end
@@ -228,7 +280,7 @@ include("parallel_orbitals.jl")
 include("plots.jl")
 
 """
-    generate_standard_inputs(path; output_dir=pwd())
+    generate_standard_inputs(path; output_dir=pwd(), check_hamiltonian=true)
 
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
 spin or Kondo model on a chain, ladder, square, triangular, honeycomb, kagome,
@@ -244,8 +296,12 @@ orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.
 Return the path to namelist.def. Unimplemented settings are rejected
 before writing files. Like vmcdry.out, replace generated files on a rerun.
+
+Set `check_hamiltonian=false` for the vmcdry.out behavior of writing complex
+terms with real wave functions and spin-changing InterAll at fixed Sz.
+The solver still rejects incompatible combinations when reading these files.
 """
-function generate_standard_inputs(path; output_dir=pwd())
+function generate_standard_inputs(path; output_dir=pwd(), check_hamiltonian::Bool=true)
     input_dir = isfile(joinpath(output_dir, "zvo_geom.dat")) ? output_dir : dirname(abspath(path))
     p = settings(read_options(path), input_dir)
     mkpath(output_dir)
@@ -256,7 +312,7 @@ function generate_standard_inputs(path; output_dir=pwd())
             push!(files, name => filename)
         end
         emit(io -> write_modpara(io, p.parameters), "ModPara", "modpara.def")
-        write_hamiltonian(emit, p)
+        write_hamiltonian(emit, p; check_hamiltonian)
         p.correlations != :none && write_correlations(emit, p)
         write_variational(emit, p)
         open(io -> write_geometry(io, p), joinpath(dir, "geometry.dat"), "w")
@@ -298,6 +354,31 @@ function generate_standard_inputs(path; output_dir=pwd())
         end
     end
     return joinpath(output_dir, "namelist.def")
+end
+
+# Both mVMC executables report the same compatibility version and revision.
+function print_mvmc_version(io=stdout)
+    root = normpath(@__DIR__, "..", "..", "..")
+    revision = try
+        strip(read(pipeline(`git -C $root rev-parse --short=8 HEAD`; stderr=devnull), String))
+    catch
+        "unknown"
+    end
+    println(io, "Julia-mVMC version 1.5.0 ($revision)")
+end
+
+function vmcdry(args; io=stdout, program=PROGRAM_FILE, output_dir=pwd())
+    if isempty(args)
+        println(io, "Usage: $program StdFace.def")
+        return 1
+    elseif first(args) in ("-v", "--version")
+        print_mvmc_version(io)
+    else
+        # Like src/mVMC/vmcdry.c, process just the first argument. The
+        # standalone generator can produce files for later manual editing.
+        generate_standard_inputs(first(args); output_dir, check_hamiltonian=false)
+    end
+    return 0
 end
 
 end # module

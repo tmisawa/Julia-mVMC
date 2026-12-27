@@ -57,7 +57,8 @@ function write_gnuplot(io, grid, offset)
         @printf(io, "set label \"%d\" at %f, %f center front\n", index, pos...)
         return pos
     end
-    for point in grid.cells, bond in grid.bonds
+    for cell in grid.cells, bond in grid.bonds
+        point = bond_origin(grid, cell)
         # Ladder diagonals (2 and 2') both use the nearest-bond style.
         style = grid.kind == :ladder ? (bond.suffix == "1'" ? 2 : 1) : length(bond.suffix)
         for reverse in (true, false)

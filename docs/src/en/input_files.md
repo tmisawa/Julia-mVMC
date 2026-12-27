@@ -20,6 +20,13 @@ directory. Use `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output
 to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`.
 This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 
+The standalone `tool/vmcdry.jl` accepts `-v` or `--version`. Like C
+`vmcdry.out`, it can write files that need editing before a calculation.
+For example, a complex transfer with real parameters or a spin-changing
+`InterAll` at fixed `2Sz` will fail the solver's input checks. The Julia
+function checks these combinations before writing by default. Pass
+`check_hamiltonian=false` to generate the same files as the standalone tool.
+
 Standard input accepts double quotes and spaces in keywords and names.
 For example, `model = "Fermion Hubbard"` and `lattice = Square Lattice`
 select the Hubbard model on a square lattice. Spaces in `CParaFileHead`
@@ -27,6 +34,12 @@ are removed, so `"My Params"` gives `MyParams`. Use decimal integers for
 site counts and iteration counts. As in StdFace, integer fields read only
 the leading signed digits, so both `L=4.75` and `L=4e2` select length 4.
 Julia also accepts `#` and `//` comments at the end of a line.
+
+Julia warns when StdFace accepts a keyword but leaves it unused for the
+selected model and lattice. Examples include Wannier90 cutoffs on a square
+lattice, `phase2` in a planar model and `J2''` on kagome. Remove the listed
+keywords to suppress the warning. Unknown names, incompatible parameters
+and conflicting shared and directional couplings still raise errors.
 
 For chains, ladders and planar lattices, run `gnuplot lattice.gp` to check
 site numbers and bonds across periodic boundaries. Kondo labels refer to
@@ -57,7 +70,9 @@ For a spin-1/2 chain set `model = "Spin"`, specify `2Sz` and omit
 `nelec`. Use `J`, `J'` and `J''` for exchange through third neighbors.
 For a Kondo chain set `model = "Kondo"`, use `J` for the on-site coupling
 and set `nelec` to the conduction electron count. The sum of `L` and
-`nelec` must be even. Both models accept XXZ couplings with equal `Jx`
+`nelec` must be even. A single Kondo cell with `L = 1` and `nelec = 1`
+has two sites in the generated input, a local spin at site 0 and an
+itinerant site at 1. Both models accept XXZ couplings with equal `Jx`
 and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
 
 A `ladder` has `W` legs and `L` rungs. The width is open. Use `phase0`
@@ -97,6 +112,18 @@ Unspecified components inherit the corresponding full-box components.
 Each full-box vector must be an integer combination of the two variational
 cell vectors. The upper limit on `abs(NMPTrans)` is the absolute value
 of their determinant.
+
+Planar lattices also accept `Height` and `Hsub`. For a rectangular
+variational cell, setting any of `Wsub`, `Lsub`, `Hsub` sets the other
+unspecified lengths to 1. The limit on `abs(NMPTrans)` then becomes
+`Wsub*Lsub*Hsub`. All three axes are available for sublattice vectors.
+
+Use `Height=1` for ordinary planar models, chains and ladders. With a
+larger height on square, triangular, honeycomb or kagome lattices, mVMC
+1.5.0 assigns local terms to every cell but repeats the bonds at height
+zero. Julia warns about this convention and rejects skew boxes that lack
+a height-zero representative for a bond source. For bonds along all three
+axes, choose a three-dimensional lattice.
 
 For `orthorhombic` (`cubic`), `fco` (`fcc`) and `pyrochlore`, specify
 `W`, `L` and `Height` in unit cells. Use `Wsub`, `Lsub` and `Hsub` for the
@@ -162,7 +189,13 @@ The alternative `OrbitalGeneral` file groups parallel parameters by spin.
 The active `Orbital` and `OrbitalParallel` pair interleaves them.
 
 To model spin flips, use a GC model or `2Sz = -1`. The transverse fields
-`Gamma` and `Gamma_y` couple to the x and y spin components. For the spin
+`Gamma` and `Gamma_y` couple to the x and y spin components. For itinerant
+electrons, StdFace drops each component whose half-field magnitude is below
+`1e-12` before combining the two transfer entries. For localized spins it
+applies that cutoff to the combined complex entry. This distinction also
+applies to the two sets of sites in a Kondo lattice.
+
+For the spin
 exchange or on-site Kondo interaction, specify the diagonal components
 `Jx`, `Jy`, `Jz` and any of `Jxy`, `Jyx`, `Jxz`, `Jzx`, `Jyz`, `Jzy`.
 Unspecified components are zero. For a direction-dependent bond, put the

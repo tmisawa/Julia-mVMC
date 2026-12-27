@@ -3,7 +3,8 @@ using MVMCOptimizers, Test
 @testset "Expert CLI options" begin
     cli = MVMCOptimizers.ExpertCLI
     opts = cli.options(["-o", "-F", "2", "-b", "-m", "2", "dirs", "list", "restart"])
-    @test opts == (count=2, binary=true, opt_trans=true, dirs="dirs", list="list", initial="restart")
+    @test opts == (count=2, binary=true, opt_trans=true, standard=false, dirs="dirs",
+                   list="list", initial="restart")
     @test cli.options(["-obF2", "-m2", "dirs", "list", "restart"]) == opts
     @test cli.options(["-bF", "2", "-om", "2", "dirs", "list", "restart"]) == opts
     @test cli.options(["-be", "list"]) == cli.options(["-b", "-e", "list"])
@@ -14,6 +15,22 @@ using MVMCOptimizers, Test
     @test cli.options(["-eh"]) === :help
     @test !cli.options(["-e", "list"]).opt_trans
     @test cli.options(["-m", "0", "-e", "list"]).count === nothing
+    @test cli.options(["-sm2", "dirs", "list", "restart"]) ==
+          cli.options(["-s", "-m", "2", "--", "dirs", "list", "restart"])
+    @test cli.options(["-seom2", "-b", "dirs", "list", "restart"]) == merge(opts, (; standard=true))
+    @test cli.options(["-m2", "-s", "list"]) == cli.options(["-s", "list"])
+    @test cli.options(["-s", "list"]).standard
+    @test cli.options(["-m2", "dirs", "list", "restart", "unused"]).initial == "restart"
+    mktemp() do _, io
+        redirect_stderr(io) do
+            @test cli.options(["-obF+2x", "-m", "\t002.5", "dirs", "list", "restart"]) == opts
+        end
+        seekstart(io)
+        warnings = readlines(io)
+        @test length(warnings) == 2
+        @test occursin("-F", warnings[1]) && endswith(warnings[1], "x")
+        @test occursin("-m", warnings[2]) && endswith(warnings[2], ".5")
+    end
     @test cli.options(["--", "-list"]).list == "-list"
     @test_throws ErrorException cli.options(["-F", "0", "list"])
     @test_throws ErrorException cli.options(["-m", "invalid", "dirs", "list"])
@@ -23,6 +40,9 @@ using MVMCOptimizers, Test
     @test_throws ErrorException cli.options(["-bF0", "list"])
     @test_throws ErrorException cli.options(["-em"])
     @test_throws ErrorException cli.options(["-m2147483648", "dirs", "list"])
+    @test_throws ErrorException cli.options(["-m-2147483649x", "dirs", "list"])
+    @test_throws ErrorException cli.options(["-F", "+x", "list"])
+    @test_throws ErrorException cli.options(["-F", "  99999999999999999999999999", "list"])
 end
 
 import MVMCExpertModeParsers

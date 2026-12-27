@@ -8,8 +8,12 @@ function merge_terms(terms::Vector{Pair{K,V}}; symmetric=false) where {K,V}
         if symmetric && haskey(sums, reverse(key))
             key = reverse(key)
         end
-        haskey(sums, key) || push!(order, key)
-        sums[key] = get(sums, key, zero(V)) + value
+        if haskey(sums, key)
+            sums[key] += value
+        else
+            push!(order, key)
+            sums[key] = value
+        end
         isfinite(sums[key]) || throw(ArgumentError("Nonfinite coefficient at $key"))
     end
     return [key => sums[key] for key in order if abs(sums[key]) > 1e-6]
@@ -30,7 +34,7 @@ function add_hopping!(terms, to, from, value)
     end
 end
 
-function lattice_terms(p)
+function lattice_terms(p; check_hamiltonian=true)
     c = p.couplings
     hops = Pair{NTuple{4,Int},ComplexF64}[]
     products = Pair{SpinProduct,ComplexF64}[]
@@ -47,8 +51,22 @@ function lattice_terms(p)
             value = mu + (spin == 0 ? c.field : -c.field) / 2
             abs(value) >= 1e-12 && push!(hops, (i, spin, i, spin) => value)
         end
-        if abs(c.transverse) >= 1e-12
-            push!(hops, (i,1,i,0) => c.transverse, (i,0,i,1) => conj(c.transverse))
+        if i < p.nlocal
+            # StdFace_MagField combines both axes before calling StdFace_trans.
+            if abs(c.transverse) >= 1e-12
+                push!(hops, (i,1,i,0) => c.transverse, (i,0,i,1) => conj(c.transverse))
+            end
+        else
+            # StdFace_HubbardLocal emits the two axes separately. Each must
+            # pass the transfer cutoff before the duplicate rows are summed.
+            x, y = reim(c.transverse)
+            if abs(x) >= 1e-12
+                push!(hops, (i,1,i,0) => x, (i,0,i,1) => x)
+            end
+            if abs(y) >= 1e-12
+                field_y = im * y
+                push!(hops, (i,1,i,0) => field_y, (i,0,i,1) => -field_y)
+            end
         end
     end
     basis = p.grid.basis
@@ -78,10 +96,12 @@ function lattice_terms(p)
             wannier_cell!(terms, p, origin, offset)
             continue
         end
+        source = bond_origin(p.grid, origin)
+        source_offset = source == origin ? offset : p.grid.index[source] * basis
         for d in indices
             bond = p.grid.bonds[d]
-            position = origin .+ bond.shift
-            i = offset + bond.source
+            position = source .+ bond.shift
+            i = source_offset + bond.source
             j = grid_index(p.grid, position) * basis + bond.target
             if p.model == :spin
                 add_spin!(terms, i, j, c.j[d])
@@ -103,10 +123,10 @@ function lattice_terms(p)
     # Every InterAll product generated here changes spin in at least one
     # bilinear. At fixed Sz C checks each bilinear separately, even if their
     # product conserves Sz. The spin-conserving XXZ case uses Exchange.
-    if !isempty(interall) && p.parameters.var"2Sz" ∉ (nothing, -1)
+    if check_hamiltonian && !isempty(interall) && p.parameters.var"2Sz" ∉ (nothing, -1)
         throw(ArgumentError("Spin-changing InterAll requires a GC model or 2Sz=-1"))
     end
-    if p.complex_type == 0 &&
+    if check_hamiltonian && p.complex_type == 0 &&
        (any(t -> !isreal(t.second), transfer) || any(t -> !isreal(t.second), interall))
         throw(ArgumentError("Complex interactions require ComplexType=1"))
     end
@@ -127,14 +147,14 @@ function write_pairs(emit, name, description, pairs)
     end
 end
 
-function write_hamiltonian(emit, p)
+function write_hamiltonian(emit, p; check_hamiltonian=true)
     emit("LocSpin", "locspn.def") do io
         header(io, "NlocalSpin", p.nlocal, "========i_1LocSpn_0IteElc ======"; width=32)
         for i in 0:p.nsite-1
             @printf(io, "%5d  %5d\n", i, Int(i < p.nlocal))
         end
     end
-    terms = lattice_terms(p)
+    terms = lattice_terms(p; check_hamiltonian)
     emit("Trans", "trans.def") do io
         header(io, "NTransfer", length(terms.transfer), "========i_j_s_tijs======"; width=24)
         for (indices, value) in terms.transfer
