@@ -202,6 +202,62 @@ end
     end
 end
 
+@testset "GC Lanczos final bootstrap and refinement" begin
+    # In the first case the initial local energy is unresolved. The second
+    # visits a proposal that is accepted only after exact refinement.
+    for (seed, calls, accepted, attempts, energy, variance) in (
+        (22, 32, 0, 2, -5.631336752982562, 7.913135319025269),
+        (17, 54, 1, 1, -4.818627956059557, 1.796825463697321),
+    )
+        mktempdir() do dir
+            input = joinpath(dir, "inputs")
+            cp(joinpath(@__DIR__, "reference", "mvmc150", "gc", "PLAPBC", "inputs"), input)
+            list = joinpath(input, "namelist.def")
+            open(joinpath(input, "modpara.def"), "a") do io
+                println(io, "\nNVMCWarmUp 32\nNVMCSample 128\nRndSeed $seed")
+            end
+            opt_para = joinpath(input, "initial.def")
+            v = parse.(Float64, split(read(opt_para, String)))
+            if seed == 22
+                v[7] = 40
+            else
+                for i in 7:3:36
+                    v[i] = 800*(mod(i-1, 4)-1)
+                end
+            end
+            write(opt_para, join(v, ' '), "\n")
+            output_dir = joinpath(dir, "native")
+            function capture(f, name)
+                path = joinpath(dir, name)
+                open(path, "w") do io
+                    redirect_stdout(f, io)
+                end
+                return readlines(path)
+            end
+            log = capture("native.log") do
+                run_phys_cal_from_namelist(list; mode=:fsz, opt_para, output_dir)
+            end
+            refinement = "GC Lanczos refinement: chain=0 calls=$calls accepted=$accepted exact_zero=0 max_precision=128"
+            bootstrap = "GC Lanczos bootstrap: chains=1 attempts=$attempts exact_zero=0 numeric_zero=0 local_energy=$(attempts-1) exhausted=0"
+            @test count(==(refinement), log) == 1
+            @test count(==(bootstrap), log) == 1
+            @test count(startswith("GC Lanczos energy check: E_coeff="), log) == 1
+            result(out) = parse.(Float64, split(last(readlines(joinpath(out, "zvo_pl_out_001.dat")))))
+            row = result(output_dir)
+            @test row[1] ≈ energy atol=1e-9
+            @test row[3] ≈ variance atol=1e-9
+            if haskey(ENV, "MVMC_150_REFINED_BIN")
+                reference = capture("c.log") do
+                    run_mvmc_150(list; opt_para, executable=ENV["MVMC_150_REFINED_BIN"])
+                end
+                @test refinement in reference
+                @test bootstrap in reference
+                @test row ≈ result(joinpath(input, "output")) atol=1e-8 rtol=0
+            end
+        end
+    end
+end
+
 @testset "Grand canonical first-step Power-Lanczos" begin
     mktempdir() do dir
         # This chain meets the block requirements, but its 10 samples

@@ -69,7 +69,7 @@ function power_walk(mask, p, rng, n, logweight)
         u=Float64(power_word!(rng)>>11)*0x1p-53
         v=logweight(proposed)
         isfinite(v) || v == -Inf || error("Nonfinite Lanczos sampling weight")
-        if log(u) < v-w
+        if power_log(u) < v-w
             mask, w=proposed, v
         end
     end
@@ -146,6 +146,7 @@ function stabilized_bin(
     complex_mode,
     index,
     ctx,
+    diagnostics,
 ) where {K}
     p=data.modpara
     M=p.nvmc_sample
@@ -239,8 +240,6 @@ function stabilized_bin(
     end
     total=dropdims(sum(matrices; dims = 4); dims = 4)
     sol=power_solve(total)
-    leave=[power_solve(total-matrices[:, :, :, j]).second for j = 1:blocks]
-    second_se=sqrt((blocks-1)/blocks)*norm(leave .- sum(leave)/blocks)
     coeff = power_coefficients(sol.c, scales)
     polar_coeff = power_polar.(coeff)
     scratch = similar(polar_coeff)
@@ -249,24 +248,29 @@ function stabilized_bin(
         trim_cache!()
         return 2*wave(x, 0).logabs
     end
-    refinement = gc ? GCRefinement(cache, coeff) : nothing
-    final_walk(x, n) = gc ? gc_final_walk(x, cache, final, n, logdensity, wave, refinement) :
+    gc && (diagnostics.coefficient_energy = conj(sol.coefficient_energy))
+    refinement = gc ? GCRefinement(cache, coeff, diagnostics) : nothing
+    final_walk(x, n) = gc ? gc_final_walk(x, cache, final, n, trim_cache!, wave, refinement) :
                             power_walk(x, model, final, n, logdensity)
     stats=zeros(ComplexF64, gc ? 3blocks+2+2p.nsite : blocks+1)
     power_stage!(ctx, stats) do
-        mask=zero(K)
-        for attempt = 1:1024
-            mask=gc ? power_start(K, cache, final; global_draw = iseven(attempt)) :
-                 power_start(K, p, final)
-            isfinite(logdensity(mask)) && break
+        if gc
+            mask = gc_final_start(K, cache, final, trim_cache!, wave, diagnostics)
+        else
+            mask=zero(K)
+            for attempt = 1:1024
+                mask=power_start(K, p, final)
+                isfinite(logdensity(mask)) && break
+            end
+            isfinite(logdensity(mask)) || error("Zero final-state amplitude")
         end
-        isfinite(logdensity(mask)) || error("Zero final-state amplitude")
         mask=final_walk(mask, warmup)
         energy=zeros(ComplexF64, M)
         for j = 1:M
             mask=final_walk(mask, sweep)
-            energy[j] = gc && haskey(refinement.energies, mask) ?
-                refinement.energies[mask] : power_ratio(wave(mask, 1), wave(mask, 0))
+            energy[j] = gc && haskey(refinement.points, mask) ?
+                power_ratio(refinement.points[mask].energy, POWER_ONE) :
+                power_ratio(wave(mask, 1), wave(mask, 0))
             isfinite(energy[j]) || error("Nonfinite final Lanczos local energy")
             b=(ctx.group1*M+j-1)÷width+1
             stats[b]+=energy[j]
@@ -279,6 +283,10 @@ function stabilized_bin(
         end
         stats[blocks+1]=M/(2power_tau(energy))
     end
+    # The reference runs the final chains before leave-one-block-out
+    # validation, so even a rejected jackknife has chain diagnostics.
+    leave=[power_solve(total-matrices[:, :, :, j]).second for j = 1:blocks]
+    second_se=sqrt((blocks-1)/blocks)*norm(leave .- sum(leave)/blocks)
     # _power! follows the classic bra convention. The stabilized estimator
     # reports the local energy of the ket for Hermitian H.
     E=conj(sum(stats[1:blocks])/N)
@@ -306,6 +314,17 @@ function stabilized_bin(
         return blocks, stats, normalized, (row..., count)
     end
     return blocks, stats, normalized, row
+end
+
+function power_report_energy(io, row, diagnostics)
+    kind = diagnostics === nothing ? "" : " (grand canonical)"
+    @printf(io, "Stabilized power-Lanczos%s: E=%.17g +/- %.6g, variance=%.17g +/- %.6g\n",
+            kind, row[1], row[2], row[3], row[4])
+    if diagnostics !== nothing && isfinite(diagnostics.coefficient_energy)
+        z = diagnostics.coefficient_energy
+        @printf(io, "GC Lanczos energy check: E_coeff=%.17g%+.17gi E_final=%.17g%+.17gi E_final-E_coeff=%.6g energy_se=%.6g\n",
+                real(z), imag(z), row[1], row[5], row[1]-real(z), row[2])
+    end
 end
 
 function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
@@ -349,14 +368,12 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
     N=chains*M
     for bin = 0:(p.n_data_qty_smp-1)
         index=p.n_data_idx_start+bin
-        blocks, stats, coeff, row=stabilized_bin(
-            cache,
-            data,
-            state,
-            complex_mode,
-            index,
-            ctx,
-        )
+        diagnostics = p.grand_canonical ? GCFinalDiagnostics() : nothing
+        blocks, stats, coeff, row = try
+            stabilized_bin(cache, data, state, complex_mode, index, ctx, diagnostics)
+        finally
+            p.grand_canonical && gc_report_final!(stdout, ctx, chains, diagnostics)
+        end
         power_stage!(ctx, Int[]) do
             is_output_rank(ctx) || return
             output_time!(data, state, bin + 1, dir)
@@ -387,6 +404,7 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
                 )
                 println(io, join(row, " "))
             end
+            independent || power_report_energy(stdout, row, diagnostics)
         end
         callback===nothing || callback(bin, data, complex(row[1], row[5]), 0)
     end

@@ -68,16 +68,82 @@ function gc_add_scaled!(dst, src, scale)
     return dst
 end
 
+Base.@kwdef mutable struct GCFinalDiagnostics
+    calls::Int = 0
+    accepted::Int = 0
+    exact_zero::Int = 0
+    max_precision::Int = 0
+    attempts::Int = 0
+    initial_exact_zero::Int = 0
+    initial_numeric_zero::Int = 0
+    initial_local_energy::Int = 0
+    exhausted::Bool = false
+    coefficient_energy::ComplexF64 = NaN + NaN*im
+end
+
+# Collect per-chain counts before writing. Concurrent println calls from
+# different leaders can splice two diagnostics into a single output line.
+function gc_report_final!(io, ctx, chains, d)
+    counts = zeros(Int, 5 + 4*chains)
+    if ctx.rank1 == 0
+        counts[1:5] .= (d.attempts, d.initial_exact_zero, d.initial_numeric_zero,
+                        d.initial_local_energy, Int(d.exhausted))
+        offset = 5 + 4*ctx.group1
+        counts[offset+1:offset+4] .= (d.calls, d.accepted, d.exact_zero, d.max_precision)
+    end
+    allreduce_sum!(ctx, counts)
+    is_output_rank(ctx) || return
+    for chain in 0:chains-1
+        offset = 5 + 4*chain
+        calls, accepted, nodes, bits = @view counts[offset+1:offset+4]
+        iszero(calls) && continue
+        println(io, "GC Lanczos refinement: chain=$chain calls=$calls accepted=$accepted ",
+            "exact_zero=$nodes max_precision=$bits")
+    end
+    println(io, "GC Lanczos bootstrap: chains=$chains attempts=$(counts[1]) ",
+        "exact_zero=$(counts[2]) numeric_zero=$(counts[3]) ",
+        "local_energy=$(counts[4]) exhausted=$(Int(counts[5]>0))")
+end
+
+# The starting point must have both a resolved amplitude and a usable
+# local energy. Alternate the initial-sector draw and a global draw.
+function gc_final_start(::Type{K}, cache, final, trim_cache!, wave, d) where {K}
+    for attempt in 1:1024
+        mask = power_start(K, cache, final; global_draw=iseven(attempt))
+        d.attempts += 1
+        trim_cache!()
+        phi = wave(mask, 0)
+        if power_exact_zero(phi)
+            d.initial_exact_zero += 1
+        elseif phi.logabs == -Inf
+            d.initial_numeric_zero += 1
+        elseif !power_energy_available(wave(mask, 1), phi)
+            d.initial_local_energy += 1
+        else
+            return mask
+        end
+    end
+    d.exhausted = true
+    error("No valid initial GC Lanczos final state after 1024 attempts")
+end
+
+struct GCRefinedPoint
+    logweight::Float64
+    energy::KrylovAmplitude
+end
+
 struct GCRefinement{K,B}
     gc::GrandCanonicalCache{K,B}
     coeff::NTuple{2,GCExact}
     tables::NTuple{3,Dict{K,GCExpression}}
-    energies::Dict{K,ComplexF64}
+    points::Dict{K,GCRefinedPoint}
     nodes::Set{K}
+    stats::GCFinalDiagnostics
 end
-function GCRefinement(cache::GCPowerCache{K}, c) where {K}
+
+function GCRefinement(cache::GCPowerCache{K}, c, stats) where {K}
     return GCRefinement(cache.gc, (GCExact(c[1]), GCExact(c[2])),
-        ntuple(_ -> Dict{K,GCExpression}(), 3), Dict{K,ComplexF64}(), Set{K}())
+        ntuple(_ -> Dict{K,GCExpression}(), 3), Dict{K,GCRefinedPoint}(), Set{K}(), stats)
 end
 
 function gc_exact_power(r, mask, order)
@@ -155,11 +221,17 @@ function gc_enclose(expr, shift, bits)
     return (; z, radius, lo=abs2(z)-width, hi=abs2(z)+width)
 end
 
-function gc_exact_accept(x, y, u)
+function gc_exact_accept(x, y, u, stats=GCFinalDiagnostics())
     isempty(y) && return false
     isempty(x) && error("Exact zero in the current GC state")
+    # A common exponent cancels. An exact rational rejection needs
+    # no MPFR evaluation, even on the equality boundary.
+    if length(x) == length(y) == 1 && only(keys(x)) == only(keys(y))
+        abs2(only(values(y))) <= GCReal(u)*abs2(only(values(x))) && return false
+    end
     shift = max(maximum(keys(x)), maximum(keys(y)))
     for bits in (128, 256, 512, 1024, 2048, 4096)
+        stats.max_precision = max(stats.max_precision, bits)
         a = gc_enclose(x, shift, bits)
         b = gc_enclose(y, shift, bits)
         a.lo > 0 || continue
@@ -169,58 +241,97 @@ function gc_exact_accept(x, y, u)
     error("GC acceptance unresolved at 4096 bits")
 end
 
-function gc_exact_energy(y, h)
+# Bound the relative error of each operand and each basis image. Requiring
+# 82 bits on both operands leaves at least 80 bits on their quotient.
+gc_narrow(a) = a.lo > 0 && a.radius^2 * (big(1)<<164) <= a.lo
+
+# Export the certified center without converting exp(shift) or the absolute
+# magnitude to Float64. The exported log is used on the next ordinary step.
+function gc_export_center(z, shift, bits)
+    iszero(z) && return POWER_ZERO
+    scale = max(abs(real(z)), abs(imag(z)))
+    phase = power_unit(ComplexF64(z/scale))
+    magnitude = BigFloat(abs2(z); precision=bits)
+    result = BigFloat(0; precision=bits)
+    ccall((:mpfr_log, Base.MPFR.libmpfr), Cint,
+          (Ref{BigFloat}, Ref{BigFloat}, Cint), result, magnitude, 0)
+    ccall((:mpfr_div_2ui, Base.MPFR.libmpfr), Cint,
+          (Ref{BigFloat}, Ref{BigFloat}, Culong, Cint), result, result, 1, 0)
+    ccall((:mpfr_add, Base.MPFR.libmpfr), Cint,
+          (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Cint),
+          result, result, BigFloat(shift; precision=bits), 0)
+    logabs = Float64(result)
+    isfinite(logabs) || error("Nonfinite refined GC amplitude")
+    return KrylovAmplitude(phase, logabs)
+end
+
+function gc_exact_point(y, h, basis, stats)
     isempty(y) && error("Exact zero in the current GC state")
-    isempty(h) && return zero(ComplexF64)
-    shift = max(maximum(keys(y)), maximum(keys(h)))
+    sy = maximum(keys(y))
+    sh = isempty(h) ? sy : maximum(keys(h))
     for bits in (128, 256, 512, 1024, 2048, 4096)
-        a = gc_enclose(y, shift, bits)
-        b = gc_enclose(h, shift, bits)
-        a.lo > 0 && b.lo > 0 || continue
-        # Each operand has relative error below 2^-60.
-        a.radius^2 * (big(1)<<120) < a.lo || continue
-        b.radius^2 * (big(1)<<120) < b.lo || continue
-        energy = ComplexF64(b.z/a.z)
-        isfinite(energy) || error("Nonfinite refined GC local energy")
-        return energy
+        stats.max_precision = max(stats.max_precision, bits)
+        a = gc_enclose(y, sy, bits)
+        b = gc_enclose(h, sh, bits)
+        gc_narrow(a) && (isempty(h) || gc_narrow(b)) || continue
+        all(v -> isempty(v) || gc_narrow(gc_enclose(v, maximum(keys(v)), bits)), basis) ||
+            continue
+        logweight = 2*gc_export_center(a.z, sy, bits).logabs
+        isfinite(logweight) || error("Nonfinite refined GC weight")
+        energy = gc_export_center(b.z/a.z, sh-sy, bits)
+        return GCRefinedPoint(logweight, energy)
     end
     error("GC local energy unresolved at 4096 bits")
 end
 
-# Reuse the original proposal and uniform. Only commit an accepted move
-# after establishing a finite energy. A refined state may have a binary64
-# density of zero, so subsequent proposals out of it use exact inputs too.
+function gc_exact_energy(y, h)
+    point = gc_exact_point(y, h, (), GCFinalDiagnostics())
+    return power_ratio(point.energy, POWER_ONE)
+end
+
+# Reuse the original proposal and uniform. Commit a move only after its
+# probability and local energy are resolved. Count repeated node visits
+# even when their exact evaluation is cached.
 function gc_refined_step!(r, current, proposal, u)
-    proposal in r.nodes && return false
+    stats = r.stats
+    stats.calls += 1
+    if proposal in r.nodes
+        stats.exact_zero += 1
+        return false
+    end
     y = gc_exact_wave(r, proposal, 0)
     if isempty(y)
         length(r.nodes) >= 65536 && empty!(r.nodes)
         push!(r.nodes, proposal)
+        stats.exact_zero += 1
         return false
     end
     x = gc_exact_wave(r, current, 0)
-    gc_exact_accept(x, y, u) || return false
-    if !haskey(r.energies, proposal)
-        energy = gc_exact_energy(y, gc_exact_wave(r, proposal, 1))
-        length(r.energies) >= 65536 && empty!(r.energies)
-        r.energies[proposal] = energy
+    gc_exact_accept(x, y, u, stats) || return false
+    if !haskey(r.points, proposal)
+        h = gc_exact_wave(r, proposal, 1)
+        basis = ntuple(i -> gc_exact_power(r, proposal, i-1), 3)
+        point = gc_exact_point(y, h, basis, stats)
+        length(r.points) >= 65536 && empty!(r.points)
+        r.points[proposal] = point
     end
+    stats.accepted += 1
     return true
 end
 
-function gc_final_walk(mask, cache, rng, n, logweight, wave, r)
-    w = logweight(mask)
+function gc_final_walk(mask, cache, rng, n, trim_cache!, wave, r)
+    w = haskey(r.points, mask) ? r.points[mask].logweight : 2*wave(mask, 0).logabs
     for _ in 1:n
         proposed = power_neighbor(mask, cache, rng)
         u = Float64(power_word!(rng)>>11)*0x1p-53
-        v = logweight(proposed)
-        difference = (v-w) - log(u)
-        ordinary = difference > 0
-        uncertain = !isfinite(v) || !isfinite(w) || v-w <= 2log(eps(Float64)) ||
-            haskey(r.energies, mask) || haskey(r.energies, proposed) ||
-            abs(difference) <= 16eps(Float64) ||
-            (ordinary && !isfinite(power_ratio(wave(proposed, 1), wave(proposed, 0))))
-        if uncertain ? gc_refined_step!(r, mask, proposed, u) : ordinary
+        trim_cache!()
+        phi = wave(proposed, 0)
+        if phi.logabs == -Inf || !power_energy_available(wave(proposed, 1), phi)
+            gc_refined_step!(r, mask, proposed, u) || continue
+            mask, w = proposed, r.points[proposed].logweight
+        else
+            v = 2*phi.logabs
+            power_log(u) < v-w || continue
             mask, w = proposed, v
         end
     end

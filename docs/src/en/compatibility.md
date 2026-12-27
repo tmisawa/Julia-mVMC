@@ -85,8 +85,24 @@ The solver checks the moment matrices and eigenpair for both the full
 estimate and each jackknife replicate. A small sample can satisfy the
 block requirements and still fail if forward and reverse Hamiltonian
 estimates disagree too strongly.
-For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
-`MVMC_150_BIN` pointing to the external 1.5.0 executable.
+
+The grand-canonical final chain checks roundoff bounds on both the wave
+function and the local energy. It retries an unresolved starting point up
+to 1,024 draws. During sampling, a zero or unresolved proposal amplitude,
+or an unresolved local energy, triggers exact rational and MPFR evaluation
+in Julia with the same proposal and uniform draw. Equal-exponent rejection
+and exact nodes can be resolved without MPFR. The precision limit is 4,096
+bits. A failed decision stops the calculation.
+
+`GC Lanczos bootstrap` reports the starting attempts and retry reasons
+across chains. Each chain using refinement prints `GC Lanczos refinement`
+with its calls, accepted moves, exact nodes and highest precision in bits.
+`GC Lanczos energy check` compares the coefficient estimate with the final
+sampled energy. Different math libraries or eigensolvers can change the last
+bits and the refinement decisions near cancellation. The integration tests
+can compare with an external C build configured with
+`-DMVMC_GC_REFINEMENT=ON` through `MVMC_150_REFINED_BIN`.
+
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs
 for Hubbard, spin and Kondo models on supported lattices.
