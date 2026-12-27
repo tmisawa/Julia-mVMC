@@ -210,6 +210,7 @@ end
 
 include("definitions.jl")
 include("parallel_orbitals.jl")
+include("plots.jl")
 
 """
     generate_standard_inputs(path; output_dir=pwd())
@@ -217,6 +218,8 @@ include("parallel_orbitals.jl")
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
 spin or Kondo model on a chain, ladder, square, triangular, honeycomb, kagome,
 orthorhombic, face-centered orthorhombic or pyrochlore lattice.
+Write lattice.gp for chains, ladders and planar lattices, or lattice.xsf
+for three-dimensional and Wannier90 inputs.
 For a Wannier90 Hubbard or spin model, read zvo_geom.dat and the associated
 matrices from output_dir if it contains the geometry, otherwise from the
 directory containing the Standard input. Also write wan2site.dat and,
@@ -254,6 +257,14 @@ function generate_standard_inputs(path; output_dir=pwd())
             end
         end
         names = [last.(files); "geometry.dat"; "namelist.def"]
+        if p.grid.three_dimensional
+            open(io -> write_xsf(io, p.grid), joinpath(dir, "lattice.xsf"), "w")
+            push!(names, "lattice.xsf")
+        else
+            # Kondo labels refer to the itinerant layer above the local spins.
+            open(io -> write_gnuplot(io, p.grid, p.nsite - p.n), joinpath(dir, "lattice.gp"), "w")
+            push!(names, "lattice.gp")
+        end
         if p.grid.kind == :wannier90
             open(io -> write_wannier_sites(io, p), joinpath(dir, "wan2site.dat"), "w")
             push!(names, "wan2site.dat")

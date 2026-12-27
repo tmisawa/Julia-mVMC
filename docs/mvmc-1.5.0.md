@@ -60,7 +60,9 @@ Julia での入力生成だけを行う場合は `tool/vmcdry.jl stan.in` また
 `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output_dir="inputs")`
 を使う。既定の出力先は作業ディレクトリで、同名の生成ファイルは上書きする。
 入力ファイルのある場所とは限らない。出力は `namelist.def`、そこから読む定義ファイルと
-`geometry.dat`。描画スクリプト `lattice.gp` は生成しない。
+`geometry.dat`。鎖、はしご、平面格子では `gnuplot lattice.gp` でサイト番号と
+周期境界をまたぐ結合を確認できる。3 次元格子と Wannier90 では XCrySDen 用の
+`lattice.xsf` に格子ベクトルとサイト座標を出力する。
 
 Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "chain"`
 に対応する。長さ `L` は 2 以上、`Lsub` は `L` の約数（省略時は `L`）。
