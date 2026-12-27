@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- Count opposite-spin pairs at site zero in general-orbital measurements
+  and optimization. Previously a two-electron configuration with both site
+  indices zero was discarded as an empty sample.
+- Honor orbital `ComplexType` when loading a complex restart. In real
+  calculations, use real factorization and local energies while retaining
+  the stored orbital values for Green functions, as in C mVMC 1.5.0.
 - Preserve imaginary parts in single-sample restart triplets. Report empty
   SR-CG updates in SRinfo. Validate operator tables and Kondo electron counts.
 

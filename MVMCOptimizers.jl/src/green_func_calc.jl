@@ -1138,6 +1138,12 @@ function calculate_green_func!(
     )
 end
 
+# C measures Green functions with complex updates even for real sampling.
+# The faster real updates are equivalent when the orbitals are real, but
+# a text restart can supply imaginary parts under ComplexType 0.
+_complex_green_updates(data, all_complex=get_all_complex_flag(data)) =
+    all_complex || any(t -> !isreal(t.value), data.orbital_terms)
+
 function calculate_green_func!(
     data::ExpertModeData,
     state::VMCOptimizationState,
@@ -1149,6 +1155,7 @@ function calculate_green_func!(
     ele_num::Vector{Int},
     ele_proj_cnt::Vector{Int};
     scratch::Union{Nothing,VMCMainCalScratch} = nothing,
+    all_complex::Bool = _complex_green_updates(data),
 )
     return calculate_green_func_into!(
         data,
@@ -1161,6 +1168,7 @@ function calculate_green_func!(
         ele_num,
         ele_proj_cnt;
         scratch = scratch,
+        all_complex = all_complex,
     )
 end
 
@@ -1175,6 +1183,7 @@ function calculate_green_func_into!(
     ele_num::Vector{Int},
     ele_proj_cnt::Vector{Int};
     scratch::Union{Nothing,VMCMainCalScratch} = nothing,
+    all_complex::Bool = _complex_green_updates(data),
 )
     if state.phys_quantities === nothing
         error("PhysicalQuantities not initialized. Call initialize_phys_quantities! first.")
@@ -1184,8 +1193,6 @@ function calculate_green_func_into!(
         error("PhysicalQuantities not initialized. Call initialize_phys_quantities! first.")
 
     phys = state.phys_quantities
-    all_complex = get_all_complex_flag(data)
-
     # 1-body Green's function: <c†_{ri,s} c_{rj,s}>, over the canonical list
     # (which, when TwoBodyGEx is present, includes appended factored
     # constituents in C order). C uses s = CisAjsIdx[idx][3] = sj (annihilation
@@ -1419,7 +1426,8 @@ function calculate_green_func_fsz_into!(
         error("PhysicalQuantities not initialized. Call initialize_phys_quantities! first.")
 
     phys = state.phys_quantities
-    all_complex = get_all_complex_flag(data)
+    # C's CalculateGreenFunc_fsz always evaluates the requested observables
+    # with complex updates, including after a real FSZ factorization.
 
     # 1-body Green's function over the canonical CisAjs list. FSZ must honor
     # both creation and annihilation spins; C dispatches same-spin rows to
@@ -1438,8 +1446,7 @@ function calculate_green_func_fsz_into!(
                     ele_proj_cnt,
                     ele_spn,
                     data,
-                    state;
-                    all_complex = all_complex,
+                    state,
                 )
             else
                 green_func1_fsz2(
@@ -1454,8 +1461,7 @@ function calculate_green_func_fsz_into!(
                     ele_proj_cnt,
                     ele_spn,
                     data,
-                    state;
-                    all_complex = all_complex,
+                    state,
                 )
             end
 
@@ -1490,8 +1496,7 @@ function calculate_green_func_fsz_into!(
                     ele_proj_cnt,
                     ele_spn,
                     data,
-                    state;
-                    all_complex = all_complex,
+                    state,
                 )
             else
                 green_func2_fsz2(
@@ -1510,8 +1515,7 @@ function calculate_green_func_fsz_into!(
                     ele_proj_cnt,
                     ele_spn,
                     data,
-                    state;
-                    all_complex = all_complex,
+                    state,
                 )
             end
 

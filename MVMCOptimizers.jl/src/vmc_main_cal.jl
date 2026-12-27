@@ -600,6 +600,23 @@ function green_func1_real!(
     return ComplexF64(value, 0.0)
 end
 
+# The real Hamiltonian uses the same real tables as the FSZ sampler.
+# Measured Green functions still use complex updates in C (calgrn_fsz.c).
+# A move is an (electron, spin) pair, or two pairs for a two-body operator.
+function _fsz_updated_ip(moves, ele_idx, ele_spn, data, state, all_complex)
+    n = get_n_qp_full(data)
+    if all_complex
+        pf = zeros(ComplexF64, n)
+        update! = length(moves) == 2 ? calculate_new_pf_m2_fsz! : calculate_new_pf_m_two_fsz!
+        update!(moves..., pf, ele_idx, ele_spn, 1, n + 1, data, state)
+        return calculate_ip_fcmp(pf, 1, n + 1, data; reduce = :none)
+    end
+    pf = zeros(Float64, n)
+    update! = length(moves) == 2 ? calculate_new_pf_m2_fsz_real! : calculate_new_pf_m_two2_fsz_real!
+    update!(moves..., pf, ele_idx, ele_spn, 1, n + 1, data, state)
+    return calculate_ip_real(pf, 1, n + 1, data; reduce = :none)
+end
+
 """
     green_func1_fsz(ri::Int, rj::Int, s::Int, ip::ComplexF64,
                     ele_idx::Vector{Int}, ele_cfg::Vector{Int}, ele_num::Vector{Int},
@@ -641,7 +658,6 @@ function green_func1_fsz(
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
-    n_qp_full = get_n_qp_full(data)
     n_proj = length(ele_proj_cnt)
 
     # Simple cases
@@ -679,20 +695,7 @@ function green_func1_fsz(
     z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data)
 
     # Calculate new Pfaffian using FSZ version
-    pf_m_new = zeros(ComplexF64, n_qp_full)
-    calculate_new_pf_m2_fsz!(
-        mj,
-        s,
-        pf_m_new,
-        my_ele_idx,
-        my_ele_spn,
-        1,
-        n_qp_full + 1,
-        data,
-        state,
-    )
-    ip_new = calculate_ip_fcmp(pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
-    z *= ip_new
+    z *= _fsz_updated_ip((mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
     result = conj(z / ip)
 
@@ -739,7 +742,6 @@ function green_func1_fsz2(
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
-    n_qp_full = get_n_qp_full(data)
     n_proj = length(ele_proj_cnt)
 
     # For s == t, fall back to green_func1_fsz
@@ -790,20 +792,7 @@ function green_func1_fsz2(
     z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data)
 
     # Calculate new Pfaffian using FSZ version (note: ele_spn[mj] = s after hopping)
-    pf_m_new = zeros(ComplexF64, n_qp_full)
-    calculate_new_pf_m2_fsz!(
-        mj,
-        s,
-        pf_m_new,
-        my_ele_idx,
-        my_ele_spn,
-        1,
-        n_qp_full + 1,
-        data,
-        state,
-    )
-    ip_new = calculate_ip_fcmp(pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
-    z *= ip_new
+    z *= _fsz_updated_ip((mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
     result = conj(z / ip)
 
@@ -851,7 +840,6 @@ function green_func2_fsz(
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
-    n_qp_full = get_n_qp_full(data)
     n_proj = length(ele_proj_cnt)
 
     rsi = ri + s * n_site
@@ -1030,22 +1018,7 @@ function green_func2_fsz(
     z = proj_rbm_ratio(proj_cnt_new2, ele_proj_cnt, my_ele_num, ele_num, data)
 
     # Calculate new Pfaffian for two-electron hopping
-    pf_m_new = zeros(ComplexF64, n_qp_full)
-    calculate_new_pf_m_two_fsz!(
-        ml,
-        t,
-        mj,
-        s,
-        pf_m_new,
-        my_ele_idx,
-        my_ele_spn,
-        1,
-        n_qp_full + 1,
-        data,
-        state,
-    )
-    ip_new = calculate_ip_fcmp(pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
-    z *= ip_new
+    z *= _fsz_updated_ip((ml, t, mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
     result = conj(z / ip)
 
@@ -1095,7 +1068,6 @@ function green_func2_fsz2(
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
-    n_qp_full = get_n_qp_full(data)
     n_proj = length(ele_proj_cnt)
 
     # Combined site-spin indices (FSZ)
@@ -1303,22 +1275,7 @@ function green_func2_fsz2(
     z = proj_rbm_ratio(proj_cnt_new2, ele_proj_cnt, my_ele_num, ele_num, data)
 
     # Calculate new Pfaffian for two-electron hopping with spin flips
-    pf_m_new = zeros(ComplexF64, n_qp_full)
-    calculate_new_pf_m_two_fsz!(
-        ml,
-        u,
-        mj,
-        s,
-        pf_m_new,
-        my_ele_idx,
-        my_ele_spn,
-        1,
-        n_qp_full + 1,
-        data,
-        state,
-    )
-    ip_new = calculate_ip_fcmp(pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
-    z *= ip_new
+    z *= _fsz_updated_ip((ml, u, mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
     result = conj(z / ip)
 
@@ -4026,8 +3983,8 @@ function vmc_main_cal!(
     maincal_diag_timer = ctimer_if_env(c_timer, "MVMC_MAINCAL_DIAG")
 
     # NVMCCalMode: 0 = optimization, 1 = measurement
-    # We only implement optimization mode (0)
     nvmc_cal_mode = data.modpara.vmc_calc_mode
+    complex_green = nvmc_cal_mode == 1 && _complex_green_updates(data, all_complex)
     use_sr_store = (use_store && data.modpara.nstore_o != 0) || data.modpara.nsrcg != 0
 
     # Clear physical quantities ([24] cal)
@@ -4482,6 +4439,7 @@ function vmc_main_cal!(
                     ele_num,
                     ele_proj_cnt;
                     scratch = sample_scratch,
+                    all_complex = complex_green,
                 )
                 if data.modpara.lanczos_mode > 1
                     accumulate_lanczos_green!(
@@ -4750,17 +4708,21 @@ function vmc_main_cal_fsz!(
     saved = worker_state.electron_config
     for sample in sample_range
         copyto!(ele_idx, 1, saved.ele_idx, sample * n_size + 1, n_size)
-        if all(iszero, ele_idx) || all(x -> x < 0, ele_idx)
-            continue
-        end
-        copyto!(ele_cfg, 1, saved.ele_cfg, sample * n_site2 + 1, n_site2)
         copyto!(ele_num, 1, saved.ele_num, sample * n_site2 + 1, n_site2)
+        # Two opposite spins at site zero also give ele_idx = [0, 0].
+        # Check the occupations to distinguish that pair from an empty buffer.
+        _valid_sample_sites(ele_idx, ele_num, n_site) || continue
+        copyto!(ele_cfg, 1, saved.ele_cfg, sample * n_site2 + 1, n_site2)
         copyto!(ele_spn, 1, saved.ele_spn, sample * n_size + 1, n_size)
         n_proj > 0 && copyto!(ele_proj_cnt, 1, saved.ele_proj_cnt, sample * n_proj + 1, n_proj)
 
         # Calculate M inverse and Pfaffian using FSZ version ([40] CalculateMAll)
         ctimer_start!(c_timer, 40)
-        info = calculate_m_all_fsz!(ele_idx, ele_spn, 1, n_qp_full + 1, data, worker_state)
+        info = if all_complex
+            calculate_m_all_fsz!(ele_idx, ele_spn, 1, n_qp_full + 1, data, worker_state)
+        else
+            calculate_m_all_fsz_real!(ele_idx, ele_spn, 1, n_qp_full + 1, data, worker_state)
+        end
         ctimer_stop!(c_timer, 40)
 
         if info != 0
@@ -4768,8 +4730,16 @@ function vmc_main_cal_fsz!(
             continue
         end
 
-        # Calculate inner product
-        ip = calculate_ip_fcmp(worker_state.slater_matrix.pf_m, 1, n_qp_full + 1, data; reduce = :none)
+        slater = worker_state.slater_matrix
+        ip = if all_complex
+            calculate_ip_fcmp(slater.pf_m, 1, n_qp_full + 1, data; reduce = :none)
+        else
+            # Slater derivatives and Green functions read the complex copies.
+            # Publish the real factorization only after every projection succeeds.
+            copy_real_to_complex!(slater.inv_m, slater.inv_m_real, n_size^2 * n_qp_full)
+            copy_real_to_complex!(slater.pf_m, slater.pf_m_real, n_qp_full)
+            ComplexF64(calculate_ip_real(slater.pf_m_real, 1, n_qp_full + 1, data; reduce = :none))
+        end
 
         if abs(ip) < 1e-100
             @warn "VMCMainCal_fsz: sample=$sample has zero ip" maxlog=5
@@ -4793,7 +4763,7 @@ function vmc_main_cal_fsz!(
             ele_spn,
             data,
             worker_state;
-            all_complex = true,
+            all_complex = all_complex,
             c_timer = c_timer,
         )
         ctimer_stop!(c_timer, 41)

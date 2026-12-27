@@ -399,10 +399,12 @@ function get_all_complex_flag(data::ExpertModeData)::Bool
         return any(x -> x != 0, data.complex_flags) ||
                (has_rbm_terms(data) && MVMCExpertModeParsers.has_complex_rbm(data))
     end
-    # Default: check if any terms are complex
+    # Orbital ComplexType determines the arithmetic even when a restart
+    # contains imaginary parts. The parser also sets is_complex for legacy
+    # orbital files containing complex values without a header.
     any_complex = false
     for term in data.orbital_terms
-        if term.is_complex || imag(term.value) != 0.0
+        if term.is_complex
             any_complex = true
             break
         end
