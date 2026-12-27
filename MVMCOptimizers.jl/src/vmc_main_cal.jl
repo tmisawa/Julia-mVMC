@@ -4115,7 +4115,7 @@ function vmc_main_cal!(
                     ctimer_start!(c_timer, 43)
                     lanczos_h2 = calculate_lanczos_h2!(
                         e, ip, ele_idx, ele_cfg, ele_num, ele_proj_cnt, data, worker_state;
-                        all_complex,
+                        all_complex, scratch = sample_scratch,
                     )
                     ctimer_stop!(c_timer, 43)
                     if sampling isa NearZeroGuide && !isfinite(lanczos_h2)
@@ -4187,7 +4187,7 @@ function vmc_main_cal!(
                         ele_cfg,
                         ele_num,
                         ele_proj_cnt;
-                        all_complex = all_complex,
+                        all_complex, scratch = sample_scratch,
                     )
                     ctimer_stop!(c_timer, 44)
                 end

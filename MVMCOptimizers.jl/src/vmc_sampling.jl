@@ -4433,7 +4433,7 @@ function calculate_log_ip_real(
 
     if data.modpara.lanczos_guide_eps > 0
         abs_ip, envelope = guide_amplitude(pf_m_real, qp_start, qp_end, data, ctx, reduce)
-        return log(max(abs_ip, sqrt(data.modpara.lanczos_guide_eps)*envelope))
+        return reference_log(max(abs_ip, sqrt(data.modpara.lanczos_guide_eps)*envelope))
     end
     # Calculate inner product: ip = sum(QPFullWeight[qpidx] * pfM_real[qpidx])
     ip = 0.0

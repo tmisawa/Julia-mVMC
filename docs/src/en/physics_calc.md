@@ -39,6 +39,26 @@ only (`NLanczosMode = 1`, `NLanczosStep = 1`) and uses diagonal plus Transfer
 Hamiltonian terms; OptTrans, Twist, reweighting and spin projection are not
 combined with it.
 
+### First-step real Lanczos measurements
+
+In ordinary spin-conserving calculations, Julia evaluates the Hamiltonian on
+the configuration reached by each allowed one- or two-electron move. It
+restores the measured Pfaffians and inverses after each term. A zero or
+nearly singular component selects a direct sum over final overlaps.
+
+With `DLanczosGuideEps > 0`, even a total weight smaller than machine epsilon
+can represent a valid sample. The energy and Green functions use the same
+global denominator. Check the weight sum, the number of numerical skips in
+`zvo_nzguide_001.dat` and the support test before using the result.
+
+On Linux with glibc the ordinary real output follows the operation order of
+C mVMC 1.5.0, including the cubic power in the discriminant. When the two
+Krylov vectors are nearly dependent, a change of one unit in the last place
+in the moments can affect several digits of the reported variance and
+coefficient. Compare `zvo_ls_qqqq_001.dat` first when investigating differences
+between platforms. Other arithmetic paths use a centered expression for a
+positive discriminant that has lost more than half its precision.
+
 ## Checking the sampled state
 
 Set `MVMC_LANCZOS2_STATE_CHECK=1` to check each worker's electron

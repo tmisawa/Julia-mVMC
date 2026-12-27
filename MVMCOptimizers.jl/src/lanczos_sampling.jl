@@ -52,7 +52,7 @@ function guide_weight!(guide, magnitude, envelope, projection, sampled, data, in
         stats[7] = 0.0
         return 0.0
     end
-    w = exp(2*(log(magnitude)+projection)-sampled)
+    w = reference_exp(2*(reference_log(magnitude)+projection)-sampled)
     if !isfinite(w) || w == 0
         stats[4] += 1
         return 0.0

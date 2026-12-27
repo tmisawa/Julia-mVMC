@@ -254,7 +254,8 @@ function _invalid_lanczos_energy(reason::AbstractString)
     error("Invalid first-step Lanczos solution ($reason)")
 end
 
-function _lanczos_energy(qqqq::AbstractVector{ComplexF64}, sample_count::Int = 0)
+function _lanczos_energy(qqqq::AbstractVector{ComplexF64}, sample_count::Int = 0;
+                         reference_order::Bool = false)
     h1 = real(qqqq[3])
     h2_1 = real(qqqq[4])
     h2_2 = real(qqqq[11])
@@ -270,10 +271,11 @@ function _lanczos_energy(qqqq::AbstractVector{ComplexF64}, sample_count::Int = 0
 
     tmp_aa = h2_1 * (h2_1 + h2_2) - 2.0 * h1 * h3
     tmp_bb = -h1 * h2_1 + h3
+    cube = reference_order ? reference_cube(h1) : h1^3
     tmp_cc =
         h2_1 * (h2_1 + h2_2)^2 -
         h1^2 * h2_1 * (h2_1 + 2.0 * h2_2) +
-        4.0 * h1^3 * h3 -
+        4.0 * cube * h3 -
         2.0 * h1 * (2.0 * h2_1 + h2_2) * h3 +
         h3^2
     if !(isfinite(tmp_aa) && isfinite(tmp_bb) && isfinite(tmp_cc))
@@ -287,7 +289,7 @@ function _lanczos_energy(qqqq::AbstractVector{ComplexF64}, sample_count::Int = 0
     # the centered basis. With b = H3-H1*H2_1 and v = H2_1+H2_2-2H1²,
     # D = b² + tmp_aa*v = (b-H1*v)² + (H2_1-H1²)*v².
     scale = max(abs(h2_1 * (h2_1 + h2_2)^2), h3^2)
-    if 0 < tmp_cc < sqrt(eps(Float64))*scale
+    if !reference_order && 0 < tmp_cc < sqrt(eps(Float64))*scale
         variance = h2_1 - h1^2
         v = variance + (h2_2 - h1^2)
         root = hypot(tmp_bb - h1*v, sqrt(variance)*v)
@@ -363,7 +365,13 @@ function output_lanczos_func!(
         end
     end
     valid = count(w -> real(w) > 0, @view phys.lanczos_samples[1:4:end])
-    ene, ene_v, alpha = _lanczos_energy(phys.phys_lanczos_qqqq, valid)
+    # The ordinary real path reproduces the C moment sums and glibc pow.
+    # Preserve their expanded root in the output, including near cancellation.
+    # Other paths use the centered root when the sums can differ by a few ulps.
+    reference_order = USE_GLIBC_MATH && !get_all_complex_flag(data) &&
+        data.i_flg_orbital_general == 0 && isempty(data.bf_params) &&
+        data.modpara.nex_update_path in 0:3 && !data.modpara.grand_canonical
+    ene, ene_v, alpha = _lanczos_energy(phys.phys_lanczos_qqqq, valid; reference_order)
 
     ls_filename = _output_path(@sprintf("%s_ls_out_%03d.dat", data_file_head, ismp), output_dir)
     open(ls_filename, "w") do f
