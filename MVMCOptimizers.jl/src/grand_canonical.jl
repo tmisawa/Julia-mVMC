@@ -74,6 +74,10 @@ function validate_grand_canonical(data)
     return nothing
 end
 
+include("skew_columns.jl")
+include("gc_updates.jl")
+include("gc_green_updates.jl")
+
 struct GrandCanonicalCache{K,B}
     data::ExpertModeData
     slater::Vector{ComplexF64}
@@ -87,6 +91,7 @@ struct GrandCanonicalCache{K,B}
     matrix::Matrix{ComplexF64}
     pivots::Vector{Int}
     backflow::B
+    green::Union{Nothing,GCGreen{K}}
 end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
@@ -126,6 +131,8 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
         zeros(Int, n),
         isempty(data.bf_params) ? nothing :
             BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates),
+        data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
+            GCGreen(K, data, counts) : nothing,
     )
 end
 
@@ -204,8 +211,6 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     data.modpara.lanczos_guide_eps > 0 && (cache.envelopes[mask] = envelope)
     return cache.amplitudes[mask] = (amplitude, projection)
 end
-
-include("gc_updates.jl")
 
 # Rejection sampling gives every residue equal probability. General pairing
 # uses the original modulo draws to retain the upstream sequence.
@@ -498,8 +503,13 @@ function gc_green(cache, mask, amplitude, ops)
     next, sign=fock_apply(mask, ops)
     next == mask && return complex(sign)
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
-    psi, proj = updates === nothing ? gc_amplitude!(cache, next) :
-                bf_trial!(updates, cache, mask, next)
+    psi, proj = if updates !== nothing
+        bf_trial!(updates, cache, mask, next)
+    elseif cache.green !== nothing
+        gc_green_candidate!(cache.green, cache, mask, next, amplitude[1])
+    else
+        gc_amplitude!(cache, next)
+    end
     iszero(psi) && return zero(ComplexF64)
     return sign*conj(exp(proj-amplitude[2])*psi/amplitude[1])
 end

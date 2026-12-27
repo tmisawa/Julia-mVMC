@@ -23,13 +23,15 @@ mutable struct GCUpdates
 end
 
 function GCUpdates(cache)
-    m = 2cache.data.modpara.nsite
-    nq = length(gc_weights(cache))
+    return GCUpdates(2cache.data.modpara.nsite, length(gc_weights(cache)), cache.config.ele_proj_cnt)
+end
+
+function GCUpdates(m, nq, counts)
     return GCUpdates(
         Array{ComplexF64}(undef, m, m, nq), fill(false, nq),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), fill(-1, m),
-        similar(cache.config.ele_proj_cnt), zeros(ComplexF64, m), zeros(ComplexF64, m),
-        zeros(ComplexF64, m, 3), similar(cache.matrix), 0.0im, 0, 0x9e3779b9,
+        similar(counts), zeros(ComplexF64, m), zeros(ComplexF64, m),
+        zeros(ComplexF64, m, 3), Matrix{ComplexF64}(undef, m, m), 0.0im, 0, 0x9e3779b9,
     )
 end
 
@@ -41,6 +43,15 @@ function gc_sampler(cache)
     if 2p.nsite <= GC_CACHE_BITS && p.reweight == 0 &&
        (p.nsp_gauss_leg == 1 || abs(p.nmp_trans) == 1)
         return nothing
+    end
+    if cache.green !== nothing
+        # Sampling and measurement are sequential on a rank. Reuse the
+        # inverse storage without inheriting the previous chain's probes.
+        cache.green.anchor = nothing
+        u = cache.green.updates
+        u.accepted = 0
+        u.probe_seed = 0x9e3779b9
+        return u
     end
     return GCUpdates(cache)
 end
@@ -271,24 +282,27 @@ function gc_add_inverse!(u, cache, B, q, n)
     B[a,a] = B[b,b] = 0
 end
 
+function gc_candidate_component!(u, cache, n, next_n, move, a, b, q)
+    B = view(u.inverse, :, :, q)
+    if !u.regular[q] || move === :bridge
+        return first(gc_component!(cache, u.trial, next_n, q))
+    elseif move === :hop
+        ratio = zero(ComplexF64)
+        for j in 1:n
+            ratio += B[a,j]*gc_slater(cache, q, u.trial[a], u.trial[j])
+        end
+    elseif move === :add
+        ratio = -gc_add_schur!(u, cache, B, q, n, false)
+    else
+        parity = (a != n-1) ⊻ (b != n) ? -1 : 1
+        ratio = parity * B[a,b]
+    end
+    return ratio * u.pf[q]
+end
+
 function gc_candidate!(u, cache, n, next_n, move, a, b)
     for q in eachindex(u.pf)
-        B = view(u.inverse, :, :, q)
-        if !u.regular[q] || move === :bridge
-            u.candidate[q] = first(gc_component!(cache, u.trial, next_n, q))
-            continue
-        elseif move === :hop
-            ratio = zero(ComplexF64)
-            for j in 1:n
-                ratio += B[a,j]*gc_slater(cache, q, u.trial[a], u.trial[j])
-            end
-        elseif move === :add
-            ratio = -gc_add_schur!(u, cache, B, q, n, false)
-        else
-            parity = (a != n-1) ⊻ (b != n) ? -1 : 1
-            ratio = parity * B[a,b]
-        end
-        u.candidate[q] = ratio * u.pf[q]
+        u.candidate[q] = gc_candidate_component!(u, cache, n, next_n, move, a, b, q)
     end
     return gc_sum(cache, u.candidate)
 end

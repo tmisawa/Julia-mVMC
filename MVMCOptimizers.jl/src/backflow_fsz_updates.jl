@@ -113,25 +113,10 @@ function bf_trial_order!(u, basis, cfg, L)
         u.trial[r] = a
         u.order[r] = u.positions[a+1]
     end
-    p = copyto!(u.permutation, u.order)
-    parity = 1
-    for i in eachindex(p)
-        while p[i] != i
-            j = p[i]
-            p[i], p[j] = p[j], j
-            parity = -parity
-        end
-    end
-    return parity
+    return fock_order_sign!(copyto!(u.permutation, u.order), length(u.labels))
 end
 
-# A = -S, B = inv(A), E selects the k changed columns, V = A_new E.
-# The skew matrix determinant lemma reduces the ratio of Pfaffians to
-# (-1)^(k(k+1)/2) Pf(M) where
-#     M = [ VᵀBV + EᵀV    -(EᵀBV)ᵀ ]
-#         [ EᵀBV             EᵀBE  ] .
-# Use ordinary transposes, including for complex-valued orbitals. Keep
-# W = [BV-E BE] and M for the inverse update only if the move is accepted.
+# Keep W = [BV-E BE] and M for the inverse update on acceptance.
 function bf_pf_ratio!(u, q)
     k = length(u.affected)
     B = view(u.inverse, :, :, q)
@@ -139,36 +124,15 @@ function bf_pf_ratio!(u, q)
     W = view(u.update, :, 1:2k, q)
     X = view(W, :, 1:k)
     M = view(u.small, 1:2k, 1:2k, q)
-    mul!(X, B, V)
-    mul!(view(M, 1:k, 1:k), transpose(V), X)
-    for j in 1:k
-        r = u.affected[j]
-        M[j,j] = M[k+j,k+j] = 0
-        for i in 1:j-1
-            a = u.affected[i]
-            M[i,j] += V[a,j]
-            M[j,i] = -M[i,j]
-            M[k+i,k+j] = B[a,r]
-            M[k+j,k+i] = -B[a,r]
-        end
-        for i in 1:k
-            M[k+i,j] = X[u.affected[i],j]
-            M[j,k+i] = -M[k+i,j]
-        end
+    F = view(u.factor, 1:2k, 1:2k)
+    ratio = skew_column_ratio!(B, V, X, M, F, u.pivots, u.affected)
+    for (j, r) in enumerate(u.affected)
         X[r,j] -= 1
         for i in axes(B,1)
             W[i,k+j] = B[i,r]
         end
     end
-    F = view(u.factor, 1:2k, 1:2k)
-    copyto!(F, M)
-    scale = maximum(abs, M)
-    isfinite(scale) || return zero(ComplexF64)
-    _ordinary_zsktf2_c_order!(F, u.pivots, Val(true)) == 0 || return zero(ComplexF64)
-    pivot = minimum(i -> abs(F[i,i+1]), 1:2:2k-1)
-    pivot > 64eps(Float64)*k*scale || return zero(ComplexF64)
-    ratio = utu2pfa(2k, F, 2k, u.pivots)
-    return isodd(k*(k+1)÷2) ? -ratio : ratio
+    return ratio
 end
 
 # Generate only the selected columns. The channel cache tracks changes
