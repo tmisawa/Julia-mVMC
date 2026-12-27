@@ -19,13 +19,13 @@ Julia-mVMC follows C-mVMC output naming where supported.
 | `zvo_time_*.dat` | per-update trial and acceptance counters |
 | `zvo_CalcTimer.dat` | optional C-compatible timer output |
 
-The main energy row contains:
+The main energy file records six values per step.
 
 ```text
 real(<H>) imag(<H>) <H^2> variance <Sz> <Sz^2>
 ```
 
-The variance is computed by cancellation:
+The fourth column gives the relative variance.
 
 ```math
 \mathrm{variance} =
@@ -33,8 +33,11 @@ The variance is computed by cancellation:
      {\langle H\rangle^2}.
 ```
 
-Small BLAS summation-order differences in ``\langle H\rangle`` can therefore be
-amplified in the variance column.
+For complex energies, the writer takes the real part after division.
+It uses the same formula at every energy scale. Near zero, small differences
+in summation order can strongly affect this column. At exactly zero mean
+energy the ratio is undefined. As in C mVMC, the output can contain `NaN`
+or `Inf` here. The same convention applies to `zvo_out_*.dat` in PhysCal.
 
 ## PhysCal Green output
 

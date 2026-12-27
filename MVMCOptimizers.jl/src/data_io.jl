@@ -58,12 +58,11 @@ function output_data!(data::ExpertModeData, state::VMCOptimizationState, step::I
     etot = state.energy.etot
     etot2 = state.energy.etot2
 
-    # Calculate variance: (E2 - E^2) / E^2
-    variance = if abs(etot) > 1e-14
-        real((etot2 - etot * etot) / (etot * etot))
-    else
-        0.0
-    end
+    # C vmcmain.c outputData uses the complex square of the mean energy.
+    # An absolute cutoff would make this ratio depend on the energy unit.
+    # A vanishing denominator retains IEEE NaN or Inf in this column only.
+    mean_square = etot * etot
+    variance = real((etot2 - mean_square) / mean_square)
 
     # Sz / Sz^2: weighted-averaged in vmc_main_cal_fsz!. For non-fsz code paths
     # they remain 0, matching the C reference (vmccal.c:576 initialises to 0

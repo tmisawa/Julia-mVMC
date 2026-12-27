@@ -37,6 +37,9 @@
 
 ### Fixed
 
+- Compute the relative variance in `zvo_out*.dat` at all energy scales.
+  The fourth column now follows C mVMC for very small mean energies,
+  including an undefined ratio at zero.
 - Count opposite-spin pairs at site zero in general-orbital measurements
   and optimization. Previously a two-electron configuration with both site
   indices zero was discarded as an empty sample.

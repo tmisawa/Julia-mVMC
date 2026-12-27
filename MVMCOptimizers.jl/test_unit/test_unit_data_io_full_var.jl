@@ -75,3 +75,28 @@ using MVMCOptimizers: VMCOptimizationState
         end
     end
 end
+
+@testset "unit/data_io: relative variance has no absolute energy cutoff" begin
+    data = ExpertModeData()
+    state = VMCOptimizationState(2, 1, 0, 1, 1, 1, true, false)
+    mktempdir() do output_dir
+        function energy_row(e, e2; file_index=nothing)
+            state.energy.etot = e
+            state.energy.etot2 = e2
+            MVMCOptimizers.output_data!(data, state, 0; output_dir, file_index)
+            name = isnothing(file_index) ? "zvo_out.dat" : "zvo_out_007.dat"
+            return parse.(Float64, split(read(joinpath(output_dir, name), String)))
+        end
+        # Rescaling H leaves the relative variance unchanged. C takes
+        # the real part after dividing by the complex square of E.
+        for file_index in (nothing, 7)
+            for scale in (1.0, 2.0^-50)
+                @test energy_row(scale, 5scale^2; file_index)[4] == 4.0
+                @test energy_row((1+im)*scale, 5scale^2; file_index)[4] == -1.0
+            end
+            zero_row = energy_row(0, 0; file_index)
+            @test isnan(zero_row[4])
+            @test all(iszero, zero_row[[1, 2, 3, 5, 6]])
+        end
+    end
+end
