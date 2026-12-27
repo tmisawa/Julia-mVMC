@@ -120,7 +120,8 @@ function gc_opt_step!(
     if ctx.rank1 != 0
         mask, logold = zero(K), 0.0
     elseif burn === nothing || iszero(first(gc_amplitude!(cache, burn[1])))
-        mask, logold = gc_start(cache, rng, labels)
+        restart = burn === nothing ? nothing : count_ones(burn[1])
+        mask, logold = gc_start(cache, rng, labels, restart)
     else
         mask = burn[1]
         psi, proj = gc_amplitude!(cache, mask)

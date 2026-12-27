@@ -1,8 +1,6 @@
 # Exact exponential sums for the final grand-canonical Lanczos chain.
 # Convert the binary input, including the already rotated pairing matrices,
 # directly to rationals. Equal projector exponents must cancel before exp.
-const GCReal = Rational{BigInt}
-const GCExact = Complex{GCReal}
 const GCExpression = Dict{GCReal,GCExact}
 
 function gc_exact_pfaffian!(a)
@@ -38,12 +36,7 @@ function gc_exact_base(cache, mask)
     L = d.modpara.nsite
     n = count_ones(mask)
     result = GCExpression()
-    spin = gc_projected_spin(d.modpara)
-    if (cache.anti && 2count_ones(mask >> L) != n) ||
-       n-2count_ones(mask & (mask >> L)) < 2spin ||
-       (cache.triplet && isodd(n÷2-spin))
-        return result
-    end
+    gc_projected_zero(cache, mask, n) && return result
     n <= 128 || error("GC refinement matrix exceeds 16384 entries")
     cfg = gc_config!(cache, mask)
     make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, d)

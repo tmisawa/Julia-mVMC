@@ -31,10 +31,7 @@ end
 function power_spin_start(c::GCPowerCache{K}, rng, initial) where {K}
     p=c.gc.data.modpara
     L, S=p.nsite, p.nsp_stot
-    sectors=collect(S:(L-S))
-    c.gc.triplet && filter!(m->iseven(m-S), sectors)
-    p.gc_init_nelec>=0 && filter!(m->2m==initial, sectors)
-    sort!(sectors; by = m->abs(2m-initial))
+    sectors=gc_spin_sectors(c.gc, initial)
     chosen=c.selected[]
     chosen>=0 && filter!(==(chosen), sectors)
     for m in sectors, attempt = 1:100
@@ -69,9 +66,7 @@ end
 function power_start(::Type{K}, c::GCPowerCache, rng; global_draw = false) where {K}
     p=c.gc.data.modpara
     L=p.nsite
-    m=2*((p.gc_init_nelec<0 ? L : p.gc_init_nelec)÷2)
     mask=zero(K)
-    !global_draw && gc_projected_spin(p)>0 && return power_spin_start(c, rng, m)
     if global_draw
         if c.gc.anti
             left=L
@@ -87,6 +82,8 @@ function power_start(::Type{K}, c::GCPowerCache, rng; global_draw = false) where
             isodd(count_ones(mask)) && (mask|=one(K)<<(2L-1))
         end
     else
+        m=gc_initial_count(c.gc)
+        gc_projected_spin(p)>0 && return power_spin_start(c, rng, m)
         width=c.gc.anti ? L : 2L
         for base = 0:width:(2L-1)
             left=c.gc.anti ? m÷2 : m

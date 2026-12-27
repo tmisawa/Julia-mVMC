@@ -2,6 +2,78 @@ using Test
 using MVMCOptimizers
 using MVMCExpertModeParsers
 
+@testset "Grand canonical projected zeros" begin
+    cancels = MVMCOptimizers.gc_zero_translation_sum
+    for phase in (1.0, 1.0im, 1.0-1.0im)
+        # A floating-point reduction loses the low bit before the cancellation.
+        x = phase .* ComplexF64[1, 0x1p-53, -1]
+        @test !cancels(x)
+        @test cancels([x; -phase*0x1p-53])
+        @test !cancels([x; -phase*0x1p-53; phase*nextfloat(0.0)])
+    end
+    @test_throws ErrorException cancels([Inf, -Inf])
+    @test_throws ErrorException cancels([1.0, NaN*im])
+
+    # Reinitializing a stored SR state can require a different sector
+    # after the pairing matrix becomes antisymmetric.
+    function support(spin, initial; boundary_zero = false)
+        modpara = (; nsite = 8, nsp_gauss_leg = 8, nsp_stot = spin, gc_init_nelec = initial)
+        return (; triplet = true, boundary_zero, data = (; modpara))
+    end
+    initial_count = MVMCOptimizers.gc_initial_count
+    @test initial_count(support(0, 3), 6) == 0
+    @test initial_count(support(0, 3; boundary_zero = true), 6) == 4
+    @test initial_count(support(0, 9), 6) == 8
+    @test initial_count(support(0, 9), 4) == 4
+    @test MVMCOptimizers.gc_spin_sectors(support(1, -1), 8) == [3, 5, 1, 7]
+    @test MVMCOptimizers.gc_spin_sectors(support(1, 14), 14, 6) == [3, 7, 1, 5]
+
+    root = joinpath(@__DIR__, "reference", "mvmc150", "gc")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "MomentumProjection", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        params = joinpath(input, "modpara.def")
+        opt_para = joinpath(input, "initial.def")
+        output_dir = joinpath(dir, "native")
+        trans = joinpath(input, "qptransidx.def")
+        rows = readlines(trans)
+        rows[6:9] = ["0 0.25 0", "1 0 -0.25", "2 -0.25 0", "3 0 0.25"]
+        write(trans, join(rows, '\n'), "\n")
+        original = read(params, String)
+        for n in (0, 8), g in (1, 8)
+            write(params, original, "NGCInitNelec $n\nNSPGaussLeg $g\n")
+            @test_throws "nonzero grand canonical configuration" run_phys_cal_from_namelist(
+                list; mode = :cmp, opt_para, output_dir,
+            )
+            if haskey(ENV, "MVMC_150_BIN")
+                @test_throws ProcessFailedException run_mvmc_150(list; opt_para)
+            end
+        end
+    end
+
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "PLFirstLanczos", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        params = joinpath(input, "modpara.def")
+        opt_para = joinpath(input, "initial.def")
+        output_dir = joinpath(dir, "native")
+        # F = [0 1; -1 0] has no S=0 component at N=2.
+        write(opt_para, "0 0 0 0 0 0  0 0 0  1 0 0  -1 0 0  0 0 0\n")
+        original = read(params, String)
+        for mode in (0, 1)
+            write(params, original, "NSPGaussLeg 8\nNLanczosMode $mode\nNLanczosEstimatorMode $mode\n")
+            @test_throws "NGCInitNelec=2 is forbidden" run_phys_cal_from_namelist(
+                list; mode = :cmp, opt_para, output_dir,
+            )
+            if haskey(ENV, "MVMC_150_BIN")
+                @test_throws ProcessFailedException run_mvmc_150(list; opt_para)
+            end
+        end
+    end
+end
+
 @testset "Grand canonical weights include the sampling amplitude" begin
     weight = MVMCOptimizers.gc_reweight
     @test weight((3im, log(2.0)), log(3.0)) ≈ 4.0
