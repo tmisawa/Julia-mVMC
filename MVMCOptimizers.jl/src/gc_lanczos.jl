@@ -24,7 +24,7 @@ function gc_power_cache(data, state)
         throw(ArgumentError("Unsupported GC Lanczos input. Use run_mvmc_150"))
     K=p.nsite<=32 ? UInt64 : p.nsite<=64 ? UInt128 : BigInt
     return GCPowerCache(
-        GrandCanonicalCache(K, data, state),
+        GrandCanonicalCache(K, data, state; stats=GCComponentStats(team=gc_thread_work())),
         Ref(-1),
         ntuple(_->Dict{K,KrylovAmplitude}(), 3),
         Vector{KrylovAmplitude}(undef, length(data.qp_weights.qp_full_weight)),

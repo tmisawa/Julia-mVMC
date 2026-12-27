@@ -79,6 +79,19 @@ in order, so the test also reaches repeated occupations. The first setting
 injects a zero amplitude. The second triggers a matrix rebuild error or
 a nonfinite amplitude for the vacuum. The failure stops all ranks.
 
+For parallel grand-canonical measurements, run Julia with multiple threads
+(e.g. `-t4`) and set `JULIA_MVMC_INNER_THREADS=1`. A static team on each
+rank shares the Slater table and the inverses of the sampled state. Each
+worker keeps its own scratch space. The team evaluates one-body, two-body, N-body and anomalous Green
+functions. In SR it computes independent Pfaffian minors when an inverse
+is unavailable. The gradient sum retains its serial order. Worker-local caches can change
+rounding in Green functions. Parallel speedups depend on the number of terms.
+Set `MVMC_GC_OMP_AUDIT=1` to print the team size, active workers and work
+count per rank in the C test format. The `green` count covers one-body,
+two-body and anomalous entries. Repeated occupations can share measurements.
+The `cofactor` count covers minors for components with four or more electrons.
+Both rows report zero for a path with no work.
+
 Set `MVMC_GC_DEBUG_REBUILD_INTERVAL=N` (1 to 1,000,000,000) to compare
 the updated Pfaffians and inverses with a fresh factorization every N
 accepted moves, excluding spin bridges. The run stops if an entry differs

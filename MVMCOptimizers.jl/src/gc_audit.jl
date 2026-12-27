@@ -27,6 +27,26 @@ function gc_measure_fault(raw, world, split_rank, first, stop)
     return nothing
 end
 
+# Slots belong to a static team, independent of Julia's thread IDs (which
+# can include the interactive pool). Allocate minor scratch only at a node.
+struct GCThreadWork
+    audit::Bool
+    counts::Matrix{Int}
+    minors::Vector{Tuple{Matrix{ComplexF64},Vector{Int}}}
+end
+
+gc_capacity(::Nothing) = 1
+gc_capacity(team::GCThreadWork) = size(team.counts, 2)
+
+function gc_thread_work()
+    audit = !(get(ENV, "MVMC_GC_OMP_AUDIT", "") in ("", "0"))
+    threaded = vmc_inner_threading_requested(true) && Threads.threadid() == 1 &&
+               ccall(:jl_in_threaded_region, Cint, ()) == 0
+    threaded || audit || return nothing
+    nt = threaded ? Threads.nthreads() : 1
+    return GCThreadWork(audit, zeros(Int, 2, nt), Tuple{Matrix{ComplexF64},Vector{Int}}[])
+end
+
 # Measure the selected visit even if identical masks normally share an
 # estimator. All ranks of a split chain must agree on the storage format.
 function gc_job_stats(p, ctx)
@@ -37,7 +57,8 @@ function gc_job_stats(p, ctx)
     if ctx.size1 > 1
         ordered = allreduce_max_scalar(ctx, Int(ordered); which=:comm1) != 0
     end
-    return GCComponentStats(interval=gc_debug_interval(), fault=fault, ordered=ordered)
+    return GCComponentStats(interval=gc_debug_interval(), fault=fault, ordered=ordered,
+                            team=gc_thread_work())
 end
 
 function gc_measure_amplitude!(cache, mask, index)
@@ -69,6 +90,7 @@ Base.@kwdef mutable struct GCComponentStats
     moves_generation::Int = 0
     fault::Union{Nothing,GCMeasureFault} = nothing
     ordered::Bool = false
+    team::Union{Nothing,GCThreadWork} = nothing
     accepted::Int = 0
     rebuild::Int = 0
     to_pfonly::Int = 0
@@ -82,17 +104,39 @@ Base.@kwdef mutable struct GCComponentStats
     partials::Vector{ComplexF64} = ComplexF64[]
 end
 
-function gc_report_components!(io, ctx, stats)
-    counters = [stats.rebuild, stats.to_pfonly, stats.recover, stats.probe_rebuild,
-                stats.debug_near_singular, stats.direct_value, stats.cofactor_gradient,
-                stats.composite_zero]
+function gc_counters(s)
+    return [s.rebuild, s.to_pfonly, s.recover, s.probe_rebuild,
+            s.debug_near_singular, s.direct_value, s.cofactor_gradient,
+            s.composite_zero]
+end
+
+function gc_report_components!(io, ctx, stats, workers=nothing)
+    counters = gc_counters(stats)
+    if workers !== nothing
+        for slot in 2:length(workers)
+            counters .+= gc_counters(workers[slot].stats)
+        end
+    end
     reduce_sum_to_root!(ctx, counters)
-    is_output_rank(ctx) || return
-    # The Julia GC sampler and estimators share one workspace per rank.
-    println(io, "GC component stats: thread_capacity=1 rebuild=$(counters[1]) ",
-        "to_pfonly=$(counters[2]) recover=$(counters[3]) probe_rebuild=$(counters[4]) ",
-        "debug_near_singular=$(counters[5]) direct_value=$(counters[6]) ",
-        "cofactor_gradient=$(counters[7]) composite_zero=$(counters[8])")
+    team = stats.team
+    nt = gc_capacity(team)
+    if is_output_rank(ctx)
+        println(io, "GC component stats: thread_capacity=$nt rebuild=$(counters[1]) ",
+            "to_pfonly=$(counters[2]) recover=$(counters[3]) probe_rebuild=$(counters[4]) ",
+            "debug_near_singular=$(counters[5]) direct_value=$(counters[6]) ",
+            "cofactor_gradient=$(counters[7]) composite_zero=$(counters[8])")
+    end
+    if team !== nothing && team.audit
+        rank = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
+        for (i, path) in enumerate(("green", "cofactor"))
+            counts = view(team.counts, i, :)
+            total = sum(counts)
+            width = iszero(total) ? 0 : nt
+            active = count(!iszero, counts)
+            println(io, "GC OMP audit: world_rank=$rank path=$path team_min=$width ",
+                    "team_max=$width workers=$active work=$total")
+        end
+    end
 end
 
 function gc_debug_due!(stats, move)

@@ -16,6 +16,39 @@ function gc_cofactor!(cache, idx, n, i, j, q, L)
     return sign*utu2pfa(n-2, matrix, n-2, cache.pivots)
 end
 
+function gc_minor_slice!(work, cache, idx, n, q, L, team, slot)
+    nt = gc_capacity(team)
+    matrix, pivots = team.minors[slot]
+    scratch = (; matrix, pivots, slater=cache.slater)
+    done = 0
+    for j in 2:n
+        # Distribute the flattened upper triangle cyclically across slots.
+        offset = (j-1)*(j-2)÷2
+        start = mod(slot-1-offset, nt)+1
+        for i in start:nt:(j-1)
+            work[i,j] = gc_cofactor!(scratch, idx, n, i, j, q, L)
+            done += 1
+        end
+    end
+    team.audit && (team.counts[2, slot] += done)
+end
+
+# Only called when the inverse solve failed. Its work matrix is then
+# available to hold the minors until the ordered gradient sum completes.
+function gc_minor_table!(work, cache, idx, n, q, L, team)
+    nt = gc_capacity(team)
+    while length(team.minors) < nt
+        push!(team.minors, (similar(cache.matrix), similar(cache.pivots)))
+    end
+    if nt == 1
+        gc_minor_slice!(work, cache, idx, n, q, L, team, 1)
+    else
+        Threads.@threads :static for slot in 1:nt
+            gc_minor_slice!(work, cache, idx, n, q, L, team, slot)
+        end
+    end
+end
+
 # For a well-conditioned component, Pf(A) * inv(A)[j,i] gives all cofactors
 # with a single factorization. Use minors if the solve is unreliable.
 function gc_inverse_component!(cache, idx, n, q, L, work, vt)
@@ -60,7 +93,12 @@ function gc_gradient!(o, cache, mask, psi, orbital, sign, trans, phase, weights,
         ss = weights.spgl_sin_sin[beta+1]
         factor = weights.qp_full_weight[q]/psi
         pf = gc_inverse_component!(cache, cfg.ele_idx, n, q, L, work, vt)
-        pf === nothing && n >= 4 && (cache.stats.cofactor_gradient += 1)
+        minors = pf === nothing && n >= 4
+        minors && (cache.stats.cofactor_gradient += 1)
+        team = cache.stats.team
+        table = minors && team !== nothing
+        table && gc_minor_table!(work, cache, cfg.ele_idx, n, q, L, team)
+        cofactor(i, j) = table ? work[i,j] : gc_cofactor!(cache, cfg.ele_idx, n, i, j, q, L)
         if !isempty(d.opt_trans)
             opt, fixed = divrem(q-1, length(weights.qp_fix_weight))
             component = pf
@@ -70,7 +108,7 @@ function gc_gradient!(o, cache, mask, psi, orbital, sign, trans, phase, weights,
                 offset = (q-1)*(2L)^2 + 2L*cfg.ele_idx[1]
                 for j in 2:n
                     component += cache.slater[offset+cfg.ele_idx[j]+1] *
-                        gc_cofactor!(cache, cfg.ele_idx, n, 1, j, q, L)
+                        cofactor(1, j)
                 end
             end
             k = length(o) - 2length(d.opt_trans) + 2opt + 1
@@ -89,10 +127,8 @@ function gc_gradient!(o, cache, mask, psi, orbital, sign, trans, phase, weights,
                 c1, c2 = 1.0, -1.0
             end
             iszero(c1) && iszero(c2) && continue
-            cofactor =
-                pf === nothing ? gc_cofactor!(cache, cfg.ele_idx, n, i, j, q, L) :
-                pf*cache.matrix[j, i]
-            z = factor*phase[t+1][x+1]*phase[t+1][y+1]*cofactor
+            value = pf === nothing ? cofactor(i, j) : pf*cache.matrix[j, i]
+            z = factor*phase[t+1][x+1]*phase[t+1][y+1]*value
             for (u, v, c) in ((a, b, c1), (b, a, c2))
                 k = orbital[u, v]
                 k<0 && continue

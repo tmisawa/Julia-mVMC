@@ -100,7 +100,8 @@ end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
                              timer = CTIMER_DISABLED, kfull = 32, bf_checks = nothing,
-                             stats = GCComponentStats(), complex_pair = false) where {K}
+                             stats = GCComponentStats(), complex_pair = false,
+                             green_anchor = nothing) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -142,7 +143,7 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
             BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates,
                           nbody = bf_nbody_options(data), complex_pair),
         data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
-            GCGreen(K, data, counts) : nothing,
+            GCGreen(K, data, counts, green_anchor) : nothing,
         stats,
         Dict{K,BitVector}(),
     )
@@ -645,36 +646,76 @@ function gc_hamiltonian(cache, mask, green, nbody)
     return energy
 end
 
-function gc_measure!(cache, mask, w, state, number, anomalous, index=0)
+# Every worker reads the same measured configuration. Candidate matrices,
+# electron configurations and amplitude dictionaries are private to a slot.
+function gc_green_workers(cache::GrandCanonicalCache{K}, state) where {K}
+    nt = gc_capacity(cache.stats.team)
+    nt == 1 && return nothing
+    d = cache.data
+    all(isempty, (state.phys_quantities.cis_ajs_idx, d.green_two_terms, d.nbody_g,
+                  d.anomalous_g)) && return nothing
+    workers = [cache]
+    for slot in 2:nt
+        push!(workers, GrandCanonicalCache(K, d, state; green_anchor=cache.green))
+    end
+    return workers
+end
+
+function gc_observable_slice!(cache, mask, amplitude, w, phys, anomalous, team, slot)
     d = cache.data
     n = d.modpara.nsite
-    amplitude = gc_measure_amplitude!(cache, mask, index)
-    energy = gc_local_energy(cache, mask, amplitude)
-    gc_accumulate_energy!(state, mask, n, w, number, energy, !d.modpara.grand_canonical)
-    phys = state.phys_quantities
-    for (k, pair) in enumerate(phys.cis_ajs_idx)
+    nt = gc_capacity(team)
+    one_body = split_range(length(phys.cis_ajs_idx), slot-1, nt)
+    two_body = split_range(length(d.green_two_terms), slot-1, nt)
+    pairs = split_range(length(d.anomalous_g), slot-1, nt)
+    for k in one_body
+        pair = phys.cis_ajs_idx[k]
         g = gc_green(cache, mask, amplitude, gc_pair(n, pair...), :observable, k-1)
         phys.local_cis_ajs[k] = g
         phys.phys_cis_ajs[k] += w*g
     end
-    accumulate_factored_green!(phys, w)
     profile = bf_c2_profile(cache)
     profile === nothing || bf_c2_begin!(profile, 1)
     green(ops, index) = gc_green(cache, mask, amplitude, ops, :observable, index)
-    for (k, t) in enumerate(d.green_two_terms)
+    for k in two_body
+        t = d.green_two_terms[k]
         ops = (
             gc_pair(n, t.site1, t.spin1==:down, t.site2, t.spin2==:down)...,
             gc_pair(n, t.site3, t.spin3==:down, t.site4, t.spin4==:down)...,
         )
         phys.phys_cis_ajs_ckt_alt_dc[k] += w*bf_two_body_green(green, profile, 1, cache, mask, ops, k-1)
     end
+    for k in split_range(length(d.nbody_g), slot-1, nt)
+        phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, d.nbody_g[k], k-1)
+    end
+    for k in pairs
+        anomalous[k] += w*gc_green(cache, mask, amplitude, gc_anomalous(n, d.anomalous_g[k]))
+    end
+    # GCComponentRecordOmpWork in C excludes NBodyG and factored products.
+    if team !== nothing && team.audit
+        team.counts[1, slot] += length(one_body) + length(two_body) + length(pairs)
+    end
+end
+
+function gc_measure!(cache, mask, w, state, number, anomalous, index=0, workers=nothing)
+    d = cache.data
+    n = d.modpara.nsite
+    amplitude = gc_measure_amplitude!(cache, mask, index)
+    energy = gc_local_energy(cache, mask, amplitude)
+    gc_accumulate_energy!(state, mask, n, w, number, energy, !d.modpara.grand_canonical)
+    phys = state.phys_quantities
+    team = cache.stats.team
+    if workers === nothing
+        gc_observable_slice!(cache, mask, amplitude, w, phys, anomalous, team, 1)
+    else
+        gc_share_anchor!(workers, mask)
+        Threads.@threads :static for slot in eachindex(workers)
+            gc_observable_slice!(workers[slot], mask, amplitude, w, phys, anomalous, team, slot)
+        end
+    end
+    # Factored observables can depend on one-body entries from any slot.
+    accumulate_factored_green!(phys, w)
     accumulate_twist!(phys.phys_twist, d.twist, mask, w)
-    for (k, t) in enumerate(d.nbody_g)
-        phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, t, k-1)
-    end
-    for (k, t) in enumerate(d.anomalous_g)
-        anomalous[k] += w*gc_green(cache, mask, amplitude, gc_anomalous(n, t))
-    end
 end
 
 function output_gc_number(number, bin, dir)
@@ -767,6 +808,7 @@ function gc_measure_bins!(
     p = d.modpara
     labels = zeros(Int, 2p.nsite)
     mask = nothing
+    workers = gc_green_workers(cache, state)
     visits = cache.stats.ordered ? Pair{K,Float64}[] : Dict{K,Float64}()
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
@@ -778,7 +820,7 @@ function gc_measure_bins!(
         gc_stage(ctx) do
             dump === nothing || finish_gc_dump!(dump, ctx)
             for (i, (config, weight)) in enumerate(assigned)
-                gc_measure!(cache, config, weight, state, number, anomalous, i)
+                gc_measure!(cache, config, weight, state, number, anomalous, i, workers)
             end
         end
         weight_average_we!(ctx, state)
@@ -795,7 +837,7 @@ function gc_measure_bins!(
         end
         callback === nothing || callback(bin, d, state.energy.etot, 0)
     end
-    gc_report_components!(stdout, ctx, cache.stats)
+    gc_report_components!(stdout, ctx, cache.stats, workers)
     return 0
 end
 

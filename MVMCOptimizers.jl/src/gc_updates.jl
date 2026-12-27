@@ -26,10 +26,12 @@ function GCUpdates(cache)
     return GCUpdates(2cache.data.modpara.nsite, length(gc_weights(cache)), cache.config.ele_proj_cnt)
 end
 
-function GCUpdates(m, nq, counts)
+function GCUpdates(m, nq, counts; shared=nothing)
+    inverse = shared === nothing ? Array{ComplexF64}(undef, m, m, nq) : shared.inverse
+    regular = shared === nothing ? fill(false, nq) : shared.regular
+    pf = shared === nothing ? zeros(ComplexF64, nq) : shared.pf
     return GCUpdates(
-        Array{ComplexF64}(undef, m, m, nq), fill(false, nq),
-        zeros(ComplexF64, nq), zeros(ComplexF64, nq), fill(-1, m),
+        inverse, regular, pf, zeros(ComplexF64, nq), fill(-1, m),
         similar(counts), zeros(ComplexF64, m), zeros(ComplexF64, m),
         zeros(ComplexF64, m, 3), Matrix{ComplexF64}(undef, m, m), 0.0im, 0, 0x9e3779b9,
     )
