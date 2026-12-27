@@ -141,6 +141,13 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         end
         file_type = name
         full_path = joinpath(base_dir, file_path)
+        # C checks the namelist entries even if the declared count is zero.
+        if file_type in ("AnomalousTerm", "AnomalousG")
+            data.modpara.grand_canonical || error("$file_type requires NGrandCanonical=1")
+            if file_type == "AnomalousG" && data.modpara.vmc_calc_mode != 1
+                error("AnomalousG requires NVMCCalMode=1")
+            end
+        end
         if gc_anti && file_type in ("Orbital", "OrbitalAntiParallel")
             isnothing(gc_orbital_path) || error("Duplicate GC anti-parallel orbital definitions")
             gc_orbital_path = full_path
@@ -222,8 +229,6 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
             error("Grand canonical pairing requires 2Sz=0 for antiparallel or -1 for general orbitals")
         # Allocate capacity for all spin orbitals. The chain carries its own particle count.
         p.nelec = p.nsite
-    elseif !isempty(data.anomalous_terms) || !isempty(data.anomalous_g)
-        error("AnomalousTerm and AnomalousG require NGrandCanonical=1")
     elseif data.modpara.ncond != -1
         total = data.modpara.nlocspin + data.modpara.ncond
         data.modpara.ncond >= 0 && iseven(total) ||

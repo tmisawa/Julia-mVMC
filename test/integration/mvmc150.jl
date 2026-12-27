@@ -62,6 +62,66 @@ using MVMCOptimizers
     end
 end
 
+@testset "mVMC 1.5.0 N-body and anomalous records" begin
+    mktempdir() do dir
+        root = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "mvmc150", "gc", "S1", "inputs"), root)
+        list = joinpath(root, "namelist.def")
+        open(list, "a") do io
+            println(io, "NBodyInterAll interaction.def")
+        end
+        write(joinpath(root, "interaction.def"),
+              "===\nNNBodyInterAll 1\n===\n===\n===\n1 0 0 0 0 0.2 0\n")
+        parse_data() = parse_expert_mode_files(list)
+        expected = parse_data()
+        for file in ("pair.def", "anomalousg.def", "nbodyg.def", "interaction.def")
+            path = joinpath(root, file)
+            lines = readlines(path)
+            body = join(lines[6:end], "\n  # next record\n\n")
+            write(path, join(lines[1:5], "\n"), "\n# comment\n\n", body, "\n   \n")
+            clean = read(path, String)
+            for extra in ("\n" * lines[6], " # trailing comment", " extra")
+                write(path, rstrip(clean), extra, "\n")
+                @test_throws ErrorException parse_data()
+            end
+            write(path, clean)
+        end
+        data = parse_data()
+        @test data.anomalous_terms == expected.anomalous_terms
+        @test data.anomalous_g == expected.anomalous_g
+        for key in (:nbody_g, :nbody_inter_all)
+            a, b = only(getproperty(data, key)), only(getproperty(expected, key))
+            @test a.factors == b.factors
+            @test a.value == b.value
+        end
+
+        # Fixed-width Trans records still count every physical line.
+        trans = joinpath(root, "trans.def")
+        original = read(trans, String)
+        write(trans, original, "\n# extra line\n")
+        @test_throws ErrorException parse_data()
+        write(trans, original)
+
+        for (file, kind) in (("pair.def", "AnomalousTerm"), ("anomalousg.def", "AnomalousG"))
+            path = joinpath(root, file)
+            header = "===\nN$kind 0\n===\n===\n===\n"
+            for invalid in ("Count 0", "N$kind 0x0", "N$kind -1", "N$kind 1", "N$kind 0 extra")
+                write(path, replace(header, "N$kind 0" => invalid))
+                @test_throws ErrorException parse_data()
+            end
+            write(path, header)
+        end
+        @test isempty(parse_data().anomalous_terms)
+        @test isempty(parse_data().anomalous_g)
+        modpara = joinpath(root, "modpara.def")
+        original = read(modpara, String)
+        write(modpara, replace(original, "NVMCCalMode 1" => "NVMCCalMode 0"))
+        @test_throws "AnomalousG requires NVMCCalMode=1" parse_data()
+        write(modpara, replace(original, "NGrandCanonical 1" => "NGrandCanonical 0"))
+        @test_throws "requires NGrandCanonical=1" parse_data()
+    end
+end
+
 @testset "mVMC 1.5.0 malformed or unsupported inputs are fatal" begin
     mktempdir() do dir
         list = joinpath(dir, "namelist.def")

@@ -169,6 +169,12 @@ U = 4
 | `lstrans.def` (`LsTrans`) と `lsinterall.def` (`LsInterAll`) | 独立 Lanczos 演算子 | 安定化第1ステップで supported |
 | `Lattice` + `Twist` | twist 演算子と境界位相 | CPU で supported |
 
+`NBodyG`、`NBodyInterAll`、`AnomalousTerm`、`AnomalousG` では、
+5 行のヘッダーに続く空行と、空白を除いた先頭が `#` の行を件数に含めません。
+データ行の末尾にはコメントを書けません。件数が 0 でも `AnomalousTerm` と
+`AnomalousG` は `NGrandCanonical = 1` が必要で、`AnomalousG` にはさらに
+`NVMCCalMode = 1` が必要です。
+
 `2Sz` を固定すると、`InterAll` と `LsInterAll` の各行で生成・消滅演算子の各組が
 それぞれスピンを保存する必要があります。2 組のスピン変化が打ち消し合う場合も同じです。
 スピン反転には一般軌道と `2Sz = -1` を使います。グランドカノニカル計算で
