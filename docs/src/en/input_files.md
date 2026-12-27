@@ -85,6 +85,19 @@ Each full-box vector must be an integer combination of the two variational
 cell vectors. The upper limit on `abs(NMPTrans)` is the absolute value
 of their determinant.
 
+For `orthorhombic` (`cubic`), `fco` (`fcc`) and `pyrochlore`, specify
+`W`, `L` and `Height` in unit cells. Use `Wsub`, `Lsub` and `Hsub` for the
+variational cell. In a skew box, supply three vectors with W, L and H
+components, from `a0W` through `a2H`. The third boundary angle is `phase2`.
+Use `Hlength` to set the height scale in the geometry.
+
+Orthorhombic lattices have three axial couplings, three pairs of face
+diagonals and one shared body-diagonal coupling (`t''`, `V''` or `J''`).
+Face-centered lattices use primitive vectors and two neighbor shells.
+Pyrochlore has four sites per primitive cell. Its six nearest-neighbor
+directions take a shared `J` or independent `J0`, `J1`, `J2`, `J0'`, `J1'`,
+`J2'` for spins. The same suffixes apply to `t` and `V`.
+
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and
 `KondoGC`, omit `2Sz` to allow spin changes at fixed particle number.

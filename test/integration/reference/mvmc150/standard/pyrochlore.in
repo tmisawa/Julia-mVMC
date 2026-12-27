@@ -1,0 +1,17 @@
+model = Kondo
+lattice = Pyrochlore
+W = 1
+L = 1
+Height = 2
+nelec = 8
+U = 2
+mu = -0.125
+t = 1
+V = 0.5
+J = 0.5
+2Sz = 0
+Hsub = 1
+h = 0.25
+NVMCSample = 50
+NVMCWarmUp = 3
+NSROptItrStep = 3

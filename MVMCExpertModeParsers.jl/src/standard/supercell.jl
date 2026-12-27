@@ -51,17 +51,29 @@ grid_index(grid, point) = grid.index[fold_cell(grid.box, point)]
 
 const UNIT_CELL = ((1,0,0), (0,1,0), (0,0,1))
 
-function read_box!(options, suffix, defaults)
+function read_box!(options, suffix, defaults; three_dimensional=false)
     take(key, default) = option!(options, key * suffix, default)
-    if any(key -> haskey(options, key * suffix), ("w", "l"))
-        w, l = take("W", 1), take("L", 1)
-        min(w, l) > 0 || throw(ArgumentError("Lattice dimensions must be positive"))
+    # The full box uses Height, while the sublattice uses Hsub.
+    height = isempty(suffix) ? "height" : "h"
+    dimensions = three_dimensional ? ("w", "l", height) : ("w", "l")
+    if any(key -> haskey(options, key * suffix), dimensions)
+        w, l, h = take("W", 1), take("L", 1), three_dimensional ? take(height, 1) : 1
+        min(w, l, h) > 0 || throw(ArgumentError("Lattice dimensions must be positive"))
         # Vector keywords left in options are rejected as conflicting inputs.
-        return Supercell(((w,0,0), (0,l,0), (0,0,1)))
+        return Supercell(((w,0,0), (0,l,0), (0,0,h)))
     end
-    a, b, _ = defaults
-    return Supercell(((take("a0W", a[1]), take("a0L", a[2]), 0),
-                      (take("a1W", b[1]), take("a1L", b[2]), 0), (0,0,1)))
+    axes = ("W", "L", "H")
+    vectors = ntuple(3) do i
+        ntuple(3) do j
+            component = defaults[i][j]
+            if three_dimensional || (i <= 2 && j <= 2)
+                take("a$(i-1)$(axes[j])", component)
+            else
+                component
+            end
+        end
+    end
+    return Supercell(vectors)
 end
 
 function lattice_cells(box)
