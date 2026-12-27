@@ -486,11 +486,21 @@ end
         generate_standard_inputs(kagome_input; output_dir=out)
         @test last.(standard_rows(joinpath(out, "jastrowidx.def"))[6:16]) ==
               [0, 1, 3, 4, 6, 9, 10, 12, 15, 16, 18]
-        for extra in ("NMPTrans=-3", "t''=0.5", "Lsub=3")
-            write(input, replace(base, "Honeycomb"=>"Kagome", "NMPTrans=-2"=>"", "Lsub=2"=>""),
-                  extra)
+        kagome_gc = replace(base, "Honeycomb"=>"Kagome", "NMPTrans=-2"=>"", "Lsub=2"=>"")
+        for extra in ("NMPTrans=-3", "Lsub=3")
+            write(input, kagome_gc, extra)
             @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
         end
+        # StdFace accepts t'' on kagome but emits no third-neighbor bonds.
+        plain = mktempdir(dir)
+        write(input, kagome_gc)
+        generate_standard_inputs(input; output_dir=plain)
+        write(input, kagome_gc, "t''=0.5")
+        out = mktempdir(dir)
+        @test_logs (:warn, r"mVMC 1.5 ignores") generate_standard_inputs(input; output_dir=out)
+        compare_standard_files(input, out)
+        @test readdir(out) == readdir(plain)
+        @test all(f -> read(joinpath(plain, f)) == read(joinpath(out, f)), readdir(out))
     end
 end
 
@@ -906,6 +916,40 @@ end
                 @test any(t -> !isreal(t.value), data.transfer_terms)
                 @test_throws "complex coefficient" MVMCOptimizers.validate_supported_para_opt_data(data)
             end
+        end
+    end
+end
+
+@testset "Unused Standard settings in mVMC 1.5" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        for (lattice, model, active, ignored) in (
+            ("Chain", "Spin", "J=1", "t0'=0.25\nJ2''xy=3"),
+            ("Ladder", "Kondo", "t1=1", "V0'=0.25\nJ0'x=2"),
+            ("Square", "Hubbard", "t=1", "J1'yz=3\nt2''=0.5,0.25"),
+            ("Triangular", "Kondo", "t=1\nJ=2", "J''=3"),
+            ("Honeycomb", "Spin", "J=1", "t''=0.5\nV0''=3"),
+            ("Kagome", "Spin", "J=1", "J2''=3\nt''=0.5"),
+            ("Cubic", "Hubbard", "t=1", "cutoff_t_a0H=0.25"),
+        )
+            base = "model=$model\nlattice=$lattice\nL=4\n2Sz=0\nOutputMode=none\n$active\n"
+            lattice == "Chain" || (base *= "W=2\n")
+            model == "Spin" || (base *= "Ncond=4\n")
+            out, plain = mktempdir(dir), mktempdir(dir)
+            write(input, base)
+            generate_standard_inputs(input; output_dir=plain)
+            extras = lattice == "Cubic" ? "" : "phase2=180\nWz=2\n"
+            write(input, base, extras, ignored, "\ncutoff_j=0.4\nlambda_u=1.5\n")
+            @test_logs (:warn, r"mVMC 1.5 ignores") generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            @test readdir(out) == readdir(plain)
+            @test all(f -> read(joinpath(plain, f)) == read(joinpath(out, f)), readdir(out))
+        end
+        base = "model=Hubbard\nlattice=Square\nW=2\nL=2\nNcond=4\nt=1\n"
+        for invalid in ("V2=1", "J1'xx=1", "cutoff_v=1", "phase2=bad", "t2''=1,2,3",
+                        "t0=2", "J0=1", "t3''=1", "Wz=Inf")
+            write(input, base, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=mktempdir(dir))
         end
     end
 end

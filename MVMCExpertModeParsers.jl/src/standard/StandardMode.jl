@@ -108,6 +108,57 @@ function model_parameters!(options, model, grid)
     return (; field, transverse, t, v, u, mu, j)
 end
 
+# StdFace's lattice readers reject some unused couplings explicitly and
+# leave others unreferenced. Only match the latter after consuming the
+# active couplings, so conflicting shared and directional terms still fail.
+function unused_bond(kind, model, key)
+    m = match(r"^([jtv])([012]?'{1,2})([xyz]*)$", key)
+    isnothing(m) && return false
+    family, suffix, component = m.captures
+    spin = family == "j"
+    isempty(component) || (spin && component in SPIN_COMPONENTS) || return false
+    if kind == :ladder
+        return suffix in ("0'", "''", "0''", "1''", "2''")
+    elseif kind == :kagome
+        return endswith(suffix, "''")
+    elseif kind == :chain
+        suffix in ("1''", "2''") && return true
+        return spin ? model != :spin && suffix in ("'", "''") :
+                      model == :spin && suffix in ("0'", "''", "0''")
+    elseif kind == :square
+        suffix == "2''" && return true
+        return spin && model != :spin && suffix in ("0'", "1'", "''", "0''", "1''")
+    elseif kind == :triangular
+        return spin && model != :spin && suffix in ("'", "''")
+    elseif kind == :honeycomb
+        return spin ? model != :spin && (endswith(suffix, "''") || suffix in ("0'", "1'", "2'")) :
+                      model == :spin && endswith(suffix, "''")
+    end
+    return false
+end
+
+function check_unused!(options, model, grid)
+    isempty(options) && return
+    ignored = String[]
+    for key in sort!(collect(keys(options)))
+        if grid.kind != :wannier90 && (key in ("lambda", "lambda_j", "lambda_u", "alpha", "doublecounting") ||
+                occursin(r"^cutoff_(length_[tuj]|[tuj]([wlh]|_a[012][wlh])?)$", key))
+            option!(options, key, key == "doublecounting" ? "" : 0.0)
+        elseif !grid.three_dimensional && key in ("hlength", "hx", "hy", "hz", "wz", "lz", "phase2")
+            # StdFace_InitSite resets these values for all planar lattices.
+            option!(options, key, 0.0)
+        elseif unused_bond(grid.kind, model, key)
+            startswith(key, "t") ? hopping!(options, key) : option!(options, key, 0.0)
+        else
+            continue
+        end
+        push!(ignored, key)
+    end
+    isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
+                                             join(sort!(collect(keys(options))), ", ")))
+    @warn "mVMC 1.5 ignores these Standard keywords for $(grid.kind) $model" keywords=join(ignored, ", ")
+end
+
 function settings(options, input_dir)
     take(name, default) = option!(options, name, default)
     name = lowercase(take("model", ""))
@@ -194,8 +245,7 @@ function settings(options, input_dir)
         NSplitSize=take("NSplitSize", 1), NStore=take("NStore", 1), NSRCG=take("NSRCG", 0),
     )
     couplings = model_parameters!(options, model, grid)
-    isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
-                                             join(sort!(collect(keys(options))), ", ")))
+    check_unused!(options, model, grid)
     return (; model, n, ncells, sub, nsite, nlocal, layers, parallel, grid, complex_type, correlations,
             parameters, couplings)
 end

@@ -35,6 +35,12 @@ site counts and iteration counts. As in StdFace, integer fields read only
 the leading signed digits, so both `L=4.75` and `L=4e2` select length 4.
 Julia also accepts `#` and `//` comments at the end of a line.
 
+Julia warns when StdFace accepts a keyword but leaves it unused for the
+selected model and lattice. Examples include Wannier90 cutoffs on a square
+lattice, `phase2` in a planar model and `J2''` on kagome. Remove the listed
+keywords to suppress the warning. Unknown names, incompatible parameters
+and conflicting shared and directional couplings still raise errors.
+
 For chains, ladders and planar lattices, run `gnuplot lattice.gp` to check
 site numbers and bonds across periodic boundaries. Kondo labels refer to
 itinerant sites. Three-dimensional and Wannier90 inputs produce `lattice.xsf`
