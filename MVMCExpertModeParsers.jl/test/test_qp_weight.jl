@@ -209,4 +209,28 @@ end
     test_init_qp_weight_data_opttrans()
     test_update_qp_weight()
     test_init_qp_weight_trigonometric()
+
+    @testset "GC spin quadrature with translation projection" begin
+        data = ExpertModeData()
+        data.modpara.grand_canonical = true
+        data.modpara.nsp_gauss_leg = 8
+        data.modpara.nsp_stot = 1
+        data.modpara.nmp_trans = 4
+        data.para_qp_trans = fill(0.25 + 0im, 4)
+        setprecision(BigFloat, 32) do
+            setrounding(BigFloat, RoundDown) do
+                init_qp_weight!(data)
+                @test MVMCExpertModeParsers._rounded_sincos(0x1.7d96e7fa929a8p-1) ==
+                      (0x1.5b3b3f10bd27ep-1, 0x1.78437e7a3a618p-1)
+                @test precision(BigFloat) == 32
+                @test rounding(BigFloat) == RoundDown
+            end
+        end
+        qp = data.qp_weights
+        # mVMC 1.5.0 GC_SPIN_QP_V1, S=1, G=8, PBC k=0, component 2.
+        @test qp.spgl_cos_sin[3] == 0x1.5b3b3f10bd27ep-2
+        @test qp.spgl_cos_cos[3] == 0x1.bc21bf3d1d30bp-1
+        @test qp.spgl_sin_sin[3] == 0x1.0f79030b8b3d1p-3
+        @test qp.qp_full_weight[3:8:end] == fill(0x1.f6f929478f9c2p-6, 4)
+    end
 end
