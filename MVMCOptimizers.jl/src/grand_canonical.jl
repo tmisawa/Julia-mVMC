@@ -661,9 +661,9 @@ function local_visits(visits::Dict{K,Float64}, ctx) where {K}
     return local_visits(collect(visits), ctx)
 end
 
-function local_visits(visits::Vector{Pair{K,Float64}}, ctx) where {K}
+function local_visits(visits::Vector{T}, ctx) where {T}
     ctx.size1 == 1 && return visits
-    pairs = MPI.bcast(visits, 0, ctx.comm1)::Vector{Pair{K,Float64}}
+    pairs = MPI.bcast(visits, 0, ctx.comm1)::Vector{T}
     lo, hi = split_loop(length(pairs), ctx.rank1, ctx.size1)
     return @view pairs[lo+1:hi]
 end
@@ -748,7 +748,7 @@ function gc_accumulate_energy!(state, mask, n, w, number, energy, canonical = fa
     en = state.energy
     en.wc += w
     en.etot += w*energy
-    en.etot2 += w*abs2(energy)
+    en.etot2 += w * conj(energy) * energy
     en.sztot += w*sz
     en.sztot2 += w*sz*sz
     number[1] += w*particles

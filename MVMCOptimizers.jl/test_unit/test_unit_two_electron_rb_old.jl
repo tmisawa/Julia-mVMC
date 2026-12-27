@@ -73,3 +73,36 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
         @test isapprox(abs(sm.pf_m_real[1]), sqrt(abs(det(Mnew) / det(Mold))); rtol = budget)
     end
 end
+
+@testset "Real pair proposal and accepted update retain their C reduction orders" begin
+    M = MVMCOptimizers
+    # Row-major skew test data, independent of the local BLAS inverse.
+    # The two C kernels reduce the outer product in different orders.
+    rows(n, shift, period, scale) = [
+        (i-j) * (mod(i+j+shift, period)+1) / scale for i in 1:n for j in 1:n
+    ]
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite = 7, nelec = 3)
+    sites = [2, 1, 6, 1, 3, 4]
+    spins = [0, 0, 0, 1, 1, 1]
+    for general in (false, true)
+        state = M.VMCOptimizationState(7, 3, 0, 1, 1, 1, false, general)
+        sm = state.slater_matrix
+        sm.inv_m_real[1:36] .= rows(6, 1, 7, 13)
+        sm.slater_elm_real .= rows(14, 3, 11, 17)
+        sm.pf_m_real[1] = 0.75
+        trial = zeros(1)
+        if general
+            M.calculate_new_pf_m_two2_fsz_real!(0, 0, 5, 1, trial, sites, spins, 1, 2, data, state)
+            M.update_m_all_two_fsz_real!(0, 0, 5, 1, 0, 5, sites, spins, 1, 2, data, state)
+        else
+            M.calculate_new_pf_m_two2_real!(0, 0, 2, 1, trial, sites, 1, 2, data, state)
+            M.update_m_all_two_real!(0, 0, 2, 1, 0, 5, sites, 1, 2, data, state)
+        end
+        # mVMC 1.5.0, GCC/OpenMP, FMA disabled.
+        @test trial[1] == 0x1.8ddc73c0d4598p-2
+        @test sm.pf_m_real[1] == 0x1.8ddc73c0d44d8p-2
+        @test sm.inv_m_real[6] == -0x1.7c1ff8e088a5ep+0
+        @test sm.inv_m_real[9] == 0x1.1680e4edf399ep-2
+    end
+end

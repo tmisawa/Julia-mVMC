@@ -62,6 +62,11 @@ Grand canonical, BackFlow, t-J and doublon-only runs
 preserve sample order, including repeated occupations and their individual
 weights. In split chains each rank stores its own range of columns.
 
+Energies, SR matrices and Green's functions use the same complex division
+as the C implementation to compute the reciprocal of the total weight.
+Even for real weights, rounding this reciprocal can affect convergence
+tests in reweighted SR-CG runs.
+
 Use `NStore = 0` to accumulate the direct SR matrix without those columns.
 Roundoff can affect parameter selection near a cutoff. SR-CG always uses
 stored columns and requires `NSplitSize = 1`.
@@ -70,9 +75,20 @@ Real single-hop Pfaffian ratios use the four partial sums per spin of the
 x86-64 GCC/OpenMP reference build. For Gutzwiller and Jastrow factors,
 the real hopping kernel sums integer changes for each parameter before
 multiplying by its value. It adds transfer terms to the diagonal energy in
-file order. Complex Green functions and orbital
-derivatives follow the platform's C division order. Differences in the
-math library or BLAS can still change rounding and affect a long SR-CG run.
+file order. Real two-electron updates use two partial sums for each row.
+The proposal adds row contributions in order. The accepted update uses
+two partial sums for that outer sum as well.
+
+The two spin layouts use the same pivot selection and arithmetic for a
+full Pfaffian and inverse rebuild. The fixed-number and grand canonical
+spin projections share the quadrature nodes, weights and spin rotations.
+Complex hopping proposals use a partial sum for each fixed spin, or a
+single sum for general orbitals. Both use the same rank-two inverse update
+on acceptance. Green functions and orbital derivatives follow the
+platform's C complex division order. A zero projected overlap has a log
+magnitude of `-Inf` and triggers the initial configuration retry. Only an
+explicit Lanczos guide imposes a floor. Differences in the math library or
+BLAS can still change rounding and affect a long SR-CG run.
 
 ## Projected sampling
 
@@ -81,6 +97,12 @@ For t-J sampling (`NExUpdatePath = 4` or `5`) and doublon-only sampling
 inverse after accepted moves. It rebuilds them after `Nsite + 1` accepted
 moves. If a projected component is singular, it evaluates the full
 amplitude until the inverses can be rebuilt.
+
+Stored SR and SR-CG keep the ordered spin-orbitals of each visit. Each
+rank reconstructs the configurations it measures in that order. The
+projection applies to the result of a complete operator, so a pair hop or
+an exchange can be allowed even if one hop by itself is forbidden. If a
+component is singular, the orbital derivatives use Pfaffian cofactors.
 
 Small systems with up to eight sites can use the occupation cache directly.
 Setting `reweight = 1` keeps an independent running amplitude even on these
@@ -112,6 +134,10 @@ Sample-parallel MPI supports:
 - direct SR (`NSRCG = 0`) with `NSplitSize >= 1`;
 - multiple OptTrans sectors for spin-conserving or general orbitals;
 - standard SR-CG (`NSRCG = 1`) with `NSplitSize = 1`.
+
+Each rank reduces the active overlap matrix (two columns for SR-CG) and
+energy derivative sums together, in chunks of up to 2²⁰ entries as in C.
+MPI implementations may change the summation order with message length.
 
 Smoke gates cover rank0-only output, comm0 reductions, direct-SR
 `NSplitSize/NStore` self-consistency, standard-projection self-consistency, and

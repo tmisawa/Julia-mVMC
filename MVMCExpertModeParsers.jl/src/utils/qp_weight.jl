@@ -9,9 +9,9 @@ Based on mVMC/src/mVMC/qp.c
 # Constants
 const GAUSSLEG_EPS = 5.0e-14
 
-# Small differences in initial RBM phases or in nearly cancelling GC
-# projection components can change a later acceptance decision. Match the reference libm on glibc
-# systems. Elsewhere, use 53-bit destinations and explicit nearest rounding
+# Small differences in initial RBM phases or in nearly cancelling spin
+# projection components can change a later acceptance decision. Match the
+# reference libm on glibc. Elsewhere, use 53-bit destinations and nearest rounding
 # during setup, independent of the caller's BigFloat settings.
 function _reference_sincos(x::Float64)
     @static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
@@ -43,7 +43,7 @@ Equivalent to C's GaussLeg() function.
 - `x1::Float64`: Lower bound of integration
 - `x2::Float64`: Upper bound of integration
 - `n::Int`: Number of quadrature points
-- `grand_canonical`: Use the GC spin projection cosine for the Newton seeds.
+- `grand_canonical`: Accepted for compatibility. Both ensembles use the same Newton seeds.
 
 # Returns
 - `(x::Vector{Float64}, w::Vector{Float64})`: Quadrature points and weights
@@ -72,7 +72,7 @@ function gauss_legendre(
 
     for i = 0:(m-1)
         angle = π * (i + 0.75) / (n + 0.5)
-        z = grand_canonical ? last(_reference_sincos(angle)) : cos(angle)
+        z = last(_reference_sincos(angle))
 
         # Newton-Raphson iteration
         z1 = z
@@ -239,14 +239,13 @@ function init_qp_weight!(
         end
     else
         # Calculate Gauss-Legendre quadrature points and weights
-        gc = modpara.grand_canonical
-        beta, weight_gl = gauss_legendre(0.0, Float64(π), nsp_gauss_leg; grand_canonical=gc)
+        beta, weight_gl = gauss_legendre(0.0, Float64(π), nsp_gauss_leg)
 
         # Calculate spin projection trigonometric values and fixed weights
         for i = 1:nsp_gauss_leg
             beta_i = beta[i]
             half = 0.5 * beta_i
-            s, c = gc ? _reference_sincos(half) : (sin(half), cos(half))
+            s, c = _reference_sincos(half)
             weights.spgl_cos[i] = ComplexF64(c, 0.0)
             weights.spgl_sin[i] = ComplexF64(s, 0.0)
             weights.spgl_cos_sin[i] = weights.spgl_cos[i] * weights.spgl_sin[i]
@@ -254,7 +253,7 @@ function init_qp_weight!(
             weights.spgl_sin_sin[i] = weights.spgl_sin[i] * weights.spgl_sin[i]
 
             # Calculate weight: w = 0.5*sin(beta[i])*weight[i]*LegendrePoly(cos(beta[i]), NSPStot)
-            sin_beta, cos_beta = gc ? _reference_sincos(beta_i) : (sin(beta_i), cos(beta_i))
+            sin_beta, cos_beta = _reference_sincos(beta_i)
             w = 0.5 * sin_beta * weight_gl[i] * legendre_poly(cos_beta, nsp_stot)
 
             # QPFixWeight[idx] = w * ParaQPTrans[j]

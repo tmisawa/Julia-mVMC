@@ -25,10 +25,10 @@ using MVMCExpertModeParsers: init_qp_weight!
 using MVMCExpertModeParsers: initialize_parameters!, init_parameter!, read_input_parameters!
 # sync_modified_parameter! is defined in parameter_sync.jl
 
-# PfaPack provides generic LTL / utu2 / Pfaffian routines.
+# PfaPack computes the Pfaffian from the skew factorization.
 # calculate_m_all_* and PfaPackWorkspace are defined locally (GPL-bound helpers)
 # in workspace.jl and calculate_m_all.jl, included below.
-using PfaPack: julia_zsktf2!, utu2pfa, cimpl_utu2inv!
+using PfaPack: utu2pfa
 
 # C-compatible lightweight timer (CTimer). No dependencies beyond Base/Printf;
 # included first so later files (vmc_para_opt.jl, etc.) can reference it.

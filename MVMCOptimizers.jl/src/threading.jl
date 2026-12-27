@@ -826,7 +826,7 @@ end
     return v
 end
 
-@inline function _maincal_active_sr_opt_oo_length(
+@inline function active_sr_opt_oo_length(
     sr::SROptData;
     all_complex::Bool,
     nsrcg::Bool,
@@ -875,7 +875,7 @@ function reset_sropt_accumulator_for_maincal!(
             fill!(acc.sr_opt_ho, 0.0 + 0.0im)
             fill!(acc.sr_opt_o_store, 0.0 + 0.0im)
             active = min(
-                _maincal_active_sr_opt_oo_length(sr; all_complex = true, nsrcg = nsrcg),
+                active_sr_opt_oo_length(sr; all_complex = true, nsrcg = nsrcg),
                 length(acc.sr_opt_oo),
             )
             _zero_tail!(acc.sr_opt_oo, active + 1, 0.0 + 0.0im)
@@ -888,7 +888,7 @@ function reset_sropt_accumulator_for_maincal!(
             fill!(acc.sr_opt_ho_real, 0.0)
             fill!(acc.sr_opt_o_store_real, 0.0)
             active = min(
-                _maincal_active_sr_opt_oo_length(sr; all_complex = false, nsrcg = nsrcg),
+                active_sr_opt_oo_length(sr; all_complex = false, nsrcg = nsrcg),
                 length(acc.sr_opt_oo_real),
             )
             _zero_tail!(acc.sr_opt_oo_real, active + 1, 0.0)

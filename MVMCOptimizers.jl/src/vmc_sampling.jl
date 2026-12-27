@@ -1011,9 +1011,6 @@ function calculate_m_all_fcmp!(
     return info
 end
 
-# Note: calculate_m_all_fsz! is defined later in this file (around line 2490)
-# using direct julia_zsktf2!, utu2pfa, cimpl_utu2inv! calls.
-
 """
     calculate_new_pf_m2!(ma::Int, s::Int, pf_m_new::Vector{ComplexF64},
                         ele_idx::Vector{Int}, qp_start::Int, qp_end::Int,
@@ -1039,60 +1036,21 @@ function calculate_new_pf_m2!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    n_site = data.modpara.nsite
-    n_elec = data.modpara.nelec
-    n_size = 2 * n_elec
-    n_site2 = 2 * n_site
-    msa = ma + s * n_elec  # 0-based electron index
-    rsa = ele_idx[msa+1] + s * n_site  # 0-based site index (ele_idx is 1-based)
-
-    # Get array references
-    slater_elm = state.slater_matrix.slater_elm
-    inv_m_arr = state.slater_matrix.inv_m
-    pf_m = state.slater_matrix.pf_m
-
-    # Process each QP index
-    # C implementation: for(qpidx=0;qpidx<qpNum;qpidx++) where qpNum = qpEnd - qpStart
-    # C uses local index qpidx for InvM, but global index (qpidx+qpStart) for SlaterElm
-    # Julia: qpidx is global (1-based), so we need to convert to local for InvM
-    qp_num = qp_end - qp_start
-    for local_qpidx = 0:(qp_num-1)
-        qpidx = qp_start + local_qpidx  # Global index (1-based)
-        if qpidx < 1 || qpidx > length(pf_m)
-            continue
+    n, ne = data.modpara.nsite, data.modpara.nelec
+    label = ma + s*ne
+    row = ele_idx[label+1] + s*n
+    m = state.slater_matrix
+    for qp in qp_start:qp_end-1
+        1 <= qp <= length(m.pf_m) || continue
+        inv_offset = ((qp-1)*2ne + label)*2ne
+        slt_offset = ((qp-1)*2n + row)*2n
+        # CalculateNewPfM2 has a separate OpenMP reduction for each spin.
+        up = down = zero(ComplexF64)
+        @inbounds for j in 1:ne
+            up += m.inv_m[inv_offset+j] * m.slater_elm[slt_offset+ele_idx[j]+1]
+            down += m.inv_m[inv_offset+ne+j] * m.slater_elm[slt_offset+n+ele_idx[ne+j]+1]
         end
-
-        # C: sltE = SlaterElm + (qpidx+qpStart)*Nsite2*Nsite2
-        # In C, qpidx is local (0-based), and qpStart is 0-based offset
-        # So (qpidx+qpStart) is the global 0-based index
-        # In Julia, qpidx is global (1-based), so we use (qpidx-1) for 0-based global index
-        slt_offset = (qpidx - 1) * n_site2 * n_site2
-
-        # InvM offset (global index) - state.slater_matrix.inv_m stores all QP indices
-        # Note: In C, InvM uses local index when qpStart=0 (typical case),
-        # but Julia always stores with global indices for consistency
-        inv_offset = (qpidx - 1) * n_size * n_size
-
-        # Calculate ratio = sum_j invM[msa][msj] * sltE[rsa][rsj]
-        ratio = 0.0 + 0.0im
-        for msj = 0:(n_size-1)
-            # Calculate rsj from msj
-            if msj < n_elec
-                rsj = ele_idx[msj+1]  # up-spin, ele_idx is 1-based
-            else
-                rsj = ele_idx[msj+1] + n_site  # down-spin
-            end
-
-            # C: invM_a[msj] = InvM[inv_offset + msa*Nsize + msj]
-            # C: sltE_a[rsj] = SlaterElm[slt_offset + rsa*Nsite2 + rsj]
-            inv_m_a_msj = inv_m_arr[inv_offset+msa*n_size+msj+1]
-            slt_e_a_rsj = slater_elm[slt_offset+rsa*n_site2+rsj+1]
-
-            ratio += inv_m_a_msj * slt_e_a_rsj
-        end
-
-        # Update pfMNew: pfMNew[qpidx] = -ratio * PfM[qpidx]
-        pf_m_new[qpidx] = -ratio * pf_m[qpidx]
+        pf_m_new[qp] = -(up + down) * m.pf_m[qp]
     end
 end
 
@@ -1268,10 +1226,7 @@ function calculate_log_ip_fcmp(
     end
     ip = _maybe_reduce_ip(ip, ctx, reduce)
 
-    # Return log(ip) - equivalent to C's clog(ip)
-    # Match C implementation: return clog(ip) directly
-    # Note: C uses clog() which handles complex logarithm, including log(0) cases
-    return log(ip)
+    return reference_clog(ip)
 end
 
 """
@@ -1347,104 +1302,52 @@ function update_m_all!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    n_site = data.modpara.nsite
-    n_elec = data.modpara.nelec
-    n_size = 2 * n_elec
-    n_site2 = 2 * n_site
-    msa = ma + s * n_elec  # 0-based electron index
-    rsa = ele_idx[msa+1] + s * n_site  # 0-based site index (ele_idx is 1-based)
+    label = ma + s*data.modpara.nelec
+    return update_complex_hop!(label, s, ele_idx, nothing, qp_start, qp_end, data, state)
+end
 
-    # Get array references
-    slater_elm = state.slater_matrix.slater_elm
-    inv_m_arr = state.slater_matrix.inv_m
-    pf_m = state.slater_matrix.pf_m
-
-    # Work arrays for each QP index
-    vec1, vec2, slt_vec = state.workspace.complex_hop
-    BLAS = LinearAlgebra.BLAS
-
-    # Process each QP index
-    for qpidx = qp_start:(qp_end-1)
-        if qpidx < 1 || qpidx > length(pf_m)
-            continue
-        end
-
-        # C: sltE = SlaterElm + (qpidx+qpStart)*Nsite2*Nsite2
-        slt_offset = (qpidx - 1) * n_site2 * n_site2
-        # C: invM = InvM + qpidx*Nsize*Nsize
-        inv_offset = (qpidx - 1) * n_size * n_size
-
-        # NOTE:
-        # - state.slater_matrix.inv_m is stored in C row-major layout:
-        #     A[i,j] is at inv_m_arr[inv_offset + i*n_size + j + 1] (0-based i,j)
-        # - Reshaping the contiguous block as a Julia matrix yields Aᵀ (column-major view).
-        #   We keep all BLAS ops in that Aᵀ view to avoid transposes/copies.
-        @views inv_m_t =
-            reshape(inv_m_arr[(inv_offset+1):(inv_offset+n_size*n_size)], n_size, n_size) # == Aᵀ
-
-        # Build slt_vec[j] = sltE[a][r_s(j)] for electron-index ordering j = msj
-        @inbounds for msj = 0:(n_size-1)
-            rsj = msj < n_elec ? ele_idx[msj+1] : (ele_idx[msj+1] + n_site)
-            slt_vec[msj+1] = slater_elm[slt_offset+rsa*n_site2+rsj+1]
-        end
-
-        # vec1 = -Aᵀ * slt_vec  (matches original loop: vec1[i] += -A[j,i]*slt_vec[j])
-        if n_size <= 16
-            fill!(vec1, 0)
-            @inbounds for j in 1:n_size
-                x = slt_vec[j]
-                @simd for i in 1:n_size
-                    vec1[i] -= inv_m_t[i, j] * x
-                end
+# The two spin layouts differ only in the lookup of the occupied orbitals.
+# In row-major storage the negative transpose gives contiguous access to
+# the inverse. Combine the skew correction before adding it to each entry.
+function update_complex_hop!(label, spin, sites, spins, qp_start, qp_end, data, state)
+    n, ne = data.modpara.nsite, data.modpara.nelec
+    dim = 2ne
+    row = sites[label+1] + spin*n
+    m = state.slater_matrix
+    v, u = state.workspace.complex_hop
+    for qp in qp_start:qp_end-1
+        1 <= qp <= length(m.pf_m) || continue
+        slt_offset = ((qp-1)*2n + row)*2n
+        offset = (qp-1)*dim^2
+        a = offset + label*dim
+        fill!(v, 0)
+        @inbounds for j in 1:dim
+            sj = spins === nothing ? Int(j > ne) : spins[j]
+            x = m.slater_elm[slt_offset+sites[j]+sj*n+1]
+            base = offset + (j-1)*dim
+            @simd for i in 1:dim
+                v[i] -= m.inv_m[base+i] * x
             end
-        else
-            mul!(vec1, inv_m_t, slt_vec, -1.0 + 0.0im, 0.0 + 0.0im)
         end
-
-        # Update Pfaffian
-        # PfM[qpidx] *= -vec1[msa]
-        tmp = vec1[msa+1]
-        pf_m[qpidx] *= -tmp
-        inv_vec1_a = -1.0 / tmp
-
-        # vec2[i] = InvM[a,i] * (-1/vec1[a])
-        # Since inv_m_t == Aᵀ, we have InvM[a,i] == inv_m_t[i,a].
-        # For small matrices, combine the two unconjugated rank-one updates
-        # while the column is hot. Preserve the subtraction/addition order.
-        if n_size <= 16
-            @inbounds for i in 1:n_size
-                vec2[i] = inv_vec1_a * inv_m_t[i, msa+1]
-            end
-            @inbounds for j in 1:n_size
-                a, b = vec1[j], vec2[j]
-                @simd for i in 1:n_size
-                    inv_m_t[i, j] = (inv_m_t[i, j] - vec1[i] * b) + vec2[i] * a
-                end
-                inv_m_t[msa+1, j] -= b
-            end
-            @inbounds for i in 1:n_size
-                inv_m_t[i, msa+1] += vec2[i]
-            end
-            continue
+        ratio = -v[label+1]
+        m.pf_m[qp] *= ratio
+        scale = _ordinary_complex_divide(-one(ComplexF64), v[label+1])
+        @inbounds for i in 1:dim
+            u[i] = m.inv_m[a+i] * scale
         end
-        @views copyto!(vec2, inv_m_t[:, msa+1])
-        BLAS.scal!(inv_vec1_a, vec2)
-
-        # Update InvM using Sherman-Morrison formula
-        # invM[i][j] += vec1[i] * vec2[j] - vec1[j] * vec2[i]
-        # Work in Aᵀ view (inv_m_t). Original update is on A; for B=Aᵀ we apply the transposed update:
-        #   B += (vec1*vec2ᵀ - vec2*vec1ᵀ)ᵀ = -vec1*vec2ᵀ + vec2*vec1ᵀ
-        BLAS.geru!(-1.0 + 0.0im, vec1, vec2, inv_m_t)
-        BLAS.geru!(1.0 + 0.0im, vec2, vec1, inv_m_t)
-
-        # Additional corrections from original code:
-        #   A[:,a] -= vec2  <=>  B[a,:] -= vec2
-        #   A[a,:] += vec2  <=>  B[:,a] += vec2
-        @inbounds for j = 1:n_size
-            inv_m_t[msa+1, j] -= vec2[j]
+        @inbounds for j in 1:dim
+            base = offset + (j-1)*dim
+            vj, uj = v[j], u[j]
+            @simd for i in 1:dim
+                m.inv_m[base+i] += vj*u[i] - v[i]*uj
+            end
+            m.inv_m[base+label+1] -= uj
         end
-        @views BLAS.axpy!(1.0 + 0.0im, vec2, inv_m_t[:, msa+1])
+        @inbounds for i in 1:dim
+            m.inv_m[a+i] += u[i]
+        end
     end
+    return nothing
 end
 
 """
@@ -1817,7 +1720,7 @@ function update_m_all_two!(
         if ele_spn !== nothing && (iszero(det) || !isfinite(det))
             return calculate_m_all_fsz!(ele_idx, ele_spn, qp_start, qp_end, data, state)
         end
-        inv_det = ele_spn === nothing ? 1.0 / det : _ordinary_complex_divide(one(ComplexF64), det)
+        inv_det = _ordinary_complex_divide(one(ComplexF64), det)
 
         # Calculate vecS[i] = invM[a][i] / det, vecT[i] = invM[b][i] / det
         for msi = 0:(n_size-1)
@@ -1887,6 +1790,99 @@ function _exchange_work_real(work::SamplingWorkspace, n::Int)
     return p, q, a, b
 end
 
+# Both real two-particle kernels in the GCC/OpenMP build reduce the
+# contiguous rows with two partial sums. The row length is twice Ne.
+@inline function real_pair_dot(inv_m, v, offset, n)
+    lo = hi = 0.0
+    @inbounds for j in 1:2:n
+        lo += inv_m[offset+j] * v[j]
+        hi += inv_m[offset+j+1] * v[j+1]
+    end
+    return lo + hi
+end
+
+# The proposal uses a sequential outer product. The commit below also
+# splits the outer sum, and uses the original pairing at (ia, ib).
+function real_pair_ratio(inv_m, a, b, offset, n, ia, ib)
+    row_a, row_b = offset + ia*n, offset + ib*n
+    pa = real_pair_dot(inv_m, a, row_a, n)
+    pb = real_pair_dot(inv_m, a, row_b, n)
+    qa = real_pair_dot(inv_m, b, row_a, n)
+    qb = real_pair_dot(inv_m, b, row_b, n)
+    bMa = 0.0
+    @inbounds for i in 1:n
+        bMa += b[i] * real_pair_dot(inv_m, a, offset+(i-1)*n, n)
+    end
+    ab = inv_m[row_a+ib+1]
+    return ab*b[ia+1] + ab*bMa + pa*qb - pb*qa
+end
+
+function update_real_pair!(inv_m_real, pf_m_real, qpidx, inv_offset, n_size, msa, msb,
+                           vecP, vecQ, vecS, vecT)
+    @inbounds for i in 1:n_size
+        row = inv_offset + (i-1)*n_size
+        vecP[i] = real_pair_dot(inv_m_real, vecS, row, n_size)
+        vecQ[i] = real_pair_dot(inv_m_real, vecT, row, n_size)
+    end
+    bMa = real_pair_dot(vecT, vecP, 0, n_size)
+    inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
+    ratio =
+        inv_m_ab * vecT[msa+1] + inv_m_ab * bMa +
+        vecP[msa+1] * vecQ[msb+1] - vecP[msb+1] * vecQ[msa+1]
+    pf_m_real[qpidx] *= ratio
+
+    a = -vecP[msa+1]
+    b = vecP[msb+1]
+    c = vecQ[msa+1]
+    d = -vecQ[msb+1]
+    e = -bMa - vecT[msa+1]
+    f = inv_m_real[inv_offset+msa*n_size+msb+1]
+    det = a * d - b * c - e * f
+    inv_det = 1.0 / det
+
+    @inbounds for msi = 0:(n_size-1)
+        vecS[msi+1] = inv_det * inv_m_real[inv_offset+msa*n_size+msi+1]
+        vecT[msi+1] = inv_det * inv_m_real[inv_offset+msb*n_size+msi+1]
+    end
+
+    @inbounds for msi = 0:(n_size-1)
+        base_i = inv_offset + msi * n_size
+        p_i = vecP[msi+1]
+        q_i = vecQ[msi+1]
+        s_i = vecS[msi+1]
+        t_i = vecT[msi+1]
+        for msj = 0:(n_size-1)
+            p_j = vecP[msj+1]
+            q_j = vecQ[msj+1]
+            s_j = vecS[msj+1]
+            t_j = vecT[msj+1]
+            inv_m_real[base_i+msj+1] +=
+                a * (q_i * t_j - q_j * t_i) +
+                b * (q_i * s_j - q_j * s_i) +
+                c * (p_i * t_j - p_j * t_i) +
+                d * (p_i * s_j - p_j * s_i) +
+                e * det * (s_i * t_j - s_j * t_i) +
+                f * inv_det * (p_i * q_j - q_i * p_j)
+        end
+        inv_m_real[base_i+msa+1] += -c * t_i - d * s_i - f * inv_det * q_i
+        inv_m_real[base_i+msb+1] += -a * t_i - b * s_i + f * inv_det * p_i
+    end
+
+    inv_base_a = inv_offset + msa * n_size
+    inv_base_b = inv_offset + msb * n_size
+    @inbounds for msj = 0:(n_size-1)
+        p_j = vecP[msj+1]
+        q_j = vecQ[msj+1]
+        s_j = vecS[msj+1]
+        t_j = vecT[msj+1]
+        inv_m_real[inv_base_a+msj+1] += c * t_j + d * s_j + f * inv_det * q_j
+        inv_m_real[inv_base_b+msj+1] += a * t_j + b * s_j - f * inv_det * p_j
+    end
+    inv_m_real[inv_base_a+msb+1] += f * inv_det
+    inv_m_real[inv_base_b+msa+1] -= f * inv_det
+    return nothing
+end
+
 """
     update_m_all_two_real!(ma::Int, s::Int, mb::Int, t::Int, ra_old::Int, rb_old::Int,
                            ele_idx::Vector{Int}, qp_start::Int, qp_end::Int,
@@ -1948,13 +1944,6 @@ function update_m_all_two_real!(
         # Get m_old_ab = sltE[rsa_old][rsb_old]
         m_old_ab = slater_elm_real[slt_offset+rsa_old*n_site2+rsb_old+1]
 
-        # Get invM_ab = invM[msa][msb]
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-
-        # Initialize vecP, vecQ
-        fill!(vec_p, 0.0)
-        fill!(vec_q, 0.0)
-
         # vecS[i] = sltE[rsa][rsi], vecT[i] = sltE[rsb][rsi]
         @inbounds for msi = 0:(n_size-1)
             if msi < n_elec
@@ -1967,87 +1956,8 @@ function update_m_all_two_real!(
         end
         # Set vecS[b] = mOld_ab (old (a,b) element)
         vec_s[msb+1] = m_old_ab
-
-        # Calculate vecP[i] = sum_j invM[i][j] * vecS[j]
-        # Calculate vecQ[i] = sum_j invM[i][j] * vecT[j]
-        @turbo for msi = 0:(n_size-1)
-            msi_next = msi + 1
-            for msj = 0:(n_size-1)
-                msj_next = msj + 1
-                inv_m_ij = inv_m_real[inv_offset+msi*n_size+msj+1]
-                vec_p[msi_next] += inv_m_ij * vec_s[msj_next]
-                vec_q[msi_next] += inv_m_ij * vec_t[msj_next]
-            end
-        end
-
-        # Update Pfaffian
-        bMa = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            bMa += vec_t[msi+1] * vec_p[msi+1]
-        end
-        ratio =
-            inv_m_ab * vec_t[msa+1] + inv_m_ab * bMa + vec_p[msa+1] * vec_q[msb+1] -
-            vec_p[msb+1] * vec_q[msa+1]
-        pf_m_real[qpidx] *= ratio
-
-        # Set coefficients
-        a = -vec_p[msa+1]
-        b = vec_p[msb+1]
-        c = vec_q[msa+1]
-        d = -vec_q[msb+1]
-        e = -bMa - vec_t[msa+1]
-        f = inv_m_real[inv_offset+msa*n_size+msb+1]
-
-        det = a * d - b * c - e * f
-        inv_det = 1.0 / det
-
-        # Calculate vecS[i] = invM[a][i] / det, vecT[i] = invM[b][i] / det
-        @inbounds for msi = 0:(n_size-1)
-            vec_s[msi+1] = inv_det * inv_m_real[inv_offset+msa*n_size+msi+1]
-            vec_t[msi+1] = inv_det * inv_m_real[inv_offset+msb*n_size+msi+1]
-        end
-
-        # Update InvM
-        @turbo for msi = 0:(n_size-1)
-            msi_next = msi + 1
-            p_i = vec_p[msi_next]
-            q_i = vec_q[msi_next]
-            s_i = vec_s[msi_next]
-            t_i = vec_t[msi_next]
-
-            for msj = 0:(n_size-1)
-                msj_next = msj + 1
-                p_j = vec_p[msj_next]
-                q_j = vec_q[msj_next]
-                s_j = vec_s[msj_next]
-                t_j = vec_t[msj_next]
-
-                inv_m_real[inv_offset+msi*n_size+msj+1] +=
-                    a * (q_i * t_j - q_j * t_i) +
-                    b * (q_i * s_j - q_j * s_i) +
-                    c * (p_i * t_j - p_j * t_i) +
-                    d * (p_i * s_j - p_j * s_i) +
-                    e * det * (s_i * t_j - s_j * t_i) +
-                    f * inv_det * (p_i * q_j - q_i * p_j)
-            end
-            inv_m_real[inv_offset+msi*n_size+msa+1] +=
-                -c * t_i - d * s_i - f * inv_det * q_i
-            inv_m_real[inv_offset+msi*n_size+msb+1] +=
-                -a * t_i - b * s_i + f * inv_det * p_i
-        end
-
-        @inbounds for msj = 0:(n_size-1)
-            p_j = vec_p[msj+1]
-            q_j = vec_q[msj+1]
-            s_j = vec_s[msj+1]
-            t_j = vec_t[msj+1]
-
-            inv_m_real[inv_offset+msa*n_size+msj+1] += c * t_j + d * s_j + f * inv_det * q_j
-            inv_m_real[inv_offset+msb*n_size+msj+1] += a * t_j + b * s_j - f * inv_det * p_j
-        end
-
-        inv_m_real[inv_offset+msa*n_size+msb+1] += f * inv_det
-        inv_m_real[inv_offset+msb*n_size+msa+1] -= f * inv_det
+        update_real_pair!(inv_m_real, pf_m_real, qpidx, inv_offset, n_size, msa, msb,
+                          vec_p, vec_q, vec_s, vec_t)
     end
 end
 
@@ -2908,8 +2818,8 @@ function calculate_m_all_fsz!(
         work_vec = thread_ws.v_t_complex
         buf_m = thread_ws.buf_m_complex
 
-        # Call the LTL factorization (zsktf2) - only needs matrix and pivot array
-        info = julia_zsktf2!(inv_m, iwork)
+        # C's full skew factorization is shared by the two spin layouts.
+        info = _ordinary_zsktf2_c_order!(inv_m, iwork)
         _full_skew_usable(info, inv_m) || return info
 
         # Calculate Pfaffian using utu2pfa(n, a, lda, ipiv)
@@ -2918,9 +2828,7 @@ function calculate_m_all_fsz!(
             return qp_local
         end
 
-        # Calculate inverse matrix
-        # cimpl_utu2inv!(n, a, lda, ipiv, work, buf, ldb)
-        cimpl_utu2inv!(n_size, inv_m, n_size, iwork, work_vec, buf_m, n_size)
+        _ordinary_utu2inv_complex_c_order!(n_size, inv_m, n_size, iwork, work_vec, buf_m, n_size)
 
         # Negate (InvM = -InvM)
         @inbounds for i = 1:n_size
@@ -2982,44 +2890,8 @@ function calculate_new_pf_m_fsz!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    n_site = data.modpara.nsite
-    n_elec = data.modpara.nelec
-    n_size = 2 * n_elec
-    n_site2 = 2 * n_site
-    qp_num = qp_end - qp_start
-
-    # ma is 0-based electron index
-    # msa is 1-based Julia array index for ele_idx/ele_spn access
-    msa = ma + 1
-    # rsa = eleIdx[ma] + s*Nsite (new position, 0-based site-spin index)
-    # ele_idx stores 0-based site indices
-    rsa = ele_idx[msa] + s * n_site
-
-    @inbounds for qp_local = 1:qp_num
-        qp_idx = qp_start + qp_local - 1
-
-        # Get SlaterElm row for new position
-        # rsa is 0-based (0 to n_site2-1), so use rsa directly for offset calculation
-        slater_offset = (qp_idx - 1) * n_site2 * n_site2 + rsa * n_site2
-
-        # Get InvM row for electron ma (0-based)
-        # C uses: invM + ma*Nsize
-        inv_m_offset = (qp_idx - 1) * n_size * n_size + ma * n_size
-
-        # Calculate ratio = sum_j invM[msa][msj] * sltE[rsa][rsj]
-        ratio = zero(ComplexF64)
-        for msj = 1:n_size
-            # rsj is 0-based site-spin index
-            rsj = ele_idx[msj] + ele_spn[msj] * n_site
-            inv_m_val = state.slater_matrix.inv_m[inv_m_offset+msj]
-            # slater_elm is 1-based, so add 1 to 0-based rsj
-            slater_val = state.slater_matrix.slater_elm[slater_offset+rsj+1]
-            ratio += inv_m_val * slater_val
-        end
-
-        # pfMNew[qp] = -ratio * PfM[qp]
-        pf_m_new[qp_idx] = -ratio * state.slater_matrix.pf_m[qp_idx]
-    end
+    return calculate_new_pf_m2_fsz!(ma, s, pf_m_new, ele_idx, ele_spn,
+                                     qp_start, qp_end, data, state)
 end
 
 """
@@ -3040,76 +2912,7 @@ function update_m_all_fsz!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    n_site = data.modpara.nsite
-    n_elec = data.modpara.nelec
-    n_size = 2 * n_elec
-    n_site2 = 2 * n_site
-    qp_num = qp_end - qp_start
-
-    # ma is 0-based electron index
-    # msa is 1-based Julia array index for ele_idx/ele_spn access
-    msa = ma + 1
-    # rsa = eleIdx[ma] + s*Nsite (0-based site-spin index)
-    rsa = ele_idx[msa] + s * n_site
-
-    # Workspace vectors
-    vec1 = zeros(ComplexF64, n_size)
-    vec2 = zeros(ComplexF64, n_size)
-
-    @inbounds for qp_local = 1:qp_num
-        qp_idx = qp_start + qp_local - 1
-
-        # SlaterElm offset for row rsa (rsa is 0-based)
-        slater_offset = (qp_idx - 1) * n_site2 * n_site2 + rsa * n_site2
-
-        # InvM offset
-        inv_m_base = (qp_idx - 1) * n_size * n_size
-
-        # Calculate vec1[i] = sum_j invM[i][j] * sltE[a][j]
-        # Note: invM[i][j] = -invM[j][i] (skew-symmetric)
-        fill!(vec1, zero(ComplexF64))
-        for msj = 1:n_size
-            # rsj is 0-based site-spin index
-            rsj = ele_idx[msj] + ele_spn[msj] * n_site
-            # slater_elm is 1-based array, so add 1 to 0-based rsj
-            slater_aj = state.slater_matrix.slater_elm[slater_offset+rsj+1]
-
-            # invM_j = invM + msj*Nsize (column j)
-            for msi = 1:n_size
-                # invM[msj][msi] at offset inv_m_base + (msj-1)*n_size + msi
-                inv_m_ji = state.slater_matrix.inv_m[inv_m_base+(msj-1)*n_size+msi]
-                vec1[msi] += -inv_m_ji * slater_aj
-            end
-        end
-
-        # Update Pfaffian
-        tmp = vec1[msa]
-        state.slater_matrix.pf_m[qp_idx] *= -tmp
-        inv_vec1_a = -one(ComplexF64) / tmp
-
-        # Calculate vec2[i] = -InvM[a][i]/vec1[a]
-        for msi = 1:n_size
-            inv_m_ai = state.slater_matrix.inv_m[inv_m_base+(msa-1)*n_size+msi]
-            vec2[msi] = inv_m_ai * inv_vec1_a
-        end
-
-        # Update InvM
-        for msi = 1:n_size
-            vec1_i = vec1[msi]
-            vec2_i = vec2[msi]
-            for msj = 1:n_size
-                idx = inv_m_base + (msi-1)*n_size + msj
-                state.slater_matrix.inv_m[idx] += vec1_i * vec2[msj] - vec1[msj] * vec2_i
-            end
-            # invM_i[msa] -= vec2_i
-            state.slater_matrix.inv_m[inv_m_base+(msi-1)*n_size+msa] -= vec2_i
-        end
-
-        # invM_a[msj] += vec2[msj]
-        for msj = 1:n_size
-            state.slater_matrix.inv_m[inv_m_base+(msa-1)*n_size+msj] += vec2[msj]
-        end
-    end
+    return update_complex_hop!(ma, s, ele_idx, ele_spn, qp_start, qp_end, data, state)
 end
 
 """
@@ -4524,11 +4327,11 @@ function calculate_m_all_fsz_real!(
                 slater_offset + rsi * n_site2 + rsj + 1
             ]
         end
-        info = julia_dsktf2!(inv_m, thread_ws.iwork)
+        info = _ordinary_dsktf2_c_order!(inv_m, thread_ws.iwork)
         _full_skew_usable(info, inv_m) || return info
         pfaff = utu2pfa(n_size, inv_m, n_size, thread_ws.iwork)
         !isfinite(pfaff) && return qp_local
-        cimpl_utu2inv!(n_size, inv_m, n_size, thread_ws.iwork,
+        _ordinary_utu2inv_real_c_order!(n_size, inv_m, n_size, thread_ws.iwork,
             thread_ws.v_t_real, thread_ws.buf_m_real, n_size)
         inv_m .*= -1
         info > 0 && !all(isfinite, inv_m) && return qp_local
@@ -4591,10 +4394,9 @@ function calculate_log_ip_real(
     end
     ip = _maybe_reduce_ip(ip, ctx, reduce)
 
-    if data.modpara.lanczos_mode == 1 && data.modpara.nex_update_path == 1
-        return log(abs(ip))
-    end
-    return log(abs(ip) + 1e-100)
+    # Only the explicit Lanczos guide above introduces a floor. A zero
+    # projected overlap must trigger the initial-state retry.
+    return real(reference_clog(ComplexF64(ip)))
 end
 
 """
@@ -4894,50 +4696,13 @@ function calculate_new_pf_m_two2_real!(
         inv_offset = (qpidx - 1) * n_size * n_size
 
         # Calculate vec_a[i] = sltE_real[rsa][rsi] and vec_b[i] = sltE_real[rsb][rsi]
-        @turbo for msi = 0:(n_size-1)
-            #=
-            if msi < n_elec
-                rsi = ele_idx[msi + 1]  # up-spin (0-based)
-            else
-                rsi = ele_idx[msi + 1] + n_site  # down-spin (0-based)
-            end
-            =#
+        @inbounds for msi = 0:(n_size-1)
             rsi = ifelse(msi < n_elec, ele_idx[msi+1], ele_idx[msi+1] + n_site)
 
             vec_a[msi+1] = slater_elm_real[slt_offset+rsa*n_site2+rsi+1]
             vec_b[msi+1] = slater_elm_real[slt_offset+rsb*n_site2+rsi+1]
         end
-        vec_ba = vec_b[msa+1]
-
-        # Calculate p_a, p_b, q_a, q_b
-        p_a = p_b = q_a = q_b = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            inv_m_a_msi = inv_m_real[inv_offset+msa*n_size+msi+1]
-            inv_m_b_msi = inv_m_real[inv_offset+msb*n_size+msi+1]
-
-            p_a += inv_m_a_msi * vec_a[msi+1]
-            p_b += inv_m_b_msi * vec_a[msi+1]
-            q_a += inv_m_a_msi * vec_b[msi+1]
-            q_b += inv_m_b_msi * vec_b[msi+1]
-        end
-
-        # invM_ab = invM_a[msb]
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-
-        # Calculate bMa = sum_i vec_b[i] * (sum_j invM[i][j] * vec_a[j])
-        bMa = 0.0
-        @turbo for msi = 0:(n_size-1)
-            tmp = 0.0
-            for msj = 0:(n_size-1)
-                tmp += inv_m_real[inv_offset+msi*n_size+msj+1] * vec_a[msj+1]
-            end
-            bMa += vec_b[msi+1] * tmp
-        end
-
-        # Calculate ratio = PfMNew / PfMOld
-        ratio = inv_m_ab * vec_ba + inv_m_ab * bMa + p_a * q_b - p_b * q_a
-
-        # Update pfMNew
+        ratio = real_pair_ratio(inv_m_real, vec_a, vec_b, inv_offset, n_size, msa, msb)
         pf_m_new_real[qpidx] = ratio * pf_m_real[qpidx]
     end
 end
@@ -5013,32 +4778,7 @@ function calculate_new_pf_m_two2_fsz_real!(
             vec_a[msi+1] = slater_elm_real[slt_offset+rsa*n_site2+rsi+1]
             vec_b[msi+1] = slater_elm_real[slt_offset+rsb*n_site2+rsi+1]
         end
-        vec_ba = vec_b[msa+1]
-
-        p_a = p_b = q_a = q_b = bMa = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            inv_m_ai = inv_m_real[inv_offset+msa*n_size+msi+1]
-            inv_m_bi = inv_m_real[inv_offset+msb*n_size+msi+1]
-            vec_ai = vec_a[msi+1]
-            vec_bi = vec_b[msi+1]
-
-            p_a += inv_m_ai * vec_ai
-            p_b += inv_m_bi * vec_ai
-            q_a += inv_m_ai * vec_bi
-            q_b += inv_m_bi * vec_bi
-        end
-
-        @inbounds for msi = 0:(n_size-1)
-            tmp = 0.0
-            base_i = inv_offset + msi * n_size
-            for msj = 0:(n_size-1)
-                tmp += inv_m_real[base_i+msj+1] * vec_a[msj+1]
-            end
-            bMa += vec_b[msi+1] * tmp
-        end
-
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-        ratio = inv_m_ab * vec_ba + inv_m_ab * bMa + p_a * q_b - p_b * q_a
+        ratio = real_pair_ratio(inv_m_real, vec_a, vec_b, inv_offset, n_size, msa, msb)
         pf_m_new_real[qpidx] = ratio * pf_m_real[qpidx]
     end
 end
@@ -5275,83 +5015,14 @@ function update_m_all_two_fsz_real!(
         sltE_b_base = slt_offset + rsb * n_site2
         m_old_ab = slater_elm_real[slt_offset+rsa_old*n_site2+rsb_old+1]
 
-        fill!(vecP, 0.0)
-        fill!(vecQ, 0.0)
-
         @inbounds for msi = 0:(n_size-1)
             rsi = ele_idx[msi+1] + ele_spn[msi+1] * n_site
             vecS[msi+1] = slater_elm_real[sltE_a_base+rsi+1]
             vecT[msi+1] = slater_elm_real[sltE_b_base+rsi+1]
         end
         vecS[msb+1] = m_old_ab
-
-        @inbounds for msi = 0:(n_size-1)
-            base_i = inv_offset + msi * n_size
-            for msj = 0:(n_size-1)
-                vecP[msi+1] += inv_m_real[base_i+msj+1] * vecS[msj+1]
-                vecQ[msi+1] += inv_m_real[base_i+msj+1] * vecT[msj+1]
-            end
-        end
-
-        bMa = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            bMa += vecT[msi+1] * vecP[msi+1]
-        end
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-        ratio =
-            inv_m_ab * vecT[msa+1] + inv_m_ab * bMa +
-            vecP[msa+1] * vecQ[msb+1] - vecP[msb+1] * vecQ[msa+1]
-        pf_m_real[qpidx] *= ratio
-
-        a = -vecP[msa+1]
-        b = vecP[msb+1]
-        c = vecQ[msa+1]
-        d = -vecQ[msb+1]
-        e = -bMa - vecT[msa+1]
-        f = inv_m_real[inv_offset+msa*n_size+msb+1]
-        det = a * d - b * c - e * f
-        inv_det = 1.0 / det
-
-        @inbounds for msi = 0:(n_size-1)
-            vecS[msi+1] = inv_det * inv_m_real[inv_offset+msa*n_size+msi+1]
-            vecT[msi+1] = inv_det * inv_m_real[inv_offset+msb*n_size+msi+1]
-        end
-
-        @inbounds for msi = 0:(n_size-1)
-            base_i = inv_offset + msi * n_size
-            p_i = vecP[msi+1]
-            q_i = vecQ[msi+1]
-            s_i = vecS[msi+1]
-            t_i = vecT[msi+1]
-            for msj = 0:(n_size-1)
-                p_j = vecP[msj+1]
-                q_j = vecQ[msj+1]
-                s_j = vecS[msj+1]
-                t_j = vecT[msj+1]
-                inv_m_real[base_i+msj+1] +=
-                    a * (q_i * t_j - q_j * t_i) +
-                    b * (q_i * s_j - q_j * s_i) +
-                    c * (p_i * t_j - p_j * t_i) +
-                    d * (p_i * s_j - p_j * s_i) +
-                    e * det * (s_i * t_j - s_j * t_i) +
-                    f * inv_det * (p_i * q_j - q_i * p_j)
-            end
-            inv_m_real[base_i+msa+1] += -c * t_i - d * s_i - f * inv_det * q_i
-            inv_m_real[base_i+msb+1] += -a * t_i - b * s_i + f * inv_det * p_i
-        end
-
-        inv_base_a = inv_offset + msa * n_size
-        inv_base_b = inv_offset + msb * n_size
-        @inbounds for msj = 0:(n_size-1)
-            p_j = vecP[msj+1]
-            q_j = vecQ[msj+1]
-            s_j = vecS[msj+1]
-            t_j = vecT[msj+1]
-            inv_m_real[inv_base_a+msj+1] += c * t_j + d * s_j + f * inv_det * q_j
-            inv_m_real[inv_base_b+msj+1] += a * t_j + b * s_j - f * inv_det * p_j
-        end
-        inv_m_real[inv_base_a+msb+1] += f * inv_det
-        inv_m_real[inv_base_b+msa+1] -= f * inv_det
+        update_real_pair!(inv_m_real, pf_m_real, qpidx, inv_offset, n_size, msa, msb,
+                          vecP, vecQ, vecS, vecT)
     end
 end
 
@@ -6554,6 +6225,6 @@ function save_log_weight!(state, sample, log_ip, counts, num, data)
 end
 
 function sample_reweight(state, sample, ip, counts, num, data)
-    measured = sample_log_weight(log(abs(ip)), counts, num, data, state.rbm, sample)
-    return exp(measured - state.electron_config.log_sampling_weight[sample+1])
+    measured = sample_log_weight(reference_log(reference_abs(ip)), counts, num, data, state.rbm, sample)
+    return reference_exp(measured - state.electron_config.log_sampling_weight[sample+1])
 end
