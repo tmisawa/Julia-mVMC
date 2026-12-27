@@ -145,6 +145,20 @@ bits and the refinement decisions near cancellation. The integration tests
 can compare with an external C build configured with
 `-DMVMC_GC_REFINEMENT=ON` through `MVMC_150_REFINED_BIN`.
 
+For the grand-canonical first-step estimator, a nonempty
+`MVMC_GC_LANCZOS_TEST_SUMMARY` writes one `GC_LANCZOS_SUMMARY v1` record per
+successful bin. It contains both frozen physical coefficients, their energy,
+the bootstrap counts for up to 16 chains and the final particle histogram
+over all chains. The following `MVMC_GC_LANCZOS_TEST_FAULT` values reproduce
+the controls in the C testing build. The root selects the setting for all ranks.
+
+- `bootstrap_numeric` retries the first candidate. `bootstrap_exhausted`
+  rejects all 1,024 starting candidates per chain.
+- `final_numeric` fails on the first final sampling step. `refine_final`
+  uses exact refinement on the first 128 such steps for finite spin.
+- `allocation:rank=1` and `nonfinite:rank=1` exercise collective failures on
+  jobs with at least two ranks. The latter targets the chain containing rank 1.
+
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs
 for Hubbard, spin and Kondo models on supported lattices.

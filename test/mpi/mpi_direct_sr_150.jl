@@ -376,6 +376,37 @@ function check_backflow_rebuild(rank)
     end
 end
 
+function check_split_gc_lanczos(rank)
+    src = joinpath(@__DIR__, "..", "integration", "reference", "mvmc150", "gc", "PLFirstLanczos")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(src, "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        opt_para = joinpath(input, "initial.def")
+        para = joinpath(input, "modpara.def")
+        text = replace(read(para, String), r"NVMCSample +\d+" => "NVMCSample 256")
+        for split in (1, 2, 4)
+            write(para, replace(text, r"NSplitSize +1" => "NSplitSize $split"))
+            # The root selects the fault. Rank one belongs to a separate
+            # chain for NSplitSize=1 and is a nonleader in both other cases.
+            for (fault, msg) in (("nonfinite:rank=1", "stage=coefficient-initial chain=$(1÷split)"),
+                                 ("allocation:rank=1", "allocation failure"))
+                withenv("MVMC_GC_LANCZOS_TEST_FAULT" => rank == 0 ? fault : "ignored") do
+                    @test_throws msg run_phys_cal_from_namelist(
+                        list; mode=:cmp, opt_para, output_dir=joinpath(dir, "failed"),
+                    )
+                end
+            end
+        end
+        withenv("MVMC_GC_LANCZOS_TEST_SUMMARY"=>"1") do
+            result = run_phys_cal_from_namelist(
+                list; mode=:cmp, opt_para, output_dir=joinpath(dir, "success"),
+            )
+            @test result.status == 0
+        end
+    end
+end
+
 function check_split_gc_failures(rank)
     root = joinpath(@__DIR__, "..", "integration", "reference", "mvmc150", "gc")
     mktempdir() do dir
@@ -647,6 +678,7 @@ try
         compare_projected_sr(rank)
     end
     @testset "Grand canonical split and reweighting" begin
+        check_split_gc_lanczos(rank)
         check_split_gc_failures(rank)
         compare_split_gc(rank)
     end

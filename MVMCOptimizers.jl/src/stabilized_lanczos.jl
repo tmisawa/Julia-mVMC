@@ -111,8 +111,14 @@ function power_stage!(f, ctx, buf=nothing)
             failure=err
         end
     end
-    if allreduce_max_scalar(ctx, Int(failure!==nothing))!=0
-        failure===nothing && error("Stabilized Lanczos failed on another rank")
+    failed = allreduce_max_scalar(ctx, failure === nothing ? 0 : ctx.size0-ctx.rank0)
+    if failed != 0
+        if ctx.is_mpi
+            first_rank = ctx.size0-failed
+            reason = ctx.rank0 == first_rank ? sprint(showerror, failure) : ""
+            reason = MPI.bcast(reason, ctx.comm0; root=first_rank)
+            failure === nothing && error("Stabilized Lanczos failed on rank $first_rank. $reason")
+        end
         throw(failure)
     end
     buf === nothing || allreduce_sum!(ctx, buf)
@@ -199,8 +205,14 @@ function stabilized_bin(
         peak = fill(-Inf, d+1)
         sums = zeros(d+1)
         power_stage!(ctx) do
+            initial = power_start(K, model, start)
+            # A split chain runs on its leader. Target the chain that
+            # contains rank 1, including a failure on a nonleader.
+            if gc && diagnostics.fault === :nonfinite && ctx.group1 == 1÷p.nsplit_size
+                gc_lanczos_failure(diagnostics, "coefficient-initial", initial)
+            end
             mask=power_walk(
-                power_start(K, model, start),
+                initial,
                 model,
                 rng,
                 min(256, warmup),
@@ -250,8 +262,9 @@ function stabilized_bin(
     end
     gc && (diagnostics.coefficient_energy = conj(sol.coefficient_energy))
     refinement = gc ? GCRefinement(cache, coeff, diagnostics) : nothing
-    final_walk(x, n) = gc ? gc_final_walk(x, cache, final, n, trim_cache!, wave, refinement) :
-                            power_walk(x, model, final, n, logdensity)
+    final_walk(x, n, sampling) = gc ?
+        gc_final_walk(x, cache, final, n, trim_cache!, wave, refinement, sampling) :
+        power_walk(x, model, final, n, logdensity)
     stats=zeros(ComplexF64, gc ? 3blocks+2+2p.nsite : blocks+1)
     power_stage!(ctx, stats) do
         if gc
@@ -264,10 +277,10 @@ function stabilized_bin(
             end
             isfinite(logdensity(mask)) || error("Zero final-state amplitude")
         end
-        mask=final_walk(mask, warmup)
+        mask=final_walk(mask, warmup, false)
         energy=zeros(ComplexF64, M)
         for j = 1:M
-            mask=final_walk(mask, sweep)
+            mask=final_walk(mask, sweep, true)
             energy[j] = gc && haskey(refinement.points, mask) ?
                 power_ratio(refinement.points[mask].energy, POWER_ONE) :
                 power_ratio(wave(mask, 1), wave(mask, 0))
@@ -361,6 +374,11 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
         )
     end
     independent=!isempty(data.ls_terms)
+    settings = p.grand_canonical ? gc_lanczos_settings(ctx) : nothing
+    if settings !== nothing && settings.fault === :allocation
+        is_output_rank(ctx) && println("GC Lanczos bootstrap: chains=0 attempts=0 exact_zero=0 numeric_zero=0 local_energy=0 exhausted=0")
+        error("Error: stabilized power-Lanczos failed: allocation failure.")
+    end
     cache=independent ? independent_cache(data, complex_mode) :
           p.grand_canonical ? gc_power_cache(data, state) : fixed_power_cache(data)
     M=p.nvmc_sample
@@ -368,7 +386,8 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
     N=chains*M
     for bin = 0:(p.n_data_qty_smp-1)
         index=p.n_data_idx_start+bin
-        diagnostics = p.grand_canonical ? GCFinalDiagnostics() : nothing
+        diagnostics = settings === nothing ? nothing :
+            GCFinalDiagnostics(; chain=ctx.group1, settings...)
         blocks, stats, coeff, row = try
             stabilized_bin(cache, data, state, complex_mode, index, ctx, diagnostics)
         finally
@@ -405,6 +424,7 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
                 println(io, join(row, " "))
             end
             independent || power_report_energy(stdout, row, diagnostics)
+            p.grand_canonical && gc_lanczos_summary(stdout, diagnostics, coeff, chains, blocks, stats)
         end
         callback===nothing || callback(bin, data, complex(row[1], row[5]), 0)
     end

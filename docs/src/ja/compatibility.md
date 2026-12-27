@@ -134,6 +134,20 @@ C 版と同じ順にエネルギーの実部を足して平均を求めます。
 判定が変わることがあります。統合テストでは `-DMVMC_GC_REFINEMENT=ON` で
 ビルドした C 版を `MVMC_150_REFINED_BIN` に指定して照合できます。
 
+グランドカノニカルの 1 段 Lanczos で `MVMC_GC_LANCZOS_TEST_SUMMARY` に
+空でない値を指定すると、成功したビンごとに `GC_LANCZOS_SUMMARY v1` を
+1 行出力します。固定した 2 つの係数とエネルギー、先頭 16 連鎖までの初期化の
+統計、全連鎖の最終粒子数ヒストグラムを含みます。
+C テスト版に対応する `MVMC_GC_LANCZOS_TEST_FAULT` の値は次のとおりです。
+ルートランクの設定を全ランクで共有します。
+
+- `bootstrap_numeric` は最初の候補を再試行します。`bootstrap_exhausted` は
+  各連鎖で初期候補を 1,024 回棄却します。
+- `final_numeric` は最終サンプリングの最初のステップで異常終了します。
+  `refine_final` は有限スピンで最初の 128 ステップを高精度で再計算します。
+- `allocation:rank=1` と `nonfinite:rank=1` は 2 ランク以上で
+  異常の伝播を確認します。後者はランク 1 が所属する連鎖が対象です。
+
 Standard モードの `tool/vmc.jl -s` は `MVMC_150_DRY_BIN`、PATH 上の `vmcdry.out`
 の順で入力生成を試みます。どちらもない場合、Hubbard、スピン、近藤模型の入力を Julia で生成します。
 対応格子は[入力ファイル](input_files.md)を参照してください。
