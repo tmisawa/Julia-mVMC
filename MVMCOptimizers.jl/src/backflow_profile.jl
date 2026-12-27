@@ -18,9 +18,12 @@ mutable struct BackflowProfile
     sample::BFMoveStats
     green::BFMoveStats
     sampling::Bool
+    paths::Vector{Int64}
+    kfull::Int
 end
 
-BackflowProfile() = BackflowProfile(zeros(Int64, 989), BFMoveStats(), BFMoveStats(), false)
+BackflowProfile() = BackflowProfile(zeros(Int64, 989), BFMoveStats(), BFMoveStats(), false,
+                                    zeros(Int64, 9), 32)
 
 function profile_bf_timer(timer, data, ctx)
     isempty(data.bf_params) && return timer
@@ -34,6 +37,7 @@ end
 function reduce_bf_profile!(p, ctx)
     p === nothing && return
     allreduce_sum!(ctx, p.counters)
+    allreduce_sum!(ctx, p.paths)
     for s in (p.sample, p.green)
         allreduce_sum!(ctx, s.changed)
         allreduce_sum!(ctx, s.affected)
@@ -68,7 +72,7 @@ function bf_record_sizes!(s, changed, affected, total)
     s.affected_max = max(s.affected_max, affected)
 end
 
-@inline bf_occupied(mask::Integer, i) = isodd(mask >> (i-1))
+@inline bf_occupied(mask::Integer, i) = fock_occupied(mask, i-1)
 @inline bf_occupied(num::AbstractVector, i) = !iszero(num[i])
 
 # Nonlocal theta state for one directed BFRange bond. A center lacking
@@ -80,20 +84,22 @@ function bf_profile_theta(config, i, k, s, L)
     return a == b ? 3 : a ? 1 : 2
 end
 
+function bf_endpoint_changed(basis, old, new, i, s, L)
+    for (k0, _, _) in basis.neighbors[i]
+        k = k0 + 1
+        k == i && continue
+        bf_profile_theta(old, i, k, s, L) != bf_profile_theta(new, i, k, s, L) &&
+            return true
+    end
+    return false
+end
+
 # Compare each FSZ proposal to its chain state even when the proposed
 # amplitude is already known. Always include newly occupied endpoints.
 function bf_profile_fsz!(stats, basis, old, new, L)
     changed = affected = total = 0
     for s in 0:1, i in 1:L
-        differs = false
-        for (k0, _, _) in basis.neighbors[i]
-            k = k0 + 1
-            k == i && continue
-            if bf_profile_theta(old, i, k, s, L) != bf_profile_theta(new, i, k, s, L)
-                differs = true
-                break
-            end
-        end
+        differs = bf_endpoint_changed(basis, old, new, i, s, L)
         changed += differs
         if bf_occupied(new, i+s*L)
             total += 1
@@ -148,9 +154,6 @@ function bf_profile_matrix!(p, basis, num, L, nq, anti)
         common = Base.setindex(common, nsame, s+1)
     end
     if !anti
-        if !initial && !p.sampling && num != old
-            bf_profile_fsz!(p.green, basis, old, num, L)
-        end
         return
     elseif !basis.update_rows
         c[985] += 1
@@ -257,6 +260,14 @@ function write_bf_profile(io, p)
     for (id, name) in BF_PROFILE_LABELS
         @printf(io, "    BF %-29s[%d] %12d\n", name, id, p.counters[id])
     end
-    write_bf_stats(io, "sample", p.sample)
-    write_bf_stats(io, "green", p.green)
+    for (label, stats, start) in (("sample", p.sample, 1), ("green", p.green, 4))
+        write_bf_stats(io, label, stats)
+        sum(stats.changed) == 0 && continue
+        @printf(io, "    BF-FSZ %s Pfaffian paths        optimized:%d direct-full:%d fallback:%d kFull:%d\n",
+                label, p.paths[start], p.paths[start+1], p.paths[start+2], p.kfull)
+    end
+    if any(!iszero, p.paths)
+        @printf(io, "    BF-FSZ accepted inverse paths   optimized:%d direct-full:%d fallback:%d kFull:%d\n",
+                p.paths[7], p.paths[8], p.paths[9], p.kfull)
+    end
 end

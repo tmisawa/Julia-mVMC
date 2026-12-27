@@ -74,6 +74,10 @@ function validate_grand_canonical(data)
     return nothing
 end
 
+include("skew_columns.jl")
+include("gc_updates.jl")
+include("gc_green_updates.jl")
+
 struct GrandCanonicalCache{K,B}
     data::ExpertModeData
     slater::Vector{ComplexF64}
@@ -87,10 +91,11 @@ struct GrandCanonicalCache{K,B}
     matrix::Matrix{ComplexF64}
     pivots::Vector{Int}
     backflow::B
+    green::Union{Nothing,GCGreen{K}}
 end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
-                             timer = CTIMER_DISABLED) where {K}
+                             timer = CTIMER_DISABLED, kfull = 32) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -106,6 +111,12 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     nt = min(abs(data.modpara.nmp_trans), length(data.para_qp_trans))
     boundary_zero = data.modpara.grand_canonical &&
                     gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
+    updates = bf_path === :fsz ?
+        BFFSZUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
+                     data.modpara.nsite, kfull) : nothing
+    if updates !== nothing && timer.profile !== nothing
+        timer.profile.kfull = kfull
+    end
     return GrandCanonicalCache(
         data,
         state.slater_matrix.slater_elm,
@@ -119,15 +130,22 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
         isempty(data.bf_params) ? nothing :
-            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer),
+            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates),
+        data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
+            GCGreen(K, data, counts) : nothing,
     )
 end
+
+# Zero-based spin orbital. Systems above 64 sites use BigInt masks.
+# Inspect one bit without allocating a shifted copy of the entire state.
+@inline fock_occupied(mask::Integer, i) = isodd(mask >> i)
+@inline fock_occupied(mask::BigInt, i) = Base.GMP.MPZ.tstbit(mask, i)
 
 function gc_config!(cache, mask)
     cfg = cache.config
     n = 0
     for i in eachindex(cfg.ele_num)
-        occupied = isodd(mask >> (i-1))
+        occupied = fock_occupied(mask, i-1)
         cfg.ele_num[i] = occupied
         if occupied
             n += 1
@@ -194,8 +212,6 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     return cache.amplitudes[mask] = (amplitude, projection)
 end
 
-include("gc_updates.jl")
-
 # Rejection sampling gives every residue equal probability. General pairing
 # uses the original modulo draws to retain the upstream sequence.
 function gc_draw(rng, bound, anti)
@@ -221,6 +237,19 @@ end
     offset = trailing_zeros(bits)
     offset < n || error("Invalid grand canonical proposal")
     return first + offset
+end
+
+function gc_pick(mask::BigInt, first, n, full, k)
+    0 <= k < n || error("Invalid grand canonical proposal")
+    # The GMP scans include zero bits beyond the highest occupied orbital.
+    # Check the sector bound and the no-match sentinel before advancing.
+    i = first
+    for _ in 0:k
+        bit = full ? Base.GMP.MPZ.scan1(mask, i) : Base.GMP.MPZ.scan0(mask, i)
+        i <= bit < first+n || error("Invalid grand canonical proposal")
+        i = bit+1
+    end
+    return i-1
 end
 
 function gc_initial_count(cache, restart = nothing)
@@ -358,7 +387,7 @@ function gc_sorted_labels!(labels, mask)
     fill!(labels, -1)
     k = 0
     for i in eachindex(labels)
-        isodd(mask >> (i-1)) || continue
+        fock_occupied(mask, i-1) || continue
         k += 1
         labels[k] = i-1
     end
@@ -473,7 +502,14 @@ end
 function gc_green(cache, mask, amplitude, ops)
     next, sign=fock_apply(mask, ops)
     next == mask && return complex(sign)
-    psi, proj = gc_amplitude!(cache, next)
+    updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+    psi, proj = if updates !== nothing
+        bf_trial!(updates, cache, mask, next)
+    elseif cache.green !== nothing
+        gc_green_candidate!(cache.green, cache, mask, next, amplitude[1])
+    else
+        gc_amplitude!(cache, next)
+    end
     iszero(psi) && return zero(ComplexF64)
     return sign*conj(exp(proj-amplitude[2])*psi/amplitude[1])
 end

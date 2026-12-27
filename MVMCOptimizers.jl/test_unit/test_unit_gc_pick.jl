@@ -29,6 +29,27 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters, QuantumProjectio
     @test_throws "Invalid grand canonical proposal" pick(UInt64(1), 0, 2, true, -1)
 end
 
+@testset "Multiword Fock masks" begin
+    M = MVMCOptimizers
+    for width in (130, 192, 258, 512, 1026)
+        sites = [0, 1, 62, 63, 64, 65, 127, 128, width-1]
+        mask = sum(big(1) << i for i in sites)
+        before = deepcopy(mask)
+        cfg = (; ele_num=zeros(Int, width), ele_idx=zeros(Int, width))
+        M.gc_config!((; config=cfg), mask)
+        @test cfg.ele_idx[1:length(sites)] == sites
+        @test findall(!iszero, cfg.ele_num) == sites .+ 1
+        @test all(M.fock_occupied(mask, i) == (i in sites) for i in 0:width+32)
+        for full in (true, false)
+            choices = filter(i -> (i in sites) == full, 63:width-1)
+            @test [M.gc_pick(mask, 63, width-63, full, i-1) for i in eachindex(choices)] == choices
+            @test_throws "Invalid grand canonical proposal" M.gc_pick(
+                mask, 63, width-63, full, length(choices))
+        end
+        @test mask == before
+    end
+end
+
 @testset "GC restarts warm up a replaced configuration" begin
     M = MVMCOptimizers
     data = ExpertModeData()

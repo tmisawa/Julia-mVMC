@@ -50,7 +50,7 @@ function power_neighbor(mask, p, rng)
     src, dst=divrem(k, L-m)
     change=zero(mask)
     for i = (s*L):((s+1)*L-1)
-        if isodd(mask>>i)
+        if fock_occupied(mask, i)
             src==0 && (change|=one(mask)<<i)
             src-=1
         else

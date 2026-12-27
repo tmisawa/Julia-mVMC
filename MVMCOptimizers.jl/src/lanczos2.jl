@@ -71,7 +71,7 @@ function _power_config!(cache, mask, n)
     cfg = cache.config
     label = 0
     for i = 0:(2n-1)
-        occupied = isodd(mask >> i)
+        occupied = fock_occupied(mask, i)
         cfg.ele_num[i+1] = occupied
         if occupied
             label += 1

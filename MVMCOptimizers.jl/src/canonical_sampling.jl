@@ -90,6 +90,7 @@ function canonical_sample!(
     p=cache.data.modpara
     L, m=p.nsite, p.nelec
     profile = cache.backflow === nothing ? nothing : cache.backflow.timer.profile
+    updates = cache.backflow === nothing ? nothing : cache.backflow.updates
     profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
@@ -147,11 +148,14 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
-                if profile !== nothing
-                    bf_profile_fsz!(profile.sample, cache.backflow, mask, proposed, L)
+                if updates === nothing
+                    lognew = canonical_log_amplitude(cache, proposed)
+                else
+                    psi, proj = bf_trial!(updates, cache, mask, proposed)
+                    lognew = log(abs(psi)) + proj
                 end
-                lognew = canonical_log_amplitude(cache, proposed)
                 if log(rng_real2(rng)) < 2*(lognew-logold)
+                    updates === nothing || bf_accept!(updates, cache, proposed)
                     counter[flip ? 6 : 2] += 1
                     update_ele_config_fsz!(a, i, j, s, t, idx, cfg, num, spin, L)
                     mask, logold=proposed, lognew
@@ -220,6 +224,7 @@ function canonical_sample!(
             push!(samples, mask => weight)
         end
     end
+    updates === nothing || (updates.anchor = nothing)
     profile === nothing || (profile.sampling = false)
     return visits, (mask, chain)
 end

@@ -87,7 +87,7 @@ function gc_exact_power(r, mask, order)
     order == 0 && return table[mask] = gc_exact_base(r.gc, mask)
     d = r.gc.data
     L = d.modpara.nsite
-    up(i) = Int(isodd(mask >> i))
+    up(i) = Int(fock_occupied(mask, i))
     dn(i) = up(i+L)
     charge(i) = up(i)+dn(i)
     diag = zero(GCExact)

@@ -58,6 +58,11 @@ It recomputes singular components directly. With `reweight 1`, a fresh
 factorization in the sampled particle order provides the measurement weight.
 For up to eight sites, runs without reweighting or simultaneous spin and
 momentum projection reuse amplitudes by occupation instead.
+For more than eight sites, Green functions reuse the inverse for the
+current occupation. One-body moves and pair creation or annihilation use
+the sampler's ratios. Simultaneous hops factor a small skew matrix built
+from the changed columns. The trial leaves the sampled state unchanged.
+Strong cancellation between projections triggers a full evaluation.
 If the input translation weights sum to exactly zero, the grand-canonical
 projection excludes vacuum and full filling. With spin projection and an
 antisymmetric pair matrix, the electron count must satisfy `N/2-S` even.

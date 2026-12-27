@@ -110,12 +110,23 @@ profiling, and counts are summed over the job. The report includes row and pair
 reuse, channel counts, hopping and exchange attempts and outcomes, and
 histograms of changed and affected endpoints for general orbitals (FSZ).
 
+For general orbitals, the sample and green histograms compare each
+proposal with its starting configuration. The report also counts Pfaffian
+updates on both paths and inverse updates for accepted proposals. The
+`optimized` path evaluates the changed columns and factors a skew matrix
+of order twice their count. Only accepted moves update the stored inverse.
+A singular component or an unreliable update triggers a full evaluation
+(`fallback`). A full evaluation can reuse an exact cached amplitude.
+
+Set `MVMC_BF_FSZ_PF_UPDATE_KFULL` to a number from 1 to 32 on rank zero.
+The default is 32. When the number of changed columns reaches this threshold
+or the electron count, Julia uses the full evaluation (`direct-full`).
+Set it to 1 to compare against full evaluations throughout. The same
+threshold applies to sampling and Green functions.
+
 The counters measure work done in Julia. Cached amplitudes can skip matrix
-builds, and a split chain can run proposals on one rank. The FSZ sample
-histograms include cache hits. The green histograms compare successive
-materialized configurations. Julia counts complex hops even where C 1.5.0
-leaves `[940]`–`[944]` at zero. The C-specific breakdown of incremental
-FSZ Pfaffian and inverse updates is omitted.
+builds, and a split chain can run proposals on one rank. Julia counts complex
+hops even where C 1.5.0 leaves `[940]`–`[944]` at zero.
 
 ## Power-Lanczos diagnostics
 

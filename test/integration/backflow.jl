@@ -50,6 +50,58 @@ include("backflow_inputs.jl")
     end
 end
 
+@testset "BackFlow FSZ reference and pending rows" begin
+    M = MVMCOptimizers
+    mktempdir() do dir
+        (; input, list, initial) = prepare_backflow(dir, "fsz", 1)
+        file = joinpath(input, "modpara.def")
+        write(file, replace(read(file, String), "NMPTrans -1" => "NMPTrans -2"))
+        trans = joinpath(input, "qptransidx.def")
+        write(trans, replace(read(trans, String), r"(?m)^ *1 +5 +0 +1 *$" => "1 5 0 -1"))
+        data = MVMCExpertModeParsers.parse_expert_mode_files(list)
+        M.read_opt_para_file!(data, initial)
+        MVMCExpertModeParsers.init_qp_weight!(data)
+        L = data.modpara.nsite
+        data.modpara.nelec = L÷2
+        nq = length(data.qp_weights.qp_full_weight)
+        @test nq == 2
+        function cache(path)
+            slater_matrix = (; slater_elm=zeros(ComplexF64, nq*(2L)^2))
+            electron_config = (; counter=zeros(Int, 6))
+            state = (; slater_matrix, electron_config)
+            return M.GrandCanonicalCache(UInt64, data, state; bf_path=path)
+        end
+        full, rows = cache(:canonical), cache(:fsz)
+        u = rows.backflow.updates
+        masks = [UInt64(bits) for bits in 0:(1 << 2L)-1 if count_ones(bits) == L]
+        current = masks[57]
+        accepted = rejected = direct = 0
+        for (i, proposed) in enumerate(masks)
+            current == proposed && continue
+            exact, proj = M.gc_amplitude!(full, proposed)
+            value, x = M.bf_trial!(u, rows, current, proposed)
+            @test value ≈ exact rtol=2e-10 atol=1e-11
+            @test proj == x
+            u.path == :direct && (direct += 1)
+            if iseven(i) && !iszero(exact)
+                M.bf_accept!(u, rows, proposed)
+                accepted += u.anchor == proposed
+                current = proposed
+            else
+                rejected += u.path === :optimized
+            end
+            if i % 17 == 0
+                # Jump from the current channel state to a full evaluation
+                # after a mix of accepted, rejected and direct proposals.
+                empty!(rows.amplitudes)
+                check = masks[mod1(i+73, length(masks))]
+                @test M.gc_amplitude!(rows, check) == M.gc_amplitude!(full, check)
+            end
+        end
+        @test min(accepted, rejected, direct) > 0
+    end
+end
+
 @testset "General-orbital BackFlow optimization flags" begin
     for cal in (0, 1)
         mktempdir() do dir
@@ -428,6 +480,7 @@ end
         return counts, stats
     end
     withenv("MVMC_BF_PROFILE" => "1", "MVMC_C_TIMER" => "1",
+            "MVMC_BF_FSZ_PF_UPDATE_KFULL" => "4",
             "MVMC_BF_FORCE_CANONICAL_NONFSZ" => nothing) do
         for (name, cal) in (("real", 1), ("cmp", 0), ("mom", 1), ("fsz", 1), ("fixed", 0))
             mktempdir() do dir
@@ -459,6 +512,17 @@ end
                     @test length(stats) == 5
                     calls = parse(Int, match(r"calls=(\d+)", first(stats))[1])
                     @test calls > 0
+                    report = read(joinpath(output_dir, "zvo_CalcTimer.dat"), String)
+                    function paths(stage)
+                        line = only(filter(l -> occursin("BF-FSZ $stage paths", l), split(report, '\n')))
+                        @test endswith(line, "kFull:4")
+                        return [parse(Int, m[1]) for m in eachmatch(r":(\d+)", line)][1:3]
+                    end
+                    sample = paths("sample Pfaffian")
+                    @test sum(sample) == calls
+                    @test sample[1] > 0 && sample[2] > 0
+                    @test sum(paths("accepted inverse")) in 1:calls
+                    @test sum(paths("green Pfaffian")) > 0
                     for line in stats[3:end]
                         @test sum(parse(Int, m[1]) for m in eachmatch(r":(\d+)", line)) == calls
                     end
