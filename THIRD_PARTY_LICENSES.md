@@ -95,6 +95,11 @@ Tokyo's 2016 copyright and the DCore conversion utility its 2017 copyright.
 The [upstream license](https://github.com/issp-center-dev/mVMC/blob/v1.5.0/COPYING)
 and this repository's LICENSE apply to the respective sources.
 
+The native Standard mode generator follows the definition file formats and
+indexing of [StdFace at b6ce424a](https://github.com/issp-center-dev/StdFace/tree/b6ce424a2eea7eac14bd1707e0cdb7a86acf879c)
+as used by mVMC 1.5.0. StdFace is copyright (C) 2015 The University of Tokyo
+and distributed under GPL-3.0-or-later.
+
 ## Credit consent
 
 Satoshi Terasaki (AtelierArith) has confirmed his consent to be

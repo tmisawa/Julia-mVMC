@@ -11,8 +11,30 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 [Input files for Expert mode](https://issp-center-dev.github.io/mVMC/docs/expert.html)
 および [Input files for Standard mode](https://issp-center-dev.github.io/mVMC/docs/standard.html)
 を参照してください。Julia-mVMC は expert-mode `.def` file を直接読み込みます。
-Standard-mode file が必要な場合は、C-mVMC の `vmcdry.out` workflow で expert-mode
-file に変換して利用します。StdFace の native 実装はまだありません。
+
+## Standard モード
+
+`julia --project=. tool/vmcdry.jl stan.in` で Julia が Expert 入力と `geometry.dat` を
+作業ディレクトリに生成します。同名のファイルは上書きします。出力先を指定する場合は
+`MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output_dir="inputs")`
+を使います。計算まで行う `tool/vmc.jl -s stan.in` は、`MVMC_150_DRY_BIN`、
+PATH 上の `vmcdry.out`、Julia の順に入力生成を選びます。
+
+Julia では Hubbard 鎖の偶数電子数（`nelec` または `ncond`）、`2Sz = 0`、
+`L` の約数の `Lsub`、第3近接までの実数のホッピングと密度相互作用、
+`U`、`mu`、`phase0`（0 または 180 度）、`ComplexType`（0 または 1）に対応します。
+反周期境界の符号を使う場合は `NMPTrans` を負にします。`OutputMode` は
+`correlation`（既定）または `none` です。他の模型には C 版の StdFace が必要です。
+
+```text
+model = "Hubbard"
+lattice = "chain"
+L = 6
+Lsub = 2
+nelec = 6
+t = 1
+U = 4
+```
 
 ## Core files
 

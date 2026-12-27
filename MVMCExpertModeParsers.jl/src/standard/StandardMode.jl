@@ -1,0 +1,168 @@
+# Julia implementation of the mVMC 1.5.0 StdFace input format.
+# StdFace copyright (C) 2015 The University of Tokyo, GPL-3.0-or-later.
+module StandardMode
+
+using Printf
+
+function read_options(path)
+    options = Dict{String,String}()
+    for (line, raw) in enumerate(eachline(path))
+        text = strip(first(split(raw, r"//|#"; limit=2)))
+        isempty(text) && continue
+        pair = match(r"""^([a-zA-Z0-9_']+)\s*=\s*(?:"([^"]+)"|([^\s"=]+))$""", text)
+        isnothing(pair) && throw(ArgumentError("$path:$line expected keyword = value"))
+        key = lowercase(pair[1])
+        key == "nelec" && (key = "ncond")
+        haskey(options, key) && throw(ArgumentError("$path:$line duplicate $key"))
+        options[key] = something(pair[2], pair[3])
+    end
+    return options
+end
+
+function option!(options, name, default)
+    raw = pop!(options, lowercase(name), nothing)
+    isnothing(raw) && return default
+    default isa String && return raw
+    value = tryparse(default isa Int ? Cint : Float64, raw)
+    (isnothing(value) || !isfinite(value)) && throw(ArgumentError("Invalid $name = $raw"))
+    return convert(typeof(default), value)
+end
+
+function settings(options)
+    take(name, default) = option!(options, name, default)
+    model = lowercase(take("model", ""))
+    lattice = lowercase(take("lattice", ""))
+    model in ("hubbard", "fermionhubbard") && lattice == "chain" ||
+        throw(ArgumentError("Native Standard mode requires a Hubbard chain"))
+    n = take("L", 0)
+    sub = take("Lsub", n)
+    2 <= n && 1 <= sub <= n && n % sub == 0 ||
+        throw(ArgumentError("L must be at least 2 and Lsub must divide L"))
+    n <= typemax(Cint) ÷ n || throw(ArgumentError("L² exceeds C index range"))
+    electrons = take("Ncond", -1)
+    0 < electrons <= 2n && iseven(electrons) ||
+        throw(ArgumentError("Specify an even Ncond or nelec in 1:2L"))
+    take("2Sz", 0) == 0 || throw(ArgumentError("Only 2Sz = 0 is supported"))
+    phase = take("phase0", 0.0)
+    phase in (0, 180) || throw(ArgumentError("phase0 must be 0 or 180 degrees"))
+    complex_type = take("ComplexType", 0)
+    complex_type in (0, 1) || throw(ArgumentError("Expected ComplexType 0 or 1"))
+    output = lowercase(take("OutputMode", "correlation"))
+    correlations = output in ("cor", "corr", "correlation")
+    correlations || output in ("non", "none", "off") ||
+        throw(ArgumentError("Unsupported OutputMode $output"))
+    mode = take("NVMCCalMode", 0)
+    mode in (0, 1) || throw(ArgumentError("Expected NVMCCalMode 0 or 1"))
+    mode == 0 && haskey(options, "ndataqtysmp") &&
+        throw(ArgumentError("NDataQtySmp is only used in measurement mode"))
+    mode == 1 && haskey(options, "nsroptitrsmp") &&
+        throw(ArgumentError("NSROptItrSmp is only used in optimization mode"))
+    translations = take("NMPTrans", -1)
+    1 <= abs(translations) <= sub || throw(ArgumentError("Expected 1 ≤ abs(NMPTrans) ≤ Lsub"))
+    steps = take("NSROptItrStep", 1000)
+    window = take("NSROptItrSmp", max(1, steps ÷ 10))
+    mode == 0 && !(1 <= window <= steps) &&
+        throw(ArgumentError("Expected 1 ≤ NSROptItrSmp ≤ NSROptItrStep"))
+    head = take("CParaFileHead", "zqp")
+    occursin(r"^[a-zA-Z0-9_.-]+$", head) || throw(ArgumentError("Invalid CParaFileHead"))
+    parameters = (
+        CDataFileHead="zvo", CParaFileHead=head, NVMCCalMode=mode,
+        NLanczosMode=take("NLanczosMode", 0), NDataIdxStart=take("NDataIdxStart", 1),
+        NDataQtySmp=take("NDataQtySmp", 1), Nsite=n, Ncond=electrons, var"2Sz"=0,
+        NSPGaussLeg=take("NSPGaussLeg", 8), NSPStot=take("NSPStot", 0),
+        NMPTrans=translations, NSROptItrStep=steps, NSROptItrSmp=window,
+        DSROptRedCut=take("DSROptRedCut", 0.001), DSROptStaDel=take("DSROptStaDel", 0.02),
+        DSROptStepDt=take("DSROptStepDt", 0.02), NVMCWarmUp=take("NVMCWarmUp", 10),
+        NVMCInterval=take("NVMCInterval", 1), NVMCSample=take("NVMCSample", 1000),
+        NExUpdatePath=0, RndSeed=take("RndSeed", 123456789),
+        NSplitSize=take("NSplitSize", 1), NStore=take("NStore", 1), NSRCG=take("NSRCG", 0),
+    )
+    # Chain directions have the equivalent names t/t0 and V/V0.
+    function coupling(name)
+        alias = first(name) * "0" * name[2:end]
+        return haskey(options, alias) ? take(alias, 0.0) : take(name, 0.0)
+    end
+    t = coupling.(("t", "t'", "t''"))
+    v = coupling.(("v", "v'", "v''"))
+    u, mu = take("U", 0.0), take("mu", 0.0)
+    isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
+                                             join(sort!(collect(keys(options))), ", ")))
+    return (; n, sub, phase, complex_type, correlations, parameters, t, u, v, mu)
+end
+
+function write_modpara(io, parameters)
+    rule = "-"^20
+    println(io, rule, "\nModel_Parameters   0\n", rule, "\nVMC_Cal_Parameters\n", rule)
+    for (name, value) in pairs(parameters)
+        name in (:NVMCCalMode, :NDataIdxStart, :Nsite) && println(io, rule)
+        print(io, rpad(string(name), 15))
+        if value isa Float64
+            @printf(io, "%.10f\n", value)
+        else
+            println(io, value)
+        end
+    end
+end
+
+function header(io, label, count, description; width=45, complex_type=nothing)
+    rule = "="^width
+    println(io, rule)
+    @printf(io, "%s %10d\n", label, count)
+    isnothing(complex_type) || @printf(io, "ComplexType %10d\n", complex_type)
+    println(io, rule)
+    isnothing(complex_type) && println(io, description)
+    println(io, rule)
+end
+
+function write_geometry(io, p)
+    for row in ((1,0,0), (0,1,0), (0,0,1), (0,p.phase,0))
+        @printf(io, "%25.15e %25.15e %25.15e\n", row...)
+    end
+    println(io, "1 0 0\n0 ", p.n, " 0\n0 0 1")
+    for i in 0:p.n-1
+        println(io, "0 ", i, " 0 0")
+    end
+end
+
+include("chain.jl")
+
+"""
+    generate_standard_inputs(path; output_dir=pwd())
+
+Generate Expert definition files and geometry.dat for a Standard-mode Hubbard
+chain. Return the path to namelist.def. Unimplemented settings are rejected
+before writing files. Like vmcdry.out, replace generated files on a rerun.
+"""
+function generate_standard_inputs(path; output_dir=pwd())
+    p = settings(read_options(path))
+    mkpath(output_dir)
+    mktempdir(output_dir) do dir
+        files = Pair{String,String}[]
+        function emit(writer, name, filename)
+            open(writer, joinpath(dir, filename), "w")
+            push!(files, name => filename)
+        end
+        emit(io -> write_modpara(io, p.parameters), "ModPara", "modpara.def")
+        write_hamiltonian(emit, p)
+        p.correlations && write_correlations(emit, p)
+        write_variational(emit, p)
+        open(io -> write_geometry(io, p), joinpath(dir, "geometry.dat"), "w")
+        open(joinpath(dir, "namelist.def"), "w") do io
+            for (key, filename) in files
+                @printf(io, "%16s  %s\n", key, filename)
+            end
+        end
+        names = [last.(files); "geometry.dat"; "namelist.def"]
+        for name in names
+            dest = joinpath(output_dir, name)
+            (isdir(dest) || samefile(path, dest)) &&
+                throw(ArgumentError("Cannot overwrite $dest"))
+        end
+        for name in names
+            mv(joinpath(dir, name), joinpath(output_dir, name); force=true)
+        end
+    end
+    return joinpath(output_dir, "namelist.def")
+end
+
+end # module

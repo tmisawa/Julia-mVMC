@@ -3,13 +3,13 @@ module ExpertCLI
 # Expert-mode CLI for serial jobs and independent MPI groups.
 using MPI
 using ..MVMCOptimizers: run_para_opt_from_namelist, run_phys_cal_from_namelist
-using MVMCExpertModeParsers: parse_namelist_content, parse_modpara_def
+using MVMCExpertModeParsers: parse_namelist_content, parse_modpara_def, generate_standard_inputs
 using Printf
 
 const USAGE = """
 Usage: vmc.jl [-b] [-o] [-F interval] [-e | -m N dirs | -s] input [initial.def]
   -e   read an Expert namelist (default)
-  -s   generate the namelist with vmcdry.out, then run the Julia solver
+  -s   generate Expert inputs from Standard mode, then run the Julia solver
   -m   divide MPI ranks among N directories
   -o   use OptTrans weights specified by the namelist
   -b   write binary parameter records
@@ -85,8 +85,8 @@ function options(args)
     list = files[first_input]
     if standard
         if MPI.Comm_rank(MPI.COMM_WORLD) == 0
-            generator = get(ENV, "MVMC_150_DRY_BIN", "vmcdry.out")
-            run(`$generator $list`)
+            generator = get(ENV, "MVMC_150_DRY_BIN", Sys.which("vmcdry.out"))
+            isnothing(generator) ? generate_standard_inputs(list) : run(`$generator $list`)
         end
         MPI.Barrier(MPI.COMM_WORLD)
         list = "namelist.def"

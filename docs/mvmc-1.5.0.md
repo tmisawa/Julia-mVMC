@@ -39,6 +39,33 @@
 - `NVMCSample` と `NVMCInterval` はいずれも正の整数、最適化では `1 <= NSROptItrSmp <= NSROptItrStep` とする。
 - 旧版の `greenr2k` を使って反周期・ツイスト境界で求めた密度・スピン構造因子は、下記の Julia 版または上流の 1.5.0 版で再計算する。
 
+## Standard モード
+
+Hubbard 鎖の [入力例](../test/integration/reference/mvmc150/standard/hubbard.in) を
+作業ディレクトリに `stan.in` として保存し、次のように実行する。
+`repo` は Julia-mVMC の絶対パスとする。
+
+```sh
+julia --project="$repo" "$repo/tool/vmc.jl" -s stan.in
+```
+
+`-s` は `MVMC_150_DRY_BIN`、PATH 上の `vmcdry.out`、Julia の順に入力生成を選ぶ。
+その後は Julia で最適化または測定を実行する。MPI ではランク 0 だけが生成する。
+Julia での入力生成だけを行う場合は `tool/vmcdry.jl stan.in` または
+`MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output_dir="inputs")`
+を使う。既定の出力先は作業ディレクトリで、同名の生成ファイルは上書きする。
+入力ファイルのある場所とは限らない。出力は `namelist.def`、そこから読む定義ファイルと
+`geometry.dat`。描画スクリプト `lattice.gp` は生成しない。
+
+Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "chain"`
+に対応する。長さ `L` は 2 以上、`Lsub` は `L` の約数（省略時は `L`）。
+`nelec` または `ncond` で偶数の電子数を指定し、`2Sz = 0` とする。
+実数の `t`、`V` は第 3 近接まで（`t'`、`t''`、`V'`、`V''`）、`U`、`mu`、
+`phase0`（0 または 180 度）、`ComplexType`（0 または 1）を使用できる。
+`NMPTrans` の絶対値は 1 以上 `Lsub` 以下。反周期境界の符号を使う場合は負にする。
+`OutputMode` は `correlation`（既定）または `none`。未対応の指定はエラーになる。
+それ以外の模型や設定には C 版を使う。
+
 ## Expert モードのコマンドライン実行
 
 ```sh
@@ -57,9 +84,6 @@ MPI.jl と同じ MPI の `mpiexec` を使う。最後の例では空白区切り
 省略した場合は乱数初期化と `In*.def` を使う。物理量測定の Julia API では
 `opt_para=nothing` がこの指定に対応する。CLI では `OutputDir` の省略時は
 `output` に出力する。`-b` はパラメータをバイナリ形式で保存する。
-Standard モードは `julia --project=. tool/vmc.jl -s StdFace.def` で実行できる。
-入力生成に上流 1.5.0 の `vmcdry.out` を使い、生成後の求解は Julia が行う。
-実行ファイルは PATH または `MVMC_150_DRY_BIN` で指定する。
 `zvo_time_001.dat` などに更新ごとの試行回数と受理率を記録する。
 `InUpdateWeight` 指定時には同時反転の `acc_psf` と `n_psf` も MPI 集計する。
 
@@ -243,5 +267,5 @@ Power-Lanczos 第2ステップの動作を確認した。
 | Lanczos の異常終了 | 第1ステップの重なり行列が特異な場合と、実数係数の判別式が負になる場合には計算を停止する |
 | 一般軌道の MPI 分割 | `NSPGaussLeg=1` の並進射影で、直接法 SR と通常の物理量測定を分割できる。実数・複素数ともに 3 射影点を 1・2・4 ランクへ分配し、空の担当範囲を含むケースを検証。[テスト](../test/mpi/mpi_direct_sr_150.jl) |
 | MPI | 直接法の独立連鎖で 2・4 ランクの最適化と物理量出力を比較。分割実行の対応範囲と計測条件は上記および性能記録を参照 |
-| 上流固有の変更 | C のビルド・ABI、StdFace 本体、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
+| 上流固有の変更 | C のビルド・ABI、StdFace のビルド、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
 | 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量、GPU |
