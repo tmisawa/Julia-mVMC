@@ -82,7 +82,13 @@ function expected_rbm_values_complex(rng, n_rbm::Int, n_proj::Int, opt::Vector{B
         if should_optimize
             r1 = rand(rng)
             r2 = rand(rng)
-            vals[i0 + 1] = ComplexF64(1e-2 * r1 * exp(2.0im * π * r2))
+            phase = 2.0 * π * r2
+            @static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
+                direction = ccall((:cexp, "libm.so.6"), ComplexF64, (ComplexF64,), im * phase)
+            else
+                direction = ComplexF64(cis(BigFloat(phase; precision = 128)))
+            end
+            vals[i0 + 1] = (1e-2 * r1) * direction
         end
     end
     return vals

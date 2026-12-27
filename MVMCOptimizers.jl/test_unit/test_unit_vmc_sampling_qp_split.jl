@@ -35,3 +35,26 @@ end
     @test calculate_ip_fcmp(pf, 1, 2, data; ctx = serial_context(), reduce = :comm1) ==
           2.0 + 0.0im
 end
+
+@testset "Single real hops reduce spin sectors in four lanes" begin
+    # Put the cancellation in the first lane. A serial dot product loses
+    # the unit contribution before cancelling the two large values.
+    for ne in 5:12, spin in 0:1
+        n = ne + 1
+        data = qp_weight_data(ComplexF64[0, 3])
+        data.modpara = MVMCExpertModeParsers.ModParaParameters(nsite = n, nelec = ne)
+        state = MVMCOptimizers.VMCOptimizationState(n, ne, 0, 0, 2, 1, false, false)
+        sm = state.slater_matrix
+        sm.pf_m_real[2] = 2
+        idx = [0:ne-1; 0:ne-1]
+        # Read only plane two. Exercise both choices of spin stride.
+        inv_start = (2ne)^2 + spin * ne
+        slt_start = (2n)^2 + spin * n
+        sm.inv_m_real[inv_start .+ [1, 2, 5]] .= [2.0^54, 1.0, -2.0^54]
+        sm.slater_elm_real[slt_start+1:slt_start+ne] .= 1
+        pf = [71.0, 0.0]
+        MVMCOptimizers.calculate_new_pf_m2_real!(0, 0, pf, idx, 2, 3, data, state)
+        @test pf == [71.0, -2.0]
+        @test MVMCOptimizers.calculate_new_pf_m2_ip_real(0, 0, idx, 2, 3, data, state) == -6.0
+    end
+end

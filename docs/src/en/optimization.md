@@ -35,17 +35,44 @@ For `NVMCCalMode = 0`, the C mVMC 1.5 contract is enforced at parse and runtime
 entry points: `NSROptItrStep >= 1` and
 `1 <= NSROptItrSmp <= NSROptItrStep`.
 
+## RBM weights
+
+`NBlockSize_RBMRatio` sets the number of hidden neurons in each block of
+the RBM ratio. The default is 200. For each full or partial block the
+solver adds the linear terms and takes the principal complex logarithm of
+the product. Blocks divisible by eight use groups of eight factors, as in
+single-threaded C mVMC. Only the exponentiated ratio is independent of
+the choice of logarithm branch. Large real fields use a scaled form of
+`log(cosh(z))` to avoid overflow when computing the log weight.
+
+At the start of a sampling pass, the solver indexes the current couplings by
+site and neuron. Each hop subtracts the source contribution and then adds
+the destination contribution. Each visit stores the resulting physical
+counts and hidden fields for reweighting, SR derivatives, and one- and
+two-body Green functions. The storage cost in complex numbers is
+`NVMCSample` times the sum of the number of physical parameters and the
+number of hidden neurons.
+
 ## Storing SR derivatives
 
 With `NStore = 1`, direct SR stores a column of logarithmic derivatives
 multiplied by the square root of the sample weight. It forms the overlap
-matrix with BLAS. Grand canonical, BackFlow, t-J and doublon-only runs
+matrix using BLAS `DGEMM` for real parameters or `ZGEMM` for complex ones.
+Grand canonical, BackFlow, t-J and doublon-only runs
 preserve sample order, including repeated occupations and their individual
 weights. In split chains each rank stores its own range of columns.
 
 Use `NStore = 0` to accumulate the direct SR matrix without those columns.
 Roundoff can affect parameter selection near a cutoff. SR-CG always uses
 stored columns and requires `NSplitSize = 1`.
+
+Real single-hop Pfaffian ratios use the four partial sums per spin of the
+x86-64 GCC/OpenMP reference build. For Gutzwiller and Jastrow factors,
+the real hopping kernel sums integer changes for each parameter before
+multiplying by its value. It adds transfer terms to the diagonal energy in
+file order. Complex Green functions and orbital
+derivatives follow the platform's C division order. Differences in the
+math library or BLAS can still change rounding and affect a long SR-CG run.
 
 ## Projected sampling
 

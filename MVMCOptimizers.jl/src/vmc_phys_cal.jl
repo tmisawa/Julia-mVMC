@@ -117,11 +117,9 @@ function vmc_phys_cal!(
         return 1
     end
 
-    # Handle NMPTrans
-    if data.modpara.nmp_trans < 0
-        data.modpara.nmp_trans = abs(data.modpara.nmp_trans)
-        @debug "NMPTrans was negative (anti-periodic BC), converted to $(data.modpara.nmp_trans)"
-    elseif data.modpara.nmp_trans == 0
+    # Preserve the sign for anti-periodic boundary diagnostics and reuse
+    # of this input. Only the number of translations takes its magnitude.
+    if data.modpara.nmp_trans == 0
         data.modpara.nmp_trans = 1
         is_output_rank(ctx) && @warn "NMPTrans was 0, setting to 1"
     end

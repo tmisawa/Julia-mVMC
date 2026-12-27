@@ -56,7 +56,7 @@ function proj_ratio(
     proj_cnt_old::Vector{Int},
     data::ExpertModeData,
 )::Float64
-    return exp(log_proj_ratio(proj_cnt_new, proj_cnt_old, data))
+    return reference_exp(log_proj_ratio(proj_cnt_new, proj_cnt_old, data))
 end
 
 function log_proj_ratio_noalloc(
@@ -137,7 +137,7 @@ function proj_ratio_noalloc(
     proj_cnt_old::Vector{Int},
     data::ExpertModeData,
 )::Float64
-    return exp(log_proj_ratio_noalloc(proj_cnt_new, proj_cnt_old, data))
+    return reference_exp(log_proj_ratio_noalloc(proj_cnt_new, proj_cnt_old, data))
 end
 
 @inline function _calh1_direct_projection_supported(data::ExpertModeData)::Bool
@@ -169,154 +169,45 @@ end
     return true
 end
 
-@inline function _calh1_gutz_param(data::ExpertModeData, idx0::Int)::Float64
-    if 0 <= idx0 < data.n_gutzwiller_idx && idx0 < length(data.gutzwiller_terms)
-        @inbounds return real(data.gutzwiller_terms[idx0+1].value)
-    end
-    return 0.0
-end
-
-@inline function _calh1_jastrow_param(data::ExpertModeData, idx0::Int)::Float64
-    if 0 <= idx0 < data.n_jastrow_idx && idx0 < length(data.jastrow_terms)
-        @inbounds return real(data.jastrow_terms[idx0+1].value)
-    end
-    return 0.0
-end
-
-@inline function _calh1_site_charge_minus_one(ele_num::Vector{Int}, n_site::Int, r::Int)::Int
-    @inbounds return ele_num[r+1] + ele_num[n_site+r+1] - 1
-end
-
-function calh1_proj_ratio_no_dh_after_move(
-    source::Int,
-    dest::Int,
-    ele_num::Vector{Int},
-    data::ExpertModeData,
-)::Float64
-    n_site = data.modpara.nsite
-    z = 0.0
-
-    if data.n_gutzwiller_idx > 0
-        @inbounds begin
-            source_idx = data.gutzwiller_idx[source+1]
-            dest_idx = data.gutzwiller_idx[dest+1]
-            source_occ = ele_num[source+1] + ele_num[n_site+source+1]
-            dest_double = ele_num[dest+1] * ele_num[n_site+dest+1]
-            z -= _calh1_gutz_param(data, source_idx) * source_occ
-            z += _calh1_gutz_param(data, dest_idx) * dest_double
-        end
-    end
-
-    if data.n_jastrow_idx > 0
-        jastrow_idx = data.jastrow_idx
-        @inbounds begin
-            source_dest_idx = _symmetric_site_pair_idx(jastrow_idx, source, dest)
-            source_dest_delta =
-                _calh1_site_charge_minus_one(ele_num, n_site, source) -
-                _calh1_site_charge_minus_one(ele_num, n_site, dest) + 1
-            z += _calh1_jastrow_param(data, source_dest_idx) * source_dest_delta
-        end
-
-        @inbounds for rk = 0:(n_site-1)
-            if rk == source || rk == dest
-                continue
-            end
-            occ_shift = _calh1_site_charge_minus_one(ele_num, n_site, rk)
-            source_idx = _symmetric_site_pair_idx(jastrow_idx, source, rk)
-            dest_idx = _symmetric_site_pair_idx(jastrow_idx, dest, rk)
-            z -= _calh1_jastrow_param(data, source_idx) * occ_shift
-            z += _calh1_jastrow_param(data, dest_idx) * occ_shift
-        end
-    end
-
-    return exp(z)
-end
-
 function _prepare_calh1_direct_projection_cache!(
     scratch::VMCMainCalScratch,
     data::ExpertModeData,
     diag_timer::CTimer = CTIMER_DISABLED,
 )::Bool
     _calh1_direct_projection_supported(data) || return false
-
-    n_site = data.modpara.nsite
-    n_site2 = n_site * n_site
     ctimer_start!(diag_timer, 925)
-    length(scratch.calh1_gutz_site_value) == n_site ||
-        resize!(scratch.calh1_gutz_site_value, n_site)
-    length(scratch.calh1_jastrow_pair_value) == n_site2 ||
-        resize!(scratch.calh1_jastrow_pair_value, n_site2)
-
-    if data.n_gutzwiller_idx > 0
-        @inbounds for r = 0:(n_site-1)
-            scratch.calh1_gutz_site_value[r+1] =
-                _calh1_gutz_param(data, data.gutzwiller_idx[r+1])
-        end
-    else
-        fill!(scratch.calh1_gutz_site_value, 0.0)
+    layout = MVMCExpertModeParsers.projection_layout(data)
+    values = resize!(scratch.calh1_projection_values, layout.n_proj)
+    for k in eachindex(values)
+        values[k] = _projection_parameter_real(data, layout, k)
     end
-
-    if data.n_jastrow_idx > 0
-        jastrow_idx = data.jastrow_idx
-        @inbounds for r = 0:(n_site-1)
-            row = r * n_site
-            for c = 0:(n_site-1)
-                scratch.calh1_jastrow_pair_value[row+c+1] =
-                    r == c ? 0.0 : _calh1_jastrow_param(
-                        data,
-                        _symmetric_site_pair_idx(jastrow_idx, r, c),
-                    )
-            end
-        end
-    else
-        fill!(scratch.calh1_jastrow_pair_value, 0.0)
-    end
-
-    scratch.calh1_projection_n_site = n_site
-    scratch.calh1_projection_n_gutzwiller = data.n_gutzwiller_idx
-    scratch.calh1_projection_n_jastrow = data.n_jastrow_idx
     ctimer_stop!(diag_timer, 925)
     return true
 end
 
+# Several sites can map to the same class. Accumulate integer changes
+# first, then multiply each parameter once in file order, as in ProjRatio.
+# The scratch vector belongs to this worker. Both supported layers depend
+# only on the final occupations, so the spin argument is immaterial.
 function calh1_proj_ratio_no_dh_after_move(
     source::Int,
     dest::Int,
     ele_num::Vector{Int},
     data::ExpertModeData,
-    scratch::VMCMainCalScratch,
+    scratch::Union{Nothing,VMCMainCalScratch} = nothing,
+    delta::Vector{Int} = Int[],
 )::Float64
-    n_site = data.modpara.nsite
-    gutz_site_value = scratch.calh1_gutz_site_value
-    jastrow_pair_value = scratch.calh1_jastrow_pair_value
+    layout = MVMCExpertModeParsers.projection_layout(data)
+    layout.n_proj == 0 && return 1.0
+    fill!(resize!(delta, layout.n_proj), 0)
+    update_proj_cnt!(source, dest, 0, delta, delta, ele_num, data)
     z = 0.0
-
-    @inbounds begin
-        source_occ = ele_num[source+1] + ele_num[n_site+source+1]
-        dest_double = ele_num[dest+1] * ele_num[n_site+dest+1]
-        z -= gutz_site_value[source+1] * source_occ
-        z += gutz_site_value[dest+1] * dest_double
+    for k in eachindex(delta)
+        param = scratch === nothing ? _projection_parameter_real(data, layout, k) :
+                scratch.calh1_projection_values[k]
+        z += param * delta[k]
     end
-
-    source_base = source * n_site
-    dest_base = dest * n_site
-    @inbounds begin
-        source_dest_delta =
-            _calh1_site_charge_minus_one(ele_num, n_site, source) -
-            _calh1_site_charge_minus_one(ele_num, n_site, dest) + 1
-        z += jastrow_pair_value[source_base+dest+1] * source_dest_delta
-    end
-
-    @inbounds for rk = 0:(n_site-1)
-        if rk == source || rk == dest
-            continue
-        end
-        occ_shift = _calh1_site_charge_minus_one(ele_num, n_site, rk)
-        z += (jastrow_pair_value[dest_base+rk+1] -
-              jastrow_pair_value[source_base+rk+1]) * occ_shift
-    end
-
-    return exp(z)
+    return reference_exp(z)
 end
 
 """
@@ -331,12 +222,27 @@ function proj_rbm_ratio(
     ele_num_new::Vector{Int},
     ele_num_old::Vector{Int},
     data::ExpertModeData,
+    rbm = nothing,
+    hops = (),
 )::ComplexF64
     z = ComplexF64(proj_ratio(proj_cnt_new, proj_cnt_old, data), 0.0)
     if has_rbm_terms(data)
-        rbm_cnt_new = make_rbm_cnt(ele_num_new, data)
-        rbm_cnt_old = make_rbm_cnt(ele_num_old, data)
-        z *= exp(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data))
+        # A Green probe starts from the running fields saved by the sampler.
+        # Each concurrent call owns its candidate and only reads the sample.
+        if rbm !== nothing && rbm.occupation === ele_num_old && !isempty(hops)
+            plan = rbm.plan
+            old = rbm.current
+            new = copy(old)
+            for (src, dst, spin) in hops
+                update_rbm_cnt_hopping!(new, new, src, dst, spin, plan)
+            end
+        else
+            # Independent calls and intermediate Lanczos configurations.
+            plan = RBMPlan(data)
+            old = make_rbm_cnt(ele_num_old, plan)
+            new = make_rbm_cnt(ele_num_new, plan)
+        end
+        z *= rbm_exp(log_rbm_ratio(new, old, plan))
     end
     return z
 end
@@ -405,7 +311,7 @@ function green_func1(
             z = proj_ratio(ws.proj_cnt_new, ele_proj_cnt, data)
             calculate_new_pf_m2!(mj, s, ws.pf_m_new, ele_idx, 1, n_qp_full + 1, data, state)
             ip_new = calculate_ip_fcmp(ws.pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
-            return conj(z * ip_new / ip)
+            return conj(_ordinary_complex_divide(z * ip_new, ip))
         finally
             ele_idx[msj+1] = rj
             ele_num[rsj+1] = 1
@@ -427,7 +333,8 @@ function green_func1(
     update_proj_cnt!(rj, ri, s, proj_cnt_new, ele_proj_cnt, my_ele_num, data)
 
     # Calculate projection/RBM ratio
-    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data)
+    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data,
+                       state.rbm, ((rj, ri, s),))
 
     # Calculate new Pfaffian and inner product (use real version if !all_complex)
     if !all_complex
@@ -451,7 +358,7 @@ function green_func1(
     end
     z *= ip_new
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
 
     return result
@@ -520,11 +427,9 @@ function green_func1_real_value!(
     try
         z = if direct_projection
             ctimer_start!(c_timer, 935)
-            ratio = if calh1_scratch === nothing
-                calh1_proj_ratio_no_dh_after_move(rj, ri, ele_num, data)
-            else
-                calh1_proj_ratio_no_dh_after_move(rj, ri, ele_num, data, calh1_scratch)
-            end
+            ratio = calh1_proj_ratio_no_dh_after_move(
+                rj, ri, ele_num, data, calh1_scratch, proj_cnt_new,
+            )
             ctimer_stop!(c_timer, 935)
             ratio
         else
@@ -698,7 +603,7 @@ function green_func1_fsz(
     # Calculate new Pfaffian using FSZ version
     z *= _fsz_updated_ip((mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -795,7 +700,7 @@ function green_func1_fsz2(
     # Calculate new Pfaffian using FSZ version (note: ele_spn[mj] = s after hopping)
     z *= _fsz_updated_ip((mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -1021,7 +926,7 @@ function green_func2_fsz(
     # Calculate new Pfaffian for two-electron hopping
     z *= _fsz_updated_ip((ml, t, mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -1278,7 +1183,7 @@ function green_func2_fsz2(
     # Calculate new Pfaffian for two-electron hopping with spin flips
     z *= _fsz_updated_ip((ml, u, mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -1481,7 +1386,8 @@ function green_func2(
     update_proj_cnt!(rj, ri, s, proj_cnt_new, proj_cnt_new, my_ele_num, data)
 
     # Calculate projection ratio
-    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data)
+    z = proj_rbm_ratio(proj_cnt_new, ele_proj_cnt, my_ele_num, ele_num, data,
+                       state.rbm, ((rl, rk, t), (rj, ri, s)))
 
     # Calculate new Pfaffian and inner product (use real version if !all_complex)
     if !all_complex
@@ -1518,7 +1424,7 @@ function green_func2(
     end
     z *= ip_new
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
 
     return result
@@ -1631,8 +1537,10 @@ function _calculate_hamiltonian1_real_fast_seq!(
     n_terms::Int,
     direct_projection::Bool,
     diag_timer::CTimer,
+    diagonal::Float64,
 )::Float64
-    energy = 0.0
+    # C adds each transfer to the running diagonal energy.
+    energy = diagonal
     ctimer_start!(diag_timer, 926)
     @inbounds for k = 1:n_terms
         ctimer_start!(diag_timer, 920)
@@ -1732,10 +1640,11 @@ function calculate_hamiltonian1_real_fast!(
     scratch::VMCMainCalScratch,
     diag_timer::CTimer = CTIMER_DISABLED;
     threaded::Bool = false,
+    diagonal::Float64 = 0.0,
 )::Union{Nothing,Float64}
     n_terms = _prepare_calham1_real_transfer_cache!(scratch, data, data.modpara.nsite, diag_timer)
     n_terms < 0 && return nothing
-    n_terms == 0 && return 0.0
+    n_terms == 0 && return diagonal
     direct_projection = _prepare_calh1_direct_projection_cache!(scratch, data, diag_timer)
 
     # Direct projection makes small transfer loops cheaper than task dispatch.
@@ -1760,7 +1669,7 @@ function calculate_hamiltonian1_real_fast!(
         ctimer_start!(diag_timer, 929)
         ctimer_stop!(diag_timer, 929)
         ctimer_stop!(diag_timer, 926)
-        return energy
+        return diagonal + energy
     end
 
     return _calculate_hamiltonian1_real_fast_seq!(
@@ -1775,6 +1684,7 @@ function calculate_hamiltonian1_real_fast!(
         n_terms,
         direct_projection,
         diag_timer,
+        diagonal,
     )
 end
 
@@ -1816,7 +1726,6 @@ function calculate_hamiltonian(
     e_coulomb_intra = 0.0 + 0.0im
     e_coulomb_inter = 0.0 + 0.0im
     e_hund = 0.0 + 0.0im
-    e_transfer = 0.0 + 0.0im
     e_pair_hop = 0.0 + 0.0im
     e_exchange = 0.0 + 0.0im
 
@@ -1867,6 +1776,7 @@ function calculate_hamiltonian(
             main_cal_scratch,
             calham1_diag_timer;
             threaded = allow_inner_threads,
+            diagonal = real(e),
         )
     else
         nothing
@@ -1914,7 +1824,6 @@ function calculate_hamiltonian(
                         )
                     end
                     contrib = -term.value * green
-                    e_transfer += contrib
                     e += contrib
                 end
                 if term.spin == :down || term.spin == :both
@@ -1953,14 +1862,12 @@ function calculate_hamiltonian(
                         )
                     end
                     contrib = -term.value * green
-                    e_transfer += contrib
                     e += contrib
                 end
             end
         end
     else
-        e_transfer = ComplexF64(fast_calham1::Float64, 0.0)
-        e += e_transfer
+        e = ComplexF64(fast_calham1::Float64, imag(e))
     end
     ctimer_stop!(c_timer, 71)
 
@@ -2757,7 +2664,7 @@ function slater_elm_diff_fcmp!(
         return
     end
 
-    inv_ip = 1.0 / ip
+    inv_ip = _ordinary_complex_divide(one(ComplexF64), ip)
 
     # Get inverse matrix view
     n_size_sq = n_size * n_size
@@ -3203,7 +3110,7 @@ function slater_elm_diff_fsz!(
             sr_opt_o[2k] += contribution * im
         end
     end
-    inv_ip = 1.0 / ip
+    inv_ip = _ordinary_complex_divide(one(ComplexF64), ip)
     for i in eachindex(sr_opt_o)
         sr_opt_o[i] *= inv_ip
     end
@@ -3234,7 +3141,7 @@ function opt_trans_diff!(
             end
         end
 
-        val = acc / ip
+        val = _ordinary_complex_divide(acc, ip)
         real_idx = 2 * (optidx - 1) + 1
         imag_idx = real_idx + 1
         if imag_idx <= length(sr_opt_o)
@@ -3315,181 +3222,6 @@ function set_projection_diff!(
             sr_opt_o[(i+1)*2+2] = 0.0 + 0.0im  # odd: complex part
         end
     end
-end
-
-"""
-    set_rbm_diff!(sr_opt_o, rbm_cnt, ele_num, data)
-
-Set RBM derivatives in `sr_opt_o` (view starting at C offset `SROptO + 2*NProj + 2`).
-Equivalent to C's `RBMDiff()`.
-"""
-function set_rbm_diff!(
-    sr_opt_o::AbstractVector{ComplexF64},
-    rbm_cnt::Vector{ComplexF64},
-    ele_num::Vector{Int},
-    data::ExpertModeData,
-)
-    n_site = data.modpara.nsite
-    n_site2 = 2 * n_site
-
-    widths = MVMCExpertModeParsers.rbm_section_sizes(data)
-    n_charge_phys = widths[1]
-    n_spin_phys = widths[2]
-    n_general_phys = widths[3]
-    n_phys = n_charge_phys + n_spin_phys + n_general_phys
-
-    n_charge_hidden = widths[4]
-    n_spin_hidden = widths[5]
-    n_general_hidden = widths[6]
-    n_hidden = n_charge_hidden + n_spin_hidden + n_general_hidden
-
-    n_charge_ph = widths[7]
-    n_spin_ph = widths[8]
-    n_general_ph = widths[9]
-    n_ph = n_charge_ph + n_spin_ph + n_general_ph
-
-    n_rbm = n_phys + n_hidden + n_ph
-    if n_rbm == 0
-        return
-    end
-
-    if length(sr_opt_o) < 2 * n_rbm
-        @warn "set_rbm_diff!: sr_opt_o too small for RBM derivatives (need $(2*n_rbm), got $(length(sr_opt_o)))" maxlog=1
-        return
-    end
-
-    n_charge_neuron = _rbm_nneuron(
-        data.modpara.nneuron_charge,
-        data.charge_rbm_hidden_layer_terms,
-        data.charge_rbm_phys_hidden_terms,
-    )
-    n_spin_neuron = _rbm_nneuron(
-        data.modpara.nneuron_spin,
-        data.spin_rbm_hidden_layer_terms,
-        data.spin_rbm_phys_hidden_terms,
-    )
-    n_general_neuron = _rbm_nneuron(
-        data.modpara.nneuron_general,
-        data.general_rbm_hidden_layer_terms,
-        data.general_rbm_phys_hidden_terms,
-    )
-
-    rbm_cnt_len = length(rbm_cnt)
-    n_eff_phys = min(n_phys, rbm_cnt_len)
-
-    # Physical-layer derivatives: O[idx] = rbmCnt[idx]
-    @inbounds for idx0 = 0:(n_eff_phys-1)
-        ctmp = rbm_cnt[idx0+1]
-        sr_opt_o[2*idx0+1] = ctmp
-        sr_opt_o[2*idx0+2] = im * ctmp
-    end
-
-    n0 = @view ele_num[1:n_site]
-    n1 = @view ele_num[(n_site+1):n_site2]
-
-    # RBM parameter offsets (0-based in C layout)
-    hidden_param_offset = n_phys
-    ph_param_offset = n_phys + n_hidden
-
-    # RBM counter offsets (1-based in rbm_cnt)
-    charge_cnt_offset = n_phys
-    spin_cnt_offset = n_phys + n_charge_neuron
-    general_cnt_offset = n_phys + n_charge_neuron + n_spin_neuron
-
-    # Hidden-layer parameter derivatives.
-    for term in data.charge_rbm_hidden_layer_terms
-        hi = term.site
-        idx = term.idx
-        if !(0 <= hi < n_charge_neuron && 0 <= idx < n_charge_hidden)
-            continue
-        end
-        cnt_idx = charge_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        ctmp = tanh(rbm_cnt[cnt_idx])
-        param_idx0 = hidden_param_offset + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.spin_rbm_hidden_layer_terms
-        hi = term.site
-        idx = term.idx
-        if !(0 <= hi < n_spin_neuron && 0 <= idx < n_spin_hidden)
-            continue
-        end
-        cnt_idx = spin_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        ctmp = tanh(rbm_cnt[cnt_idx])
-        param_idx0 = hidden_param_offset + n_charge_hidden + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.general_rbm_hidden_layer_terms
-        hi = term.site
-        idx = term.idx
-        if !(0 <= hi < n_general_neuron && 0 <= idx < n_general_hidden)
-            continue
-        end
-        cnt_idx = general_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        ctmp = tanh(rbm_cnt[cnt_idx])
-        param_idx0 = hidden_param_offset + n_charge_hidden + n_spin_hidden + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-
-    # Phys-hidden coupling derivatives.
-    for term in data.charge_rbm_phys_hidden_terms
-        ri = term.site1
-        hi = term.site2
-        idx = term.idx
-        if !(0 <= ri < n_site && 0 <= hi < n_charge_neuron && 0 <= idx < n_charge_ph)
-            continue
-        end
-        cnt_idx = charge_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        xi = n0[ri+1] + n1[ri+1] - 1
-        ctmp = xi * tanh(rbm_cnt[cnt_idx])
-        param_idx0 = ph_param_offset + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.spin_rbm_phys_hidden_terms
-        ri = term.site1
-        hi = term.site2
-        idx = term.idx
-        if !(0 <= ri < n_site && 0 <= hi < n_spin_neuron && 0 <= idx < n_spin_ph)
-            continue
-        end
-        cnt_idx = spin_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        xi = n0[ri+1] - n1[ri+1]
-        ctmp = xi * tanh(rbm_cnt[cnt_idx])
-        param_idx0 = ph_param_offset + n_charge_ph + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-    for term in data.general_rbm_phys_hidden_terms
-        ri = term.site1
-        si = term.spin
-        hi = term.site2
-        idx = term.idx
-        if !(0 <= ri < n_site &&
-             (si == 0 || si == 1) &&
-             0 <= hi < n_general_neuron &&
-             0 <= idx < n_general_ph)
-            continue
-        end
-        cnt_idx = general_cnt_offset + hi + 1
-        cnt_idx > rbm_cnt_len && continue
-        rsi = ri + si * n_site
-        xi = 2 * ele_num[rsi+1] - 1
-        ctmp = xi * tanh(rbm_cnt[cnt_idx])
-        param_idx0 = ph_param_offset + n_charge_ph + n_spin_ph + idx
-        sr_opt_o[2*param_idx0+1] += ctmp
-        sr_opt_o[2*param_idx0+2] += im * ctmp
-    end
-
-    return
 end
 
 """
@@ -3786,7 +3518,10 @@ function finalize_oo_store_real!(
         sr_opt_size,
         sr_opt_size,
     )
-    mul!(oo_active, o_store, transpose(o_store))
+    # Like C's calculateOO_Store_real, compute the entire product with
+    # DGEMM. A symmetric rank-k reduction can round the diagonal differently
+    # and change the active SR parameters at very small variance.
+    BLAS.gemm!('N', 'T', 1.0, o_store, o_store, 0.0, oo_active)
 end
 
 # ============================================================================
@@ -4073,6 +3808,12 @@ function vmc_main_cal!(
             ele_num = sample_scratch.sample_ele_num
             length(ele_num) == sample_n_site2 || resize!(ele_num, sample_n_site2)
             copyto!(ele_num, 1, worker_state.electron_config.ele_num, ele_num_start, sample_n_site2)
+            rbm = worker_state.rbm
+            if rbm !== nothing
+                width = rbm.plan.width
+                copyto!(rbm.current, 1, rbm.saved, sample * width + 1, width)
+                rbm.occupation = ele_num
+            end
 
             if !_valid_sample_sites(ele_idx, ele_num, n_site)
                 @error "VMCMainCal: invalid electron configuration" sample
@@ -4136,7 +3877,8 @@ function vmc_main_cal!(
                 if prior >= 0 && _same_saved_row(ele_idx, saved.ele_idx, prior) &&
                    _same_saved_row(ele_num, saved.ele_num, prior) &&
                    _same_saved_row(ele_cfg, saved.ele_cfg, prior) &&
-                   _same_saved_row(ele_proj_cnt, saved.ele_proj_cnt, prior)
+                   _same_saved_row(ele_proj_cnt, saved.ele_proj_cnt, prior) &&
+                   (rbm === nothing || _same_saved_row(rbm.current, rbm.saved, prior))
                     e = energies[slot]
                     accumulate_energy!(local_acc.energy, 1.0, e)
                     _reuse_sr_sample!(local_acc.sr_opt, prior, sample, 1.0, e, sr_opt_size, all_complex)
@@ -4463,9 +4205,10 @@ function vmc_main_cal!(
                     rbm_offset = 2 * n_proj + 2
                     rbm_end = rbm_offset + 2 * n_rbm
                     if rbm_end <= length(sr_opt_o)
-                        rbm_cnt = make_rbm_cnt(ele_num, data)
                         rbm_view = @view sr_opt_o[(rbm_offset+1):rbm_end]
-                        set_rbm_diff!(rbm_view, rbm_cnt, ele_num, data)
+                        plan = rbm === nothing ? RBMPlan(data) : rbm.plan
+                        counts = rbm === nothing ? make_rbm_cnt(ele_num, plan) : rbm.current
+                        set_rbm_diff!(rbm_view, counts, ele_num, plan)
                     else
                         @warn "RBM derivative range out of bounds: rbm_end=$rbm_end, length(sr_opt_o)=$(length(sr_opt_o))" maxlog=1
                     end
@@ -4567,14 +4310,19 @@ function vmc_main_cal!(
     use_maincal_team = nvmc_cal_mode == 0 && !all_complex &&
         vmc_inner_threading_requested(true) && n_size >= 64 && n_qp_full >= 2 &&
         Threads.threadid() == 1 && ccall(:jl_in_threaded_region, Cint, ()) == 0
-    if use_maincal_team
-        with_vmc_hop_team(state.workspace;
-                          qp_count=max(Threads.nthreads(), 2),
-                          sleep_workers=true) do
+    try
+        if use_maincal_team
+            with_vmc_hop_team(state.workspace;
+                              qp_count=max(Threads.nthreads(), 2),
+                              sleep_workers=true) do
+                run_samples()
+            end
+        else
             run_samples()
         end
-    else
-        run_samples()
+    finally
+        # Standalone Green functions must not use a previous sample's fields.
+        state.rbm === nothing || (state.rbm.occupation = nothing)
     end
 
     # Finalize OO from stored samples ([45] multiply store OO)

@@ -143,7 +143,7 @@ function sync_modified_parameter!(data::ExpertModeData; shift_correlations::Bool
         MVMCExpertModeParsers.count_orbital_parameters(data))
     xmax = 0.0
     for value in slater
-        abs_val = abs(value)
+        abs_val = reference_abs(value)
         if abs_val > xmax
             xmax = abs_val
         end
@@ -157,7 +157,7 @@ function sync_modified_parameter!(data::ExpertModeData; shift_correlations::Bool
 
     # Normalize OptTrans (C parameter.c:163-175, gated by FlagOptTrans>0).
     if !isempty(data.opt_trans)
-        xmax = maximum(abs, data.opt_trans)
+        xmax = maximum(reference_abs, data.opt_trans)
         if xmax > 0.0
             ratio = 1.0 / xmax
             for i in eachindex(data.opt_trans)

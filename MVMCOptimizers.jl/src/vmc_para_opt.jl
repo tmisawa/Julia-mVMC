@@ -141,14 +141,9 @@ function vmc_para_opt!(
         return 1
     end
 
-    # Handle NMPTrans: negative values indicate anti-periodic boundary condition
-    # C implementation: if NMPTrans < 0, set APFlag = 1 and NMPTrans *= -1
-    if data.modpara.nmp_trans < 0
-        # APFlag is handled implicitly by keeping track of the original sign
-        # For quantum projection calculations, we need the absolute value
-        data.modpara.nmp_trans = abs(data.modpara.nmp_trans)
-        @debug "NMPTrans was negative (anti-periodic BC), converted to $(data.modpara.nmp_trans)"
-    elseif data.modpara.nmp_trans == 0
+    # Preserve the sign for anti-periodic boundary diagnostics and reuse
+    # of this input. Only the number of translations takes its magnitude.
+    if data.modpara.nmp_trans == 0
         data.modpara.nmp_trans = 1
         is_output_rank(ctx) && @warn "NMPTrans was 0, setting to 1"
     end
@@ -448,7 +443,7 @@ end
 function get_n_qp_full(data::ExpertModeData)::Int
     # Calculate NQPFull = NSPGaussLeg * NMPTrans * NQPTransOpt
     n_sp_gauss_leg = max(1, data.modpara.nsp_gauss_leg)  # Ensure at least 1
-    n_mp_trans = max(1, data.modpara.nmp_trans)  # Ensure at least 1 (handle -1 case)
+    n_mp_trans = max(1, abs(data.modpara.nmp_trans))
     n_qp_opt_trans = max(1, data.n_qp_opt_trans)  # Ensure at least 1
     return n_sp_gauss_leg * n_mp_trans * n_qp_opt_trans
 end

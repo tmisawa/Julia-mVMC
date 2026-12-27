@@ -127,7 +127,8 @@ function init_parameter!(data::ExpertModeData; rng::AbstractRNG = SFMT19937RNG()
                 if should_optimize
                     r1 = rand(rng)
                     r2 = rand(rng)
-                    rbm_values[i + 1] = ComplexF64(1e-2 * r1 * exp(2.0im * π * r2))
+                    s, c = _reference_sincos(2.0 * π * r2)
+                    rbm_values[i + 1] = (1e-2 * r1) * complex(c, s)
                 else
                     rbm_values[i + 1] = ComplexF64(0.0)
                 end

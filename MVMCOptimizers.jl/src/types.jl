@@ -370,6 +370,7 @@ mutable struct VMCOptimizationState
     sr_opt::SROptData
     opt_data::Vector{OptDataPoint}
     workspace::SamplingWorkspace
+    rbm::Union{Nothing,RBMSamples}
     phys_quantities::Union{PhysicalQuantities,Nothing}  # For VMCPhysCal mode
 
     function VMCOptimizationState(
@@ -390,6 +391,7 @@ mutable struct VMCOptimizationState
             SROptData(1 + n_para, n_vmc_sample, all_complex),
             OptDataPoint[],
             SamplingWorkspace(n_size, n_qp_full, n_proj, n_site),
+            nothing,  # RBM columns are allocated lazily
             nothing,  # Initialize as nothing, will be set when needed
         )
     end

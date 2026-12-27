@@ -45,6 +45,9 @@ include("parallel.jl")
 include("workspace.jl")
 
 # Include type definitions
+include("reference_math.jl")
+include("rbm_counters.jl")
+include("rbm_math.jl")
 include("types.jl")
 include("gpu.jl")
 
@@ -79,6 +82,8 @@ include("vmc_para_opt.jl")
 include("grand_canonical.jl")
 include("grand_canonical_sr.jl")
 include("backflow.jl")
+include("backflow_dumps.jl")
+include("backflow_green_dumps.jl")
 include("backflow_checks.jl")
 include("backflow_updates.jl")
 include("lanczos_scale.jl")

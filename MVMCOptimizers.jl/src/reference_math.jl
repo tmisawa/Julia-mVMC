@@ -1,0 +1,15 @@
+# A one-ulp change to a projection ratio or to the scale of the Slater
+# coefficients can alter a later SR-CG solve. Share the reference libm
+# operations with the scaled Lanczos calculations on glibc platforms.
+@static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
+    reference_log(x) = ccall((:log, "libm.so.6"), Cdouble, (Cdouble,), x)
+    reference_log1p(x) = ccall((:log1p, "libm.so.6"), Cdouble, (Cdouble,), x)
+    reference_exp(x) = ccall((:exp, "libm.so.6"), Cdouble, (Cdouble,), x)
+    reference_hypot(x, y) = ccall((:hypot, "libm.so.6"), Cdouble, (Cdouble, Cdouble), x, y)
+else
+    reference_log(x) = log(x)
+    reference_log1p(x) = log1p(x)
+    reference_exp(x) = exp(x)
+    reference_hypot(x, y) = hypot(x, y)
+end
+reference_abs(z) = reference_hypot(real(z), imag(z))

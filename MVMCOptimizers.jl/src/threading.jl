@@ -688,11 +688,7 @@ mutable struct VMCMainCalScratch
     calh1_transfer_value::Vector{Float64}
     calh1_transfer_source_len::Int
     calh1_transfer_n_site::Int
-    calh1_gutz_site_value::Vector{Float64}
-    calh1_jastrow_pair_value::Vector{Float64}
-    calh1_projection_n_site::Int
-    calh1_projection_n_gutzwiller::Int
-    calh1_projection_n_jastrow::Int
+    calh1_projection_values::Vector{Float64}
     calh1_thread_ele_idx::Vector{Vector{Int}}
     calh1_thread_ele_num::Vector{Vector{Int}}
     calh1_thread_proj_cnt_new::Vector{Vector{Int}}
@@ -725,10 +721,6 @@ function VMCMainCalScratch(state::VMCOptimizationState)
         -1,
         -1,
         Float64[],
-        Float64[],
-        -1,
-        -1,
-        -1,
         Vector{Int}[],
         Vector{Int}[],
         Vector{Int}[],
