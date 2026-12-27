@@ -289,6 +289,26 @@ function check_backflow_rebuild(rank)
             @test parse(Float64, fields["max_accept_inv_reldiff"]) < 1e-8
             MPI.Barrier(MPI.COMM_WORLD)
         end
+        withenv("MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"1",
+                "MVMC_BF_MULTI_QP_INJECT_REBUILD_FAILURE"=>"1") do
+            # The split leader checks one chain. Both ranks, including the
+            # empty projection slice, contribute to the reference counts.
+            log = joinpath(dir, "audit")
+            result = open(log, "w") do io
+                redirect_stderr(io) do
+                    run_phys_cal_from_namelist(list; mode=:real, opt_para=initial,
+                                                output_dir=joinpath(dir, "retry"))
+                end
+            end
+            @test result.status == 0
+            lines = filter(l -> startswith(l, "BF multi-QP"), readlines(log))
+            if iseven(rank)
+                @test endswith(only(lines), "injected:2 failures:0")
+                @test all(m -> iseven(parse(Int, m[1])), eachmatch(r":(\d+)", only(lines)))
+            else
+                @test isempty(lines)
+            end
+        end
     end
 end
 

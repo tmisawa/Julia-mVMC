@@ -151,6 +151,16 @@ any endpoint, including empty ones. The first moved electron is already
 on the list and does not count. The second counter restricts this to rows
 with fewer than `Ne` changed entries. Either check can run independently.
 
+With antiparallel orbitals on the full rebuild path,
+`MVMC_BF_MULTI_QP_STATE_CHECK=1` checks particle labels, occupations and
+cached trial amplitudes against a fresh factorization. The split leader
+reports counts on stderr for each bin or SR step, counting one copy per
+rank as in C. Julia checks the shared chain once. The run stops on a
+discrepancy or if no proposal is accepted or none is rejected.
+`MVMC_BF_MULTI_QP_INJECT_REBUILD_FAILURE=1` also enables the check and
+discards the first valid hopping trial before retrying it without drawing
+another random number. An unused injection fails the check.
+
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
 profiling, and counts are summed over the job. The report includes row and pair

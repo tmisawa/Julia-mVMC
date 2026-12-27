@@ -1,6 +1,7 @@
 # Fixed-particle sampling for projected sectors and configuration-dependent pairing.
 include("sector_updates.jl")
 include("sector_measurement.jl")
+include("backflow_multiqp.jl")
 
 function validate_sector(d)
     p = d.modpara
@@ -124,6 +125,7 @@ function canonical_sample!(
     samples = nothing,
     drift = nothing,
     dumps = nothing,
+    ranks = 1,
 ) where {K}
     p=cache.data.modpara
     L, m=p.nsite, p.nelec
@@ -132,6 +134,7 @@ function canonical_sample!(
     profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
+    audit = bf_multiqp_audit(cache, chain)
     if updates !== nothing && updates.check !== nothing && updates.check.selection !== nothing
         bf_selection_start!(updates.check, mask)
     end
@@ -231,9 +234,13 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
-            lognew, accepted = sector === nothing ?
-                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s) :
+            lognew, accepted = if audit !== nothing
+                bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop)
+            elseif sector === nothing
+                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s)
+            else
                 sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, hop ? -1 : b, t)
+            end
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
                 counter[hop ? 2 : 4] += 1
@@ -245,6 +252,7 @@ function canonical_sample!(
                 end
                 mask, logold=proposed, lognew
             end
+            audit === nothing || bf_multiqp_commit!(audit, chain, mask, accepted, hop, a, i, j, s, b, t)
         end
         sweep<=warmup && continue
         dumps === nothing || bf_dump_visit!(dumps, mask, idx, spin, sweep-warmup-1)
@@ -275,6 +283,7 @@ function canonical_sample!(
         updates.check === nothing || bf_check_report(stderr, updates.check)
         updates.anchor = nothing
     end
+    audit === nothing || bf_multiqp_report(stderr, audit, ranks)
     profile === nothing || (profile.sampling = false)
     return visits, (mask, chain)
 end
@@ -286,7 +295,7 @@ function canonical_sample_chain!(cache::GrandCanonicalCache{K}, state, rng, ctx,
     result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
         dumps = bf_measurement_dumps(cache, ctx)
-        canonical_sample!(cache, state, rng, step, burn, samples, drift, dumps)
+        canonical_sample!(cache, state, rng, step, burn, samples, drift, dumps, ctx.size1)
     end
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
     if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)
