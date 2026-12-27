@@ -3322,41 +3322,18 @@ function calculate_oo_real!(
     ;
     threaded::Bool = false,
 )
-    we = w * e
-
-    # OO[i][j] += w * O[i] * O[j]
-    # C implementation: M_DGER with lda=srOptSize (column-major storage)
-    # BLAS column-major: A[i,j] = A[i + lda*j] for i in 0..m-1, j in 0..n-1
-    # So OO[i,j] is at index i + srOptSize*j (0-based) or (i-1) + srOptSize*(j-1) + 1 (1-based)
-    lda = sr_opt_size
-    if vmc_inner_threading_enabled(sr_opt_size, threaded)
-        Base.Threads.@threads :dynamic for i = 1:sr_opt_size
-            @inbounds for j = 1:sr_opt_size
-                # Column-major indexing: idx = row + lda * column (0-based)
-                idx = (i - 1) + lda * (j - 1) + 1  # 1-based Julia index
-                sr_opt_oo[idx] += w * sr_opt_o[i] * sr_opt_o[j]
-            end
-        end
-    else
-        @inbounds for i = 1:sr_opt_size
-            for j = 1:sr_opt_size
-                # Column-major indexing: idx = row + lda * column (0-based)
-                idx = (i - 1) + lda * (j - 1) + 1  # 1-based Julia index
-                sr_opt_oo[idx] += w * sr_opt_o[i] * sr_opt_o[j]
-            end
-        end
-    end
-
-    # HO[i] += w * e * O[i]
-    if vmc_inner_threading_enabled(sr_opt_size, threaded)
-        Base.Threads.@threads :dynamic for i = 1:sr_opt_size
-            @inbounds sr_opt_ho[i] += we * sr_opt_o[i]
-        end
-    else
-        @inbounds @simd for i = 1:sr_opt_size
-            sr_opt_ho[i] += we * sr_opt_o[i]
-        end
-    end
+    # The streaming real path uses DGER and DAXPY. Let BLAS own both
+    # reductions even when Julia sample threading is enabled. Multiplying
+    # the weights on the other side can change the SR-CG stopping step.
+    n = sr_opt_size
+    n >= 0 || throw(ArgumentError("Negative SR size"))
+    n == 0 && return nothing
+    oo = reshape(view(sr_opt_oo, 1:Base.checked_mul(n, n)), n, n)
+    ho = view(sr_opt_ho, 1:n)
+    o = view(sr_opt_o, 1:n)
+    BLAS.ger!(w, o, o, oo)
+    BLAS.axpy!(w * e, o, ho)
+    return nothing
 end
 
 """

@@ -538,6 +538,32 @@ end
     @test sr_opt_ho ≈ expected_ho
 end
 
+@testset "Streaming real SR updates use the active BLAS block" begin
+    for n in (1, 7, 32, 73, 128), threaded in (false, true)
+        oo = fill(-0.127, n*n+2n)
+        ho = fill(0.37, n+3)
+        overlap = fill(-0.127, n, n)
+        gradient = fill(0.37, n)
+        for k in 1:7
+            values = [cos(0.3*i+0.2*k) for i in 1:n]
+            o = [values; NaN; NaN]
+            w, e = inv(0.31+k), -1.07*k
+            BLAS.ger!(w, values, values, overlap)
+            BLAS.axpy!(w * e, values, gradient)
+            MVMCOptimizers.calculate_oo_real!(oo, ho, o, w, e, n; threaded)
+            @test oo[1:n*n] == vec(overlap)
+            @test ho[1:n] == gradient
+            @test o[1:n] == values
+        end
+        @test all(==(-0.127), oo[n*n+1:end])
+        @test all(==(0.37), ho[n+1:end])
+    end
+    update = MVMCOptimizers.calculate_oo_real!
+    @test update(Float64[], Float64[], Float64[], 1.0, 1.0, 0) === nothing
+    @test_throws ArgumentError update(Float64[], Float64[], Float64[], 1.0, 1.0, -1)
+    @test_throws BoundsError update(zeros(3), zeros(2), zeros(2), 1.0, 1.0, 2)
+end
+
 @testset "unit/vmc_main_cal: finalize_oo_store_real! BLAS path" begin
     sr_opt_size = 4
     sample_size = 3
