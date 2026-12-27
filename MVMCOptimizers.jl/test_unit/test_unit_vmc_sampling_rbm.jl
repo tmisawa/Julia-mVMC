@@ -81,3 +81,35 @@ end
     d2_val = MVMCOptimizers.log_rbm_val(ele_num2, data) - MVMCOptimizers.log_rbm_val(ele_num0, data)
     @test d2_ratio ≈ d2_val rtol = 0 atol = 1e-12
 end
+
+@testset "RBM block products and large fields" begin
+    d = ExpertModeData()
+    d.modpara = ModParaParameters(nsite = 1, nneuron_charge = 16, nblock_size_rbm_ratio = 16)
+    d.charge_rbm_phys_layer_terms = [ChargeRBMPhysLayerTerm(0, 1.0 + 0im, true, 0)]
+    d.charge_rbm_hidden_layer_terms = [
+        ChargeRBMHiddenLayerTerm(i, 0.0 + 0im, true, i) for i = 0:15
+    ]
+    # The physical term has an ulp of four. Adding a block of sixteen
+    # quarters once is distinguishable from two separately rounded eights.
+    a = 2.0^54
+    new = ComplexF64[a; fill(1000.25, 16)]
+    old = ComplexF64[0; fill(1000.0, 16)]
+    @test MVMCOptimizers.log_rbm_ratio(new, old, d) == a + 4
+    d.modpara.nblock_size_rbm_ratio = 8
+    @test MVMCOptimizers.log_rbm_ratio(new, old, d) == a
+
+    fields = ComplexF64[2.0, -1001.0 + 0.25im, 1001.0 + 0.5im]
+    value = MVMCOptimizers.rbm_log_weight(fields, ComplexF64[-0.5])
+    @test value ≈ 2001 - 2log(2) + 0.25im rtol = 2e-15
+
+    # A partially filled last block and purely imaginary fields can cross
+    # a branch cut. Compare the complex ratios after exponentiation.
+    x = ComplexF64[0.5; [0.2 * (i % 3 - 1) + 0.27im * i for i = 1:16]]
+    y = ComplexF64[-0.5; [0.15 * (i % 5 - 2) - 0.22im * i for i = 1:16]]
+    for n in (1, 7, 8, 9, 15, 16), block_size in (8, 16, 200)
+        d.modpara.nblock_size_rbm_ratio = block_size
+        v = MVMCOptimizers.log_rbm_ratio(x[1:n+1], y[1:n+1], d)
+        ref = exp(1.0) * prod(cosh(x[j]) / cosh(y[j]) for j = 2:n+1)
+        @test exp(v) ≈ ref rtol = 1e-12
+    end
+end

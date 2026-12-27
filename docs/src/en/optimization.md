@@ -35,6 +35,16 @@ For `NVMCCalMode = 0`, the C mVMC 1.5 contract is enforced at parse and runtime
 entry points: `NSROptItrStep >= 1` and
 `1 <= NSROptItrSmp <= NSROptItrStep`.
 
+## RBM weights
+
+`NBlockSize_RBMRatio` sets the number of hidden neurons in each block of
+the RBM ratio. The default is 200. For each full or partial block the
+solver adds the linear terms and takes the principal complex logarithm of
+the product. Blocks divisible by eight use groups of eight factors, as in
+single-threaded C mVMC. Only the exponentiated ratio is independent of
+the choice of logarithm branch. Large real fields use a scaled form of
+`log(cosh(z))` to avoid overflow when computing the log weight.
+
 ## Storing SR derivatives
 
 With `NStore = 1`, direct SR stores a column of logarithmic derivatives

@@ -336,7 +336,7 @@ function proj_rbm_ratio(
     if has_rbm_terms(data)
         rbm_cnt_new = make_rbm_cnt(ele_num_new, data)
         rbm_cnt_old = make_rbm_cnt(ele_num_old, data)
-        z *= exp(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data))
+        z *= rbm_exp(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, data))
     end
     return z
 end
@@ -3376,6 +3376,8 @@ function set_rbm_diff!(
 
     rbm_cnt_len = length(rbm_cnt)
     n_eff_phys = min(n_phys, rbm_cnt_len)
+    # Each hidden neuron contributes to its bias and many different links.
+    hidden = rbm_tanh.(@view rbm_cnt[n_eff_phys+1:end])
 
     # Physical-layer derivatives: O[idx] = rbmCnt[idx]
     @inbounds for idx0 = 0:(n_eff_phys-1)
@@ -3405,7 +3407,7 @@ function set_rbm_diff!(
         end
         cnt_idx = charge_cnt_offset + hi + 1
         cnt_idx > rbm_cnt_len && continue
-        ctmp = tanh(rbm_cnt[cnt_idx])
+        ctmp = hidden[cnt_idx-n_eff_phys]
         param_idx0 = hidden_param_offset + idx
         sr_opt_o[2*param_idx0+1] += ctmp
         sr_opt_o[2*param_idx0+2] += im * ctmp
@@ -3418,7 +3420,7 @@ function set_rbm_diff!(
         end
         cnt_idx = spin_cnt_offset + hi + 1
         cnt_idx > rbm_cnt_len && continue
-        ctmp = tanh(rbm_cnt[cnt_idx])
+        ctmp = hidden[cnt_idx-n_eff_phys]
         param_idx0 = hidden_param_offset + n_charge_hidden + idx
         sr_opt_o[2*param_idx0+1] += ctmp
         sr_opt_o[2*param_idx0+2] += im * ctmp
@@ -3431,7 +3433,7 @@ function set_rbm_diff!(
         end
         cnt_idx = general_cnt_offset + hi + 1
         cnt_idx > rbm_cnt_len && continue
-        ctmp = tanh(rbm_cnt[cnt_idx])
+        ctmp = hidden[cnt_idx-n_eff_phys]
         param_idx0 = hidden_param_offset + n_charge_hidden + n_spin_hidden + idx
         sr_opt_o[2*param_idx0+1] += ctmp
         sr_opt_o[2*param_idx0+2] += im * ctmp
@@ -3448,7 +3450,7 @@ function set_rbm_diff!(
         cnt_idx = charge_cnt_offset + hi + 1
         cnt_idx > rbm_cnt_len && continue
         xi = n0[ri+1] + n1[ri+1] - 1
-        ctmp = xi * tanh(rbm_cnt[cnt_idx])
+        ctmp = xi * hidden[cnt_idx-n_eff_phys]
         param_idx0 = ph_param_offset + idx
         sr_opt_o[2*param_idx0+1] += ctmp
         sr_opt_o[2*param_idx0+2] += im * ctmp
@@ -3463,7 +3465,7 @@ function set_rbm_diff!(
         cnt_idx = spin_cnt_offset + hi + 1
         cnt_idx > rbm_cnt_len && continue
         xi = n0[ri+1] - n1[ri+1]
-        ctmp = xi * tanh(rbm_cnt[cnt_idx])
+        ctmp = xi * hidden[cnt_idx-n_eff_phys]
         param_idx0 = ph_param_offset + n_charge_ph + idx
         sr_opt_o[2*param_idx0+1] += ctmp
         sr_opt_o[2*param_idx0+2] += im * ctmp
@@ -3483,7 +3485,7 @@ function set_rbm_diff!(
         cnt_idx > rbm_cnt_len && continue
         rsi = ri + si * n_site
         xi = 2 * ele_num[rsi+1] - 1
-        ctmp = xi * tanh(rbm_cnt[cnt_idx])
+        ctmp = xi * hidden[cnt_idx-n_eff_phys]
         param_idx0 = ph_param_offset + n_charge_ph + n_spin_ph + idx
         sr_opt_o[2*param_idx0+1] += ctmp
         sr_opt_o[2*param_idx0+2] += im * ctmp
