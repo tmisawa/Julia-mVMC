@@ -362,7 +362,7 @@ function _lanczos_preserve_m_all!(f, state::VMCOptimizationState)
     inv_m_real = copy(sm.inv_m_real)
     pf_m_real = copy(sm.pf_m_real)
     try
-        return f()
+        return f((inv=inv_m_real, pf=pf_m_real))
     finally
         copyto!(sm.inv_m, inv_m)
         copyto!(sm.pf_m, pf_m)
@@ -602,6 +602,69 @@ function _lanczos_transfer_spins(term)
     return (term.spin1,)
 end
 
+function _lanczos_update_cache(all_complex, planes, data, scratch)
+    all_complex && return nothing
+    data.modpara.lanczos_step == 1 || return nothing
+    return (; planes..., scratch)
+end
+
+# C calHCA1/calHCACA1 evaluate H on the moved configuration, then restore
+# the measured inverse. Singular components require the direct contraction.
+function _lanczos_moved_real!(cfg, original, ip, data, state, saved, first_source)
+    ne, n = data.modpara.nelec, data.modpara.nsite
+    first = second = 0
+    for i in eachindex(cfg.ele_idx)
+        cfg.ele_idx[i] == original.ele_idx[i] && continue
+        if first == 0
+            first = i
+        elseif second == 0
+            second = i
+        else
+            return nothing
+        end
+    end
+    first == 0 && return nothing
+    # Start with the rightmost operator. The two-row update is ordered.
+    if second != 0 && original.ele_idx[second] + n * (second > ne) + 1 == first_source
+        first, second = second, first
+    end
+    s, ma = divrem(first - 1, ne)
+    t, mb = second == 0 ? (0, 0) : divrem(second - 1, ne)
+    qp_stop = length(saved.pf) + 1
+    trial = state.workspace.pf_m_real_temp
+    idx = cfg.ele_idx
+    if second == 0
+        calculate_new_pf_m2_real!(ma, s, trial, idx, 1, qp_stop, data, state)
+    else
+        calculate_new_pf_m_two2_real!(ma, s, mb, t, trial, idx, 1, qp_stop, data, state)
+    end
+    ratio = calculate_ip_real(trial, 1, qp_stop, data) / ip
+    isfinite(ratio) && abs(ratio) > 1e-12 || return nothing
+    for q in eachindex(saved.pf)
+        isfinite(trial[q]) && abs(trial[q]) > 1e-10 * abs(saved.pf[q]) || return nothing
+    end
+    m = state.slater_matrix
+    try
+        if second == 0
+            update_m_all_real!(ma, s, idx, 1, qp_stop, data, state)
+        else
+            update_m_all_two_real!(ma, s, mb, t, original.ele_idx[first], original.ele_idx[second],
+                                    idx, 1, qp_stop, data, state)
+        end
+        moved_ip = calculate_ip_real(m.pf_m_real, 1, qp_stop, data)
+        isfinite(moved_ip) && !iszero(moved_ip) || return nothing
+        e = calculate_hamiltonian(ComplexF64(moved_ip), idx, cfg.ele_cfg, cfg.ele_num,
+                                  cfg.ele_proj_cnt, data, state; all_complex=false,
+                                  main_cal_scratch=saved.scratch)
+        z = proj_ratio(cfg.ele_proj_cnt, original.ele_proj_cnt, data)
+        value = real(e) * z * moved_ip / ip
+        return isfinite(value) ? value : nothing
+    finally
+        copyto!(m.pf_m_real, saved.pf)
+        copyto!(m.inv_m_real, saved.inv)
+    end
+end
+
 function _lanczos_local_hamiltonian_from_config!(
     cfg::LanczosElectronConfig,
     original::LanczosElectronConfig,
@@ -610,9 +673,16 @@ function _lanczos_local_hamiltonian_from_config!(
     data::ExpertModeData,
     state::VMCOptimizationState;
     all_complex::Bool,
+    saved = nothing,
+    first_source = 0,
 )::ComplexF64
     if _lanczos_same_config(cfg, original)
         return original_h1
+    end
+
+    if saved !== nothing
+        updated = _lanczos_moved_real!(cfg, original, real(ip), data, state, saved, first_source)
+        updated === nothing || return ComplexF64(updated)
     end
 
     value =
@@ -717,128 +787,42 @@ function calculate_lanczos_h2!(
     data::ExpertModeData,
     state::VMCOptimizationState;
     all_complex::Bool,
+    scratch = nothing,
 )::ComplexF64
     original = _lanczos_config(ele_idx, ele_cfg, ele_num, ele_proj_cnt)
 
-    return _lanczos_preserve_m_all!(state) do
-        h2 = h1 * _lanczos_hamiltonian0(data, original)
+    return _lanczos_preserve_m_all!(state) do planes
+        saved = _lanczos_update_cache(all_complex, planes, data, scratch)
+        function hca(i, j, s)
+            _lanczos_hca_from_config!(i, j, s, h1, ip, original, data, state; all_complex, saved)
+        end
+        function hcaca(i, j, k, l, s, t)
+            _lanczos_hcaca_from_config!(i, j, k, l, s, t, h1, ip, original, data, state;
+                                         all_complex, saved)
+        end
 
+        # LSLocalQ adds H*V, H*K and H*W as separate sums.
+        hk = zero(ComplexF64)
         for term in data.transfer_terms
-            coeff = -_lanczos_value(term.value, all_complex)
             for s in _lanczos_transfer_spins(term)
-                for (op_coef, moved) in
-                    _lanczos_apply_one_body(original, term.site1, term.site2, s, data)
-                    h2 += coeff * op_coef *
-                          _lanczos_local_hamiltonian_from_config!(
-                              moved,
-                              original,
-                              h1,
-                              ip,
-                              data,
-                              state;
-                              all_complex = all_complex,
-                          )
-                end
+                hk -= _lanczos_value(term.value, all_complex) * hca(term.site1, term.site2, s)
             end
         end
-
+        hw = zero(ComplexF64)
         for term in data.pair_hop_terms
-            coeff = _lanczos_value(term.value, all_complex)
-            for (op_coef, moved) in _lanczos_apply_two_body(
-                original,
-                term.site1,
-                term.site2,
-                term.site1,
-                term.site2,
-                0,
-                1,
-                data,
-            )
-                h2 += coeff * op_coef *
-                      _lanczos_local_hamiltonian_from_config!(
-                          moved,
-                          original,
-                          h1,
-                          ip,
-                          data,
-                          state;
-                          all_complex = all_complex,
-                      )
-            end
+            i, j = term.site1, term.site2
+            hw += _lanczos_value(term.value, all_complex) * hcaca(i, j, i, j, 0, 1)
         end
-
         for term in data.exchange_terms
-            coeff = _lanczos_value(term.value, all_complex)
-            for (op_coef, moved) in _lanczos_apply_two_body(
-                original,
-                term.site1,
-                term.site2,
-                term.site2,
-                term.site1,
-                0,
-                1,
-                data,
-            )
-                h2 += coeff * op_coef *
-                      _lanczos_local_hamiltonian_from_config!(
-                          moved,
-                          original,
-                          h1,
-                          ip,
-                          data,
-                          state;
-                          all_complex = all_complex,
-                      )
-            end
-            for (op_coef, moved) in _lanczos_apply_two_body(
-                original,
-                term.site1,
-                term.site2,
-                term.site2,
-                term.site1,
-                1,
-                0,
-                data,
-            )
-                h2 += coeff * op_coef *
-                      _lanczos_local_hamiltonian_from_config!(
-                          moved,
-                          original,
-                          h1,
-                          ip,
-                          data,
-                          state;
-                          all_complex = all_complex,
-                      )
-            end
+            i, j = term.site1, term.site2
+            pair = hcaca(i, j, j, i, 0, 1) + hcaca(i, j, j, i, 1, 0)
+            hw += _lanczos_value(term.value, all_complex) * pair
         end
-
         for term in data.inter_all_terms
-            coeff = _lanczos_value(term.value, all_complex)
-            for (op_coef, moved) in _lanczos_apply_two_body(
-                original,
-                term.site0,
-                term.site1,
-                term.site2,
-                term.site3,
-                term.spin1,
-                term.spin3,
-                data,
-            )
-                h2 += coeff * op_coef *
-                      _lanczos_local_hamiltonian_from_config!(
-                          moved,
-                          original,
-                          h1,
-                          ip,
-                          data,
-                          state;
-                          all_complex = all_complex,
-                      )
-            end
+            hw += _lanczos_value(term.value, all_complex) * hcaca(
+                term.site0, term.site1, term.site2, term.site3, term.spin1, term.spin3)
         end
-
-        h2
+        h1 * _lanczos_hamiltonian0(data, original) + hk + hw
     end
 end
 
@@ -892,6 +876,7 @@ function _lanczos_hca_from_config!(
     data::ExpertModeData,
     state::VMCOptimizationState;
     all_complex::Bool,
+    saved = nothing,
 )::ComplexF64
     value = 0.0 + 0.0im
     for (op_coef, moved) in _lanczos_apply_one_body(original, ri, rj, s, data)
@@ -903,7 +888,7 @@ function _lanczos_hca_from_config!(
                      ip,
                      data,
                      state;
-                     all_complex = all_complex,
+                     all_complex, saved, first_source = rj + s * data.modpara.nsite + 1,
                  )
     end
     return _lanczos_local_value(value, all_complex)
@@ -922,6 +907,7 @@ function _lanczos_hcaca_from_config!(
     data::ExpertModeData,
     state::VMCOptimizationState;
     all_complex::Bool,
+    saved = nothing,
 )::ComplexF64
     value = 0.0 + 0.0im
     for (op_coef, moved) in _lanczos_apply_two_body(original, ri, rj, rk, rl, s, t, data)
@@ -933,7 +919,7 @@ function _lanczos_hcaca_from_config!(
                      ip,
                      data,
                      state;
-                     all_complex = all_complex,
+                     all_complex, saved, first_source = rl + t * data.modpara.nsite + 1,
                  )
     end
     return _lanczos_local_value(value, all_complex)
@@ -953,6 +939,7 @@ function accumulate_lanczos_green!(
     ele_num::Vector{Int},
     ele_proj_cnt::Vector{Int};
     all_complex::Bool,
+    scratch = nothing,
 )
     n_cis_ajs = length(phys.cis_ajs_idx)
     n_cis_ajs_ckt_alt = length(phys.cis_ajs_ckt_alt_idx)
@@ -988,7 +975,8 @@ function accumulate_lanczos_green!(
     local_cis_ajs = _local_cis_ajs(dst, phys)
     local_cis_ajs_ckt_alt_dc = _local_cis_ajs_ckt_alt_dc(dst, phys)
 
-    return _lanczos_preserve_m_all!(state) do
+    return _lanczos_preserve_m_all!(state) do planes
+        saved = _lanczos_update_cache(all_complex, planes, data, scratch)
         lslca = Vector{ComplexF64}(undef, LANCZOS_N_LS_HAM * n_cis_ajs)
         @inbounds for idx in 1:n_cis_ajs
             lslca[idx] = _lanczos_local_value(local_cis_ajs[idx], all_complex)
@@ -1004,7 +992,7 @@ function accumulate_lanczos_green!(
                     original,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, saved,
                 )
         end
 
@@ -1053,7 +1041,7 @@ function accumulate_lanczos_green!(
                             original,
                             data,
                             state;
-                            all_complex = all_complex,
+                            all_complex, saved,
                         )
                     end
                 out_idx = idx + n_cis_ajs_ckt_alt_dc * (rp + LANCZOS_N_LS_HAM * rq)

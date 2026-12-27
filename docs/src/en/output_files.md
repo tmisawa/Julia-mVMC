@@ -295,6 +295,52 @@ The counters measure work done in Julia. Cached amplitudes can skip matrix
 builds, and a split chain can run proposals on one rank. Julia counts complex
 hops even where C 1.5.0 leaves `[940]`–`[944]` at zero.
 
+## Checking BackFlow sampling recovery
+
+For antiparallel BackFlow, the sampler checks the projected sum before
+requiring the inverse of each component. A zero sum rejects a proposal.
+If an accepted proposal still has a singular component after rebuilding,
+the calculation stops. The `BackFlow recovery` line counts proposal,
+acceptance and periodic retries, followed by zero proposals.
+
+The C test-build diagnostics below are also available in Julia.
+
+- Defining `MVMC_BF_TEST_TRACE` appends one JSON object per initial state
+  and valid proposal to `bf_transaction_trace.rankN.jsonl`. The sampler
+  records both particle orders, the random draw, the acceptance decision,
+  the projection counters and the committed matrices. Split chains write
+  the corresponding projection slice for each world rank. Keep traces
+  short because each row includes a complete Slater table.
+- `MVMC_BF_TEST_FAILURE` takes comma-separated, one-time injections per
+  sampling call. Use `proposal`, `proposal_nan`, `accept_lu`, `accept_pf`,
+  `accept_inverse` or `periodic` to exercise a rebuild. `accept_reject`
+  forces a provisional acceptance and rechecks it with the original draw.
+  `proposal_negative` tests invalid arguments. Combine `full_pf` or
+  `full_inverse` with an applicable first failure to test a failed retry.
+
+## Replaying BackFlow measurements
+
+The antiparallel solver supports the following C test-build controls.
+Use a separate directory per job. These controls affect the measured
+samples. The sampler still advances its own chain.
+
+- `MVMC_BF_TEST_RECORD_CONFIG=path` saves rank zero's particle labels at each
+  step or bin, replacing the file. The first line gives the sample and
+  particle counts. Each row lists zero-based sites, up spins first.
+- `MVMC_BF_TEST_REPLAY_CONFIG=path` reads those labels on rank zero and
+  broadcasts them to the job. Counts must match the run. The reader rejects
+  extra or missing fields, out-of-range sites and repeated sites of the same
+  spin. Recording and replay are mutually exclusive. Replay recomputes the
+  projection and stored log weight from each configuration.
+- `MVMC_BF_TEST_STORED_WEIGHT_SHIFT` adds a finite offset to the stored
+  log squared amplitude on even zero-based samples before any replay.
+  With `reweight=1`, an offset of `log(4)` (enter `1.3862943611198906`)
+  reduces their weights by a factor of four.
+- `MVMC_BF_TEST_WEIGHT_DUMP=path` appends each accumulated sample to
+  `path.rankNNNN` by world rank. The columns are sample index, stored
+  log squared amplitude, direct log magnitude, log projection, weight
+  and real part of the local energy.
+
 ## BackFlow derivative diagnostics
 
 For antiparallel BackFlow, set one or more variables below to distinct file
@@ -320,6 +366,13 @@ The finite-difference check perturbs a private copy of each parameter by
 part of `ProjBF[0]`. Each perturbation rebuilds the occupied matrix, so use
 a short run. The index of the largest error can vary with rounding. Both
 Slater derivative comparisons use the same combined Julia traversal.
+
+With `MVMC_BF_FD_DUMP`, set `MVMC_BF_TEST_FD_STEP` to change the
+step size (positive and at most `0.01`). Defining
+`MVMC_BF_TEST_COEFFICIENT_DUMP` also writes six `coef_*` rows for every
+translation and ordered pair of sites. Each direction has a vector of
+orbital coefficients and vectors for real and imaginary changes of the
+BackFlow parameters. The first imaginary coefficient is zero.
 
 For general-orbital BackFlow in PhysCal, set `MVMC_BF_FSZ_SR_DIFF_DUMP` to
 a path to check the derivatives on the first local sample. This report

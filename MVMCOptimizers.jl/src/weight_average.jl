@@ -6,6 +6,8 @@ Calculate weighted averages for energy and SR optimization data.
 
 # Wc is stored as a complex number. A rounded reciprocal obtained from
 # its squared norm can change SR-CG convergence for a reweighted chain.
+# The guide can rescale every sample weight by an arbitrarily small factor.
+# Like C, normalize even tiny totals. Only zero has no weighted mean.
 inverse_sample_weight(wc) = _ordinary_complex_divide(one(ComplexF64), wc)
 
 """
@@ -17,14 +19,9 @@ Equivalent to C's `WeightAverageWE()`.
 Normalizes Wc, Etot, Etot2, Sztot, Sztot2 by Wc.
 """
 function weight_average_we!(state::VMCOptimizationState)
-    if abs(state.energy.wc) < 1e-15
+    if iszero(state.energy.wc)
         @warn "Weight Wc is too small: $(state.energy.wc), etot=$(state.energy.etot)"
         return
-    end
-
-    # Debug: Check if etot is zero before normalization
-    if abs(state.energy.etot) < 1e-15
-        @warn "Etot is zero before normalization: wc=$(state.energy.wc), etot=$(state.energy.etot)" maxlog=3
     end
 
     inv_w = inverse_sample_weight(state.energy.wc)
@@ -59,7 +56,7 @@ function weight_average_we!(
     ctimer_stop!(diag_timer, 961)
     ctimer_start!(diag_timer, 962)
     state.energy.wc = buf[1]
-    if abs(state.energy.wc) < 1e-15
+    if iszero(state.energy.wc)
         is_output_rank(ctx) &&
             @warn "Weight Wc is too small after MPI allreduce: $(state.energy.wc), etot=$(buf[2])"
         ctimer_stop!(diag_timer, 962)
@@ -87,7 +84,7 @@ end
 
 function _weight_average_sr!(ctx, state, diag_timer; all_complex, nsrcg)
     wc = state.energy.wc
-    if abs(wc) < 1e-15
+    if iszero(wc)
         is_output_rank(ctx) && @warn "Weight Wc is too small: $wc"
         return
     end
@@ -167,7 +164,7 @@ function weight_average_green_func!(state::VMCOptimizationState)
         return  # No physical quantities to average
     end
 
-    if abs(state.energy.wc) < 1e-15
+    if iszero(state.energy.wc)
         @warn "Weight Wc is too small: $(state.energy.wc), cannot normalize Green's functions"
         return
     end
@@ -197,7 +194,7 @@ unspecified local values, matching the C contract that only rank0 writes output.
 function weight_average_green_func!(ctx::ParallelContext, state::VMCOptimizationState)
     ctx.is_mpi || return weight_average_green_func!(state)
     state.phys_quantities === nothing && return
-    if abs(state.energy.wc) < 1e-15
+    if iszero(state.energy.wc)
         is_output_rank(ctx) &&
             @warn "Weight Wc is too small: $(state.energy.wc), cannot normalize Green's functions"
         return

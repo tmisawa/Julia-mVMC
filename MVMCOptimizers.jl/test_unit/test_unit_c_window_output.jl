@@ -194,3 +194,16 @@ end
         @test e ≈ -6.098695117701312 atol=1e-11 rtol=0
     end
 end
+
+@testset "C-order first-step Lanczos from real Kondo guide moments" begin
+    # C 1.5.0, Kondo chain, 23 samples, DLanczosGuideEps=1e12.
+    # With these moments the last bit of pow(H1, 3) affects all three outputs.
+    if MVMCOptimizers.USE_GLIBC_MATH
+        moments = zeros(ComplexF64, 16)
+        moments[[3,4,11,12,16]] = [-12.678274460102228, 160.73865678452256,
+            160.7506197221959, -2038.0405948551845, 25840.765494511706]
+        result = MVMCOptimizers._lanczos_energy(moments, 23; reference_order=true)
+        @test collect(result) ≈ [-12.837205983805188, 0.026482944372206038,
+                                0.07911514195902776] atol=1e-10 rtol=0
+    end
+end

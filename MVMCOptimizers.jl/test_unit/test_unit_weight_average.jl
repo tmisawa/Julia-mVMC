@@ -100,3 +100,19 @@ end
         @test first(ho) == 2q
     end
 end
+
+@testset "Nonzero sample weights below epsilon normalize SR" begin
+    M = MVMCOptimizers
+    for complex_mode in (false, true)
+        state = M.VMCOptimizationState(2, 1, 0, 3, 1, 1, complex_mode, false)
+        state.energy.wc = 0x1p-900
+        sr = state.sr_opt
+        oo = complex_mode ? sr.sr_opt_oo : sr.sr_opt_oo_real
+        ho = complex_mode ? sr.sr_opt_ho : sr.sr_opt_ho_real
+        fill!(oo, 0x1p-900)
+        fill!(ho, -0x1p-899)
+        complex_mode ? M.weight_average_sr_opt!(state) : M.weight_average_sr_opt_real!(state)
+        @test first(oo) == 1
+        @test first(ho) == -2
+    end
+end

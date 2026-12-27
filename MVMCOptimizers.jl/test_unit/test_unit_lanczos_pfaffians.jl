@@ -1,6 +1,7 @@
 using Test, Random
 using MVMCOptimizers
 using MVMCExpertModeParsers: ExpertModeData
+using MVMCExpertModeParsers: QuantumProjectionWeights, TransferTerm, CoulombIntraTerm, ExchangeTerm
 
 @testset "Lanczos intermediate Pfaffian updates" begin
     M = MVMCOptimizers
@@ -38,6 +39,31 @@ using MVMCExpertModeParsers: ExpertModeData
         @test M._lanczos_pfaffians_real!(moved, data, state, direct) == 0
         @test updated ≈ direct rtol=1e-11 atol=1e-11
     end
+    # Compare the moved inverse with a direct sum of final overlaps for H*CA
+    # and H*CACA. Both orders of the two-row update must restore the input.
+    data.modpara.nsp_gauss_leg = 2
+    data.modpara.lanczos_step = 1
+    data.qp_weights = QuantumProjectionWeights()
+    data.qp_weights.qp_full_weight = ComplexF64[0.25, 0.75]
+    data.coulomb_intra_terms = [CoulombIntraTerm(1, 1.5)]
+    data.transfer_terms = [TransferTerm(5, 1, -0.75 + 0im, :both)]
+    data.exchange_terms = [ExchangeTerm(0, 3, 0.5)]
+    cfg = M._lanczos_config(original, repeat([0,1,2,-1,-1,-1], 2),
+                           repeat([1,1,1,0,0,0], 2), Int[])
+    ip = M.calculate_ip_real(original_pf, 1, 3, data)
+    saved = (inv=original_inv, pf=original_pf, scratch=M.VMCMainCalScratch(state))
+    for (moved, source) in (
+        (only(M._lanczos_apply_one_body(cfg, 3, 0, 0, data))[2], 1),
+        (only(M._lanczos_apply_two_body(cfg, 3, 0, 4, 1, 0, 1, data))[2], 8),
+        (only(M._lanczos_apply_two_body(cfg, 4, 1, 3, 0, 0, 0, data))[2], 1),
+    )
+        direct_h = M._lanczos_local_hamiltonian_from_config!(
+            moved, cfg, zero(ComplexF64), ComplexF64(ip), data, state; all_complex=false)
+        updated_h = M._lanczos_moved_real!(moved, cfg, ip, data, state, saved, source)
+        @test updated_h ≈ direct_h rtol=1e-11 atol=1e-11
+        @test state.slater_matrix.pf_m_real == original_pf
+        @test state.slater_matrix.inv_m_real == original_inv
+    end
     # A zero row in one QP sector makes a moved configuration singular. The
     # update must take the same failure path as a fresh factorization.
     for j in 0:11
@@ -47,4 +73,8 @@ using MVMCExpertModeParsers: ExpertModeData
     nodal = [3,1,2,0,1,2]
     @test M._lanczos_updated_pfaffians_real!(nodal, original, data, state, updated) != 0
     @test M._lanczos_pfaffians_real!(nodal, data, state, direct) != 0
+    singular = only(M._lanczos_apply_one_body(cfg, 3, 0, 0, data))[2]
+    @test isnothing(M._lanczos_moved_real!(singular, cfg, ip, data, state, saved, 1))
+    @test state.slater_matrix.pf_m_real == original_pf
+    @test state.slater_matrix.inv_m_real == original_inv
 end

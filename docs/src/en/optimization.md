@@ -35,6 +35,26 @@ For `NVMCCalMode = 0`, the C mVMC 1.5 contract is enforced at parse and runtime
 entry points: `NSROptItrStep >= 1` and
 `1 <= NSROptItrSmp <= NSROptItrStep`.
 
+## Blocked Pfaffian updates
+
+Set `VMC_BLOCK_UPDATE_SIZE=4` to try delayed inverse updates in ordinary
+fixed-particle sampling. This enables the Julia counterpart of the optional
+C build with `PFAFFIAN_BLOCKED=ON`. Leave the variable unset for the default
+sampler. Both parameter optimization and physical measurements use the setting.
+
+The width counts changed electron labels. The sampler collects accepted
+corrections and applies them together before a label is reused or the block
+overflows. An exchange or pair spin flip always fits as a single proposal,
+including at width 1. A small or nonfinite ratio or a failed residual check
+triggers full factorization. The arithmetic order can affect the last printed
+digits and the number of SR-CG iterations.
+
+The C range is 1 through 100. Other values select 20 for exchange paths
+and 2 (real) or 4 (complex) for hopping alone. For real general orbitals,
+C always uses 4 for hopping alone and 20 otherwise. Julia follows these
+defaults when the variable is present. The separate BackFlow, grand
+canonical, projected-sector and sampler repair algorithms are unchanged.
+
 ## RBM weights
 
 `NBlockSize_RBMRatio` sets the number of hidden neurons in each block of

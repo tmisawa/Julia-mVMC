@@ -283,9 +283,6 @@ function vmc_phys_cal!(
         end
         ctimer_stop!(timer, 4)
         data.modpara.lanczos_mode > 0 && dump_lanczos_oracle!(data, state, ctx, sampling)
-        if sampling !== nothing
-            finish_lanczos_sampling!(sampling, data, ctx, ismp, sampling_dir)
-        end
 
         # Weighted averages (C StartTimer(21)/StopTimer(21) spans WE, the Green
         # average and ReduceCounter; vmcmain.c:618-624).
@@ -296,6 +293,11 @@ function vmc_phys_cal!(
         end
         ctimer_start!(timer, 21)
         weight_average_we!(ctx, state)
+        # Keep the guide statistics between WE and Green reductions, as in C.
+        # Some MPI libraries switch reduction order after a few collectives.
+        if sampling !== nothing
+            finish_lanczos_sampling!(sampling, data, ctx, ismp, sampling_dir)
+        end
         weight_average_green_func!(ctx, state)
 
         # Reduce counters (C ReduceCounter(comm_child2); serial is no-op)

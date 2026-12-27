@@ -67,6 +67,7 @@ end
     include("../test_unit/test_unit_exchange_counter_source.jl")
     include("../test_unit/test_unit_exchange_counter_behavior.jl")
     include("../test_unit/test_unit_fsz_exchange.jl")
+    include("../test_unit/test_unit_pfaffian_block.jl")
     include("../test_unit/test_unit_vmc_sampling_proj.jl")
     include("../test_unit/test_unit_vmc_sampling_misc.jl")
     include("../test_unit/test_unit_hopping_retry_cap.jl")

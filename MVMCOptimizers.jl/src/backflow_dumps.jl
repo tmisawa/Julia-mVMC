@@ -238,6 +238,36 @@ function bf_dump_counts(b, num)
     return vec(counts)
 end
 
+# The two directed contractions use opposite neighbor order. Include
+# unoccupied centers too, using the completed rows from the Slater dump.
+function bf_dump_coefficients(io, b, L, nq)
+    np = length(b.params)
+    a = zeros(ComplexF64, np+length(b.orbitals))
+    z = similar(a)
+    for q in 1:nq, i in 0:L-1, j in 0:L-1
+        bf_pair(b, L, i, L+j, q, fill!(a, 0), one(ComplexF64))
+        bf_pair(b, L, j, L+i, q, fill!(z, 0), one(ComplexF64); down_first=true)
+        key = "_$(q-1)_$(i)_$j"
+        bf_dump_line(io, "coef_orbital_a"*key, view(a, np+1:length(a)))
+        bf_dump_line(io, "coef_orbital_b"*key, view(z, np+1:length(z)))
+        for (tag, gradient) in (("a", a), ("b", z))
+            bf_dump_line(io, "coef_proj_real_"*tag*key, view(gradient, 1:np))
+            # The on-site coefficient is real even for complex parameters.
+            bf_dump_line(io, "coef_proj_imag_"*tag*key,
+                         (k == 1 ? zero(ComplexF64) : im*gradient[k] for k in 1:np))
+        end
+    end
+end
+
+function bf_fd_step()
+    raw = get(ENV, "MVMC_BF_TEST_FD_STEP", "")
+    isempty(raw) && return 1.0e-6
+    step = tryparse(Float64, raw)
+    step !== nothing && floatmin(Float64) <= step <= 0.01 && !occursin(r"\s\z", raw) ||
+        error("invalid MVMC_BF_TEST_FD_STEP.")
+    return step
+end
+
 function bf_dump_configuration(io, sample, cache, idx, base, energy)
     b, p = cache.backflow, cache.data.modpara
     L = p.nsite
@@ -281,6 +311,7 @@ function bf_dump_configuration(io, sample, cache, idx, base, energy)
     for k in axes(b.channels, 1)
         bf_dump_line(io, "bfsubidx_$(k-1)", b.channels[k, :] .- 1)
     end
+    haskey(ENV, "MVMC_BF_TEST_COEFFICIENT_DUMP") && bf_dump_coefficients(io, b, L, nq)
     bf_dump_line(io, "spgl_0",
         (weights.spgl_cos_sin[1], weights.spgl_cos_cos[1], weights.spgl_sin_sin[1]))
     for q in 1:nq
@@ -363,7 +394,7 @@ function bf_fd_extrema(io, proj, orb, bf_prefix)
 end
 
 function bf_fd_dump(io, sample, cache, idx, labels, base, obs)
-    h = 1.0e-6
+    h = bf_fd_step()
     basis = cache.backflow
     gc_config!(cache, base.mask)
     bf_complete_slater!(cache)

@@ -39,6 +39,26 @@ only (`NLanczosMode = 1`, `NLanczosStep = 1`) and uses diagonal plus Transfer
 Hamiltonian terms; OptTrans, Twist, reweighting and spin projection are not
 combined with it.
 
+### First-step real Lanczos measurements
+
+In ordinary spin-conserving calculations, Julia evaluates the Hamiltonian on
+the configuration reached by each allowed one- or two-electron move. It
+restores the measured Pfaffians and inverses after each term. A zero or
+nearly singular component selects a direct sum over final overlaps.
+
+With `DLanczosGuideEps > 0`, even a total weight smaller than machine epsilon
+can represent a valid sample. The energy and Green functions use the same
+global denominator. Check the weight sum, the number of numerical skips in
+`zvo_nzguide_001.dat` and the support test before using the result.
+
+On Linux with glibc the ordinary real output follows the operation order of
+C mVMC 1.5.0, including the cubic power in the discriminant. When the two
+Krylov vectors are nearly dependent, a change of one unit in the last place
+in the moments can affect several digits of the reported variance and
+coefficient. Compare `zvo_ls_qqqq_001.dat` first when investigating differences
+between platforms. Other arithmetic paths use a centered expression for a
+positive discriminant that has lost more than half its precision.
+
 ## Checking the sampled state
 
 Set `MVMC_LANCZOS2_STATE_CHECK=1` to check each worker's electron
@@ -54,6 +74,25 @@ can increase the work reported by the profiler.
 
 Both checks stop the calculation if the state changes. Unset the variable
 or give it an empty value or `0` to disable the corresponding check.
+
+## Second-step Lanczos diagnostics
+
+In the ordinary `NLanczosStep 2` estimator, the following C testing
+controls are enabled by any nonempty value except `0`.
+
+- `MVMC_LANCZOS2_TEST_NONFINITE_SAMPLE=1` injects a nonfinite third power
+  at the first sample on rank 0. The run stops on all ranks before the
+  affected bin is written.
+- `MVMC_LANCZOS2_TEST_CALHCA_GUARD_AUDIT=1` requires a single rank with
+  multiple projection components. It counts nonzero projected hops,
+  including two transfers that reduce to one hop, and requires at least
+  one with a vanishing component. Julia evaluates powers directly at
+  intermediate configurations, including nodes.
+- `MVMC_LANCZOS2_HEISENBERG_AUDIT=1` applies to pure-spin exchange
+  calculations on a single rank. It expands the paths through three
+  exchanges and compares their local powers with the cached calculation.
+  It reports the number of two-, four- and six-body paths and requires
+  an intermediate state with zero overlap.
 
 ## Rejected first-step samples
 

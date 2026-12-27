@@ -12,7 +12,7 @@ mutable struct GCGreen{K}
     small::Matrix{ComplexF64}
 end
 
-function GCGreen(::Type{K}, data, counts) where {K}
+function GCGreen(::Type{K}, data, counts, anchor=nothing) where {K}
     m = 2data.modpara.nsite
     nq = length(data.qp_weights.qp_full_weight)
     # The largest operator rank bounds the number of simultaneous hops.
@@ -21,7 +21,9 @@ function GCGreen(::Type{K}, data, counts) where {K}
         k = max(k, length(term.factors))
     end
     k = min(k, m÷2)
-    return GCGreen{K}(nothing, GCUpdates(m, nq, counts), zeros(Int, m), zeros(Int, m),
+    shared = anchor === nothing ? nothing : anchor.updates
+    labels = anchor === nothing ? zeros(Int, m) : anchor.labels
+    return GCGreen{K}(nothing, GCUpdates(m, nq, counts; shared), labels, zeros(Int, m),
                       zeros(Int, m), sizehint!(Int[], k), sizehint!(Int[], k),
                       zeros(ComplexF64, 2k, 2k))
 end
@@ -73,6 +75,31 @@ function gc_green_multi!(g, cache, n, q)
     return ratio * u.pf[q]
 end
 
+function gc_green_anchor!(g, cache, mask, n)
+    g.anchor == mask && return
+    u = g.updates
+    gc_sorted_labels!(g.labels, mask)
+    gc_rebuild!(u, cache, g.labels, n)
+    for q in eachindex(u.pf)
+        iszero(u.pf[q]) && (u.regular[q] = false)
+    end
+    g.anchor = mask
+end
+
+# The sampling phase may have overwritten the inverses since the last
+# visit. Prepare the shared, read-only entries once before spawning tasks.
+function gc_share_anchor!(workers, mask)
+    cache = first(workers)
+    g = cache.green
+    g === nothing && return
+    gc_green_anchor!(g, cache, mask, count_ones(mask))
+    for slot in 2:length(workers)
+        local_green = workers[slot].green
+        local_green.updates.ip = g.updates.ip
+        local_green.anchor = mask
+    end
+end
+
 function gc_green_candidate!(g, cache, mask, next, amplitude)
     cached = get(cache.amplitudes, next, nothing)
     cached === nothing || return cached
@@ -80,14 +107,7 @@ function gc_green_candidate!(g, cache, mask, next, amplitude)
     gc_projected_zero(cache, next, next_n) && return zero(ComplexF64), 0.0
     u = g.updates
     n = count_ones(mask)
-    if g.anchor != mask
-        gc_sorted_labels!(g.labels, mask)
-        gc_rebuild!(u, cache, g.labels, n)
-        for q in eachindex(u.pf)
-            iszero(u.pf[q]) && (u.regular[q] = false)
-        end
-        g.anchor = mask
-    end
+    gc_green_anchor!(g, cache, mask, n)
     abs(u.ip-amplitude) <= 1e-10*abs(amplitude) || return gc_amplitude!(cache, next)
     cfg = gc_config!(cache, next)
     move = gc_green_labels!(g, cfg, mask, n, next_n)

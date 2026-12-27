@@ -43,6 +43,17 @@ try
     @assert state.energy.sztot ≈ 2.0 + 0.0im
     @assert state.energy.sztot2 ≈ 3.0 + 0.0im
 
+    # A common factor from the Lanczos guide can make even the global
+    # denominator tiny. All ranks must still normalize the reduced sums.
+    state.energy.wc = local_weight * 0x1p-80
+    state.energy.etot = -3 * state.energy.wc
+    state.energy.etot2 = 9 * state.energy.wc
+    state.energy.sztot = state.energy.sztot2 = 0
+    MVMCOptimizers.weight_average_we!(ctx, state)
+    @assert state.energy.wc == expected_wc * 0x1p-80
+    @assert state.energy.etot ≈ -3
+    @assert state.energy.etot2 ≈ 9
+
     if get(ENV, "JULIA_MVMC_SMOKE_TINY_WC", "0") == "1"
         state.energy.wc = 0.0 + 0.0im
         state.energy.etot = 0.0 + 0.0im

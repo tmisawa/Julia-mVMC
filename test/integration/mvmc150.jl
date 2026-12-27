@@ -234,16 +234,21 @@ end
 end
 
 include("lanczos2.jl")
+include("lanczos2_audit.jl")
 include("lanczos_sampling.jl")
 include("grand_canonical.jl")
 include("gc_input_dump.jl")
 include("gc_state_dump.jl")
+include("gc_move_stats.jl")
+include("gc_threading.jl")
+include("gc_lanczos_audit.jl")
 include("gc_sr_dump.jl")
 include("backflow.jl")
 include("lanczos_oracle.jl")
 include("sector.jl")
 include("stabilized_lanczos.jl")
 include("real_rbm.jl")
+include("optimization_lanczos_flags.jl")
 
 @testset "mVMC 1.5.0 scalar interaction definitions" begin
     mktempdir() do dir

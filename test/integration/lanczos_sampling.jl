@@ -1,6 +1,44 @@
 using Test
 using MVMCOptimizers
 
+@testset "Lanczos guide normalization below machine epsilon" begin
+    root = joinpath(@__DIR__, "reference", "hubbard_chain_real", "physcal_ref")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(root, "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        write(list, replace(read(list, String), r"(?m)^ *(One|Two)BodyG.*\n" => ""))
+        params = joinpath(input, "modpara.def")
+        text = replace(read(params, String), r"NLanczosMode +2" => "NLanczosMode 1",
+            r"NVMCSample +100" => "NVMCSample 256")
+        opt_para = joinpath(root, "zqp_opt.dat")
+        row(path, tag) = parse.(Float64, split(read(joinpath(path, "zvo_$(tag)_001.dat"), String)))
+        # Both floors exceed the signed overlap on every sample. Increasing
+        # the floor rescales all weights together and leaves the averages fixed.
+        for guide in (10, 1e20)
+            write(params, text, "\nDLanczosGuideEps $guide\nNLanczosSupportMode 1\n")
+            output_dir = joinpath(dir, string(guide))
+            run_phys_cal_from_namelist(list; mode=:real, opt_para, output_dir)
+            stats = row(output_dir, "nzguide")
+            @test stats[2:3] == [256, 256]
+            if guide > 10
+                @test 0 < stats[6] < eps()
+            end
+            @test first(row(output_dir, "ls_qqqq")) ≈ 1
+            @test first(row(output_dir, "out")) ≈ -3.66390957608554 atol=1e-10
+            check_c = haskey(ENV, "MVMC_150_BIN")
+            check_c && run_mvmc_150(list; opt_para)
+            for tag in ("out", "ls_qqqq", "ls_out")
+                values = row(output_dir, tag)
+                @test values ≈ row(joinpath(dir, "10"), tag) atol=1e-8
+                if check_c
+                    @test values ≈ row(joinpath(input, "output"), tag) atol=1e-8
+                end
+            end
+        end
+    end
+end
+
 @testset "mVMC 1.5.0 guide and sampler component repair" begin
     reference = joinpath(@__DIR__, "reference")
     oracle = joinpath(reference, "mvmc150", "ls1")

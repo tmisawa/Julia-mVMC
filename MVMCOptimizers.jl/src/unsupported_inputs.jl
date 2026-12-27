@@ -109,13 +109,12 @@ splitting VMC samples inside each comm1 group. SR-CG remains restricted to
 `NSplitSize = 1` until its sampled matrix-vector product is made comm1-aware.
 """
 function validate_supported_para_opt_modpara(modpara::ModParaParameters)
-    if modpara.lanczos_mode > 0
-        error(
-            "NLanczosMode > 0 is not supported for parameter optimization in " *
-            "Julia-mVMC (got NLanczosMode = $(modpara.lanczos_mode)). " *
-            "Use NLanczosMode = 0 for ParaOpt, or run physical measurement " *
-            "with NLanczosMode = 1 or 2.",
-        )
+    # Ordinary spin-conserving SR accepts a first-step measurement
+    # selector in the input. VMCMainCal gates the estimator on PhysCal.
+    if modpara.lanczos_mode > 0 && (modpara.vmc_calc_mode != 0 ||
+            modpara.grand_canonical || modpara.stabilized_lanczos ||
+            modpara.lanczos_step != 1 || modpara.lanczos_guide_eps > 0)
+        error("NLanczosMode > 0 requires ordinary fixed-number SR for parameter optimization")
     end
     return _validate_sr_split(modpara)
 end
@@ -141,6 +140,9 @@ ModPara. `NSplitSize > 1` supports multiple OptTrans sectors for both
 spin-conserving and general orbitals. FSZ requires `NSPGaussLeg = 1`.
 """
 function validate_supported_para_opt_data(data::ExpertModeData)
+    if data.modpara.lanczos_mode > 0 && (data.i_flg_orbital_general != 0 || !isempty(data.bf_params))
+        error("NLanczosMode > 0 is invalid for FSZ or BackFlow parameter optimization")
+    end
     validate_real_coefficients(data)
     isempty(data.bf_params) || return validate_backflow(data)
     data.modpara.nex_update_path in 4:6 && return validate_sector(data)

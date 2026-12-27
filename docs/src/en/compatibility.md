@@ -60,6 +60,38 @@ For up to eight sites, runs without reweighting or simultaneous spin and
 momentum projection reuse amplitudes by occupation. Checking updates or
 splitting multiple projection components across MPI ranks disables this cache.
 
+Set `MVMC_GC_B0_STATS=1` for move counts from the C testing build.
+The leader of each sampling chain appends to `gc-b0-stats.rankN` in the
+working directory, where `N` is the world rank. Generations start at zero.
+Each generation separates warmup from measurement and reports selections,
+valid proposals, self-loops, acceptances and rejections. For spin bridges
+the report also counts the projection components at proposed endpoints
+and the accepted endpoint rebuilds. The periodic refresh count carries
+over from warmup into sampling. The six standard rows cover hops, addition
+and removal of two or four particles, and global redraws. For finite-spin
+projection Julia includes a separate `swap` row for spin exchanges.
+
+To test error propagation in grand canonical measurements and SR, use
+`MVMC_GC_FAULT_MEASURE=zero_ip:3` or
+`MVMC_GC_FAULT_MEASURE=rebuild_nonfinite:3:rank=1`. The sample number
+and optional world rank start at zero. The selected chain keeps its visits
+in order, so the test also reaches repeated occupations. The first setting
+injects a zero amplitude. The second triggers a matrix rebuild error or
+a nonfinite amplitude for the vacuum. The failure stops all ranks.
+
+For parallel grand-canonical measurements, run Julia with multiple threads
+(e.g. `-t4`) and set `JULIA_MVMC_INNER_THREADS=1`. A static team on each
+rank shares the Slater table and the inverses of the sampled state. Each
+worker keeps its own scratch space. The team evaluates one-body, two-body, N-body and anomalous Green
+functions. In SR it computes independent Pfaffian minors when an inverse
+is unavailable. The gradient sum retains its serial order. Worker-local caches can change
+rounding in Green functions. Parallel speedups depend on the number of terms.
+Set `MVMC_GC_OMP_AUDIT=1` to print the team size, active workers and work
+count per rank in the C test format. The `green` count covers one-body,
+two-body and anomalous entries. Repeated occupations can share measurements.
+The `cofactor` count covers minors for components with four or more electrons.
+Both rows report zero for a path with no work.
+
 Set `MVMC_GC_DEBUG_REBUILD_INTERVAL=N` (1 to 1,000,000,000) to compare
 the updated Pfaffians and inverses with a fresh factorization every N
 accepted moves, excluding spin bridges. The run stops if an entry differs
@@ -112,6 +144,32 @@ sampled energy. Different math libraries or eigensolvers can change the last
 bits and the refinement decisions near cancellation. The integration tests
 can compare with an external C build configured with
 `-DMVMC_GC_REFINEMENT=ON` through `MVMC_150_REFINED_BIN`.
+
+For the grand-canonical first-step estimator, a nonempty
+`MVMC_GC_LANCZOS_TEST_SUMMARY` writes one `GC_LANCZOS_SUMMARY v1` record per
+successful bin. It contains both frozen physical coefficients, their energy,
+the bootstrap counts for up to 16 chains and the final particle histogram
+over all chains. The following `MVMC_GC_LANCZOS_TEST_FAULT` values reproduce
+the controls in the C testing build. The root selects the setting for all ranks.
+
+- `bootstrap_numeric` retries the first candidate. `bootstrap_exhausted`
+  rejects all 1,024 starting candidates per chain.
+- `final_numeric` fails on the first final sampling step. `refine_final`
+  uses exact refinement on the first 128 such steps for finite spin.
+- `allocation:rank=1` and `nonfinite:rank=1` exercise collective failures on
+  jobs with at least two ranks. The latter targets the chain containing rank 1.
+
+Set `MVMC_GC_B0_LANCZOS_TRACE=1` to record the particle count at each
+pilot, coefficient and final sample. Each chain leader writes
+`gc-b0-lanczos.chainN` in the working directory, replacing it at the
+first sample of each bin. The trace lists elapsed times and counts of
+draws, changed proposals, acceptances and accepted changes for each
+stage and move type. At finite spin it also records the final
+configuration, accepted generation, local energy, three Krylov amplitudes
+and the amplitudes of the final state and its Hamiltonian image.
+The snapshot identifier checks consistency within a run. It can differ
+from the C identifier, which includes private solver data. An `END 0`
+record marks successful sampling.
 
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs

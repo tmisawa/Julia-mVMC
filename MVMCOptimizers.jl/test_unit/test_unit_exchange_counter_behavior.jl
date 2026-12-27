@@ -68,6 +68,24 @@ function exchange_counter_originals()
         tail = SubString(original, first(start))
         stop = findfirst("\nend", tail)
         body = String(SubString(tail, 1, last(stop)))
+        # Recover the ordinary branch at each optional blocked proposal and
+        # acceptance. Keep the same historical hashes below.
+        delayed = r"(?ms)^( +)if block === nothing\n.*?^\1else\n +block_(?:propose|accept)!\(.*?\n\1end\n"
+        @test count(delayed, body) == 4
+        ordinary = replace(body, delayed => function(s)
+            lines = split(s, '\n')
+            join((l[5:end] for l in lines[2:end-4]), "\n") * "\n"
+        end)
+        ordinary = replace(ordinary,
+            r"(?m)^    block = (?:sampling isa SamplerRepair \? nothing :\n +)?sampler_block\(.*\n" => "",
+            r"(?m)^ +block === nothing \|\| block_flush!\(block\)\n" => "",
+            # The historical sampler also copied the proposal Pfaffians
+            # after a hop. Restore that assignment for the hash check.
+            "# As in the complex path, UpdateMAll owns the accepted Pfaffians." =>
+                "state.slater_matrix.pf_m_real .= pf_m_new_real",
+            "# Keep the Pfaffians computed with the accepted inverse update.\n" *
+            "                    # C carries only the trial log overlap forward from the proposal." =>
+                "state.slater_matrix.pf_m .= pf_m_new")
         # Before InUpdateWeight the ordinary path never passed optional weights.
         weighted = "get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)"
         @test count(weighted, body) == 1
@@ -84,7 +102,7 @@ function exchange_counter_originals()
         @test count(init_call, body) == 3
         # Undo the per-pass RBM maps and the change in field lifetime.
         @test count("prepare_rbm_samples!(", body) == 1
-        restored = replace(body,
+        restored = replace(ordinary,
             "    rbm_plan = prepare_rbm_samples!(state, data, n_vmc_sample)\n" => "",
             "    use_rbm = rbm_plan !== nothing" => "    use_rbm = has_rbm_terms(data)",
             ", rbm_plan)" => ", data)",
@@ -137,8 +155,6 @@ function exchange_counter_originals()
                 r"(?m)^ +sampling isa SamplerRepair && reset_repair_reference!.*\n" => "",
                 r"(?s)if sampling isa SamplerRepair \?\n +repair_proposal!.*? :\n +w >" => "if w >",
                 r"(?s)                    if sampling isa SamplerRepair\n +commit, log_ip_new, rebuilt = repair_accepted!.*?\n                    end\n" => "",
-                "sampling isa SamplerRepair || (state.slater_matrix.pf_m_real .= pf_m_new_real)" =>
-                    "state.slater_matrix.pf_m_real .= pf_m_new_real",
                 "    sampling = nothing,\n" => "",
                 "                sampling === nothing || save_sampling_weight!(sampling, sample, log_ip_old, tmp_ele_proj_cnt, data)\n" => "")
             threaded_call = "calculate_m_all_real!(tmp_ele_idx, qp_start, qp_end, data, state; threaded=true)"
@@ -212,6 +228,44 @@ end
             println("EXCHANGE_NUMERIC case=", case, " complex=", complex,
                 " field=", field, " maxdiff=", isempty(values) ? 0 : maximum(abs.(values .- baseline)))
         end
+    end
+end
+
+@testset "An accepted hop keeps the update Pfaffian and the proposal log weight" begin
+    M = MVMCOptimizers
+    for complex in (true, false)
+        data = ExpertModeData()
+        data.modpara = ModParaParameters(nsite=3, nelec=2, nvmc_sample=1,
+            nvmc_warmup=0, nvmc_interval=1, nex_update_path=0, reweight=1)
+        data.qp_weights = MVMCExpertModeParsers.QuantumProjectionWeights()
+        data.qp_weights.qp_full_weight = ComplexF64[1]
+        state = M.VMCOptimizationState(3, 2, 0, 0, 1, 1, complex, false)
+        config = state.electron_config
+        M.copy_to_burn_sample!([0,1,0,1], [0,1,-1,0,1,-1], [1,1,0,1,1,0], Int[], state)
+        resize!(config.counter, 11)
+        config.counter[11] = 1
+
+        # The occupied matrix has Pfaffian 1 and inverse row (0,-1,-1,-1).
+        # The proposal groups the two half-ulp terms by spin, giving 1+eps.
+        # UpdateMAll accumulates them one at a time, rounding back to 1.
+        A = zeros(6, 6)
+        A[1,2] = A[2,4] = A[4,5] = A[3,2] = 1
+        A[2,5] = -1
+        A[3,4] = A[3,5] = eps()/2
+        elements = vec(permutedims(A - transpose(A)))
+        state.slater_matrix.slater_elm .= elements
+        complex || (state.slater_matrix.slater_elm_real .= elements)
+        # Hop label zero to site two. All remaining draws select an occupied site.
+        rng = ExchangeCounterTape(vcat(UInt32[0,0,2,0], fill(UInt32(1), 100)), 0, 0)
+        sampler = complex ? M.vmc_make_sample! : M.vmc_make_sample_real!
+        sampler(data, state, rng)
+        @test config.counter[1:2] == [6, 1]
+        @test config.ele_idx == [2,1,0,1]
+        trial = complex ? state.workspace.pf_m_new : state.workspace.pf_m_new_real
+        accepted = complex ? state.slater_matrix.pf_m : state.slater_matrix.pf_m_real
+        @test trial[1] == nextfloat(1.0)
+        @test accepted[1] == 1
+        @test config.log_sampling_weight[1] ≈ 2log(nextfloat(1.0))
     end
 end
 

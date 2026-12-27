@@ -2,6 +2,32 @@
 
 See [timings and reproduction commands](results/mvmc150.md).
 
+## Complete Standard examples from C mVMC 1.5.0
+
+Use a checkout of [v1.5.0](https://github.com/issp-center-dev/mVMC/tree/v1.5.0)
+with a serial Release build. From the Julia workspace, run
+
+```sh
+export MVMC_150_BIN=/path/to/mVMC/build/src/mVMC/vmc.out
+julia -t1 --project=. benchmark/compare_standard_150.jl /path/to/mVMC Hubbard/square
+julia -t1 --project=. benchmark/compare_standard_150.jl /path/to/mVMC
+```
+
+The first command with Julia runs one example. Omitting the sample names runs
+all seven examples under `samples/Standard`, including the 600-step Kagome
+and 1,000-step Kitaev calculations. Multiple names can follow the checkout
+path. The default executable is `build/src/mVMC/vmc.out` under that checkout.
+
+The script copies each upstream `StdFace.def` to separate temporary directories
+and runs the C Standard interface and the native Julia generator and optimizer.
+It sets one BLAS and OpenMP thread. Use the default sampler with
+`VMC_BLOCK_UPDATE_SIZE` unset. The checks cover every row of `zvo_out`,
+`zvo_var`, `zvo_SRinfo` and the final `zqp_opt.dat`. The report counts unequal
+numeric fields and gives the maximum absolute difference. Missing rows,
+nonfinite values and differences outside `atol=rtol=1e-8` fail the comparison.
+Different math libraries or reduction orders can change a later Monte Carlo
+decision. The first failing row helps locate where the trajectories diverge.
+
 # Inner conversion-copy dispatch
 
 Run the standalone copy timing probe through the workspace project, with native

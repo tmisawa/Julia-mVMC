@@ -26,10 +26,12 @@ function GCUpdates(cache)
     return GCUpdates(2cache.data.modpara.nsite, length(gc_weights(cache)), cache.config.ele_proj_cnt)
 end
 
-function GCUpdates(m, nq, counts)
+function GCUpdates(m, nq, counts; shared=nothing)
+    inverse = shared === nothing ? Array{ComplexF64}(undef, m, m, nq) : shared.inverse
+    regular = shared === nothing ? fill(false, nq) : shared.regular
+    pf = shared === nothing ? zeros(ComplexF64, nq) : shared.pf
     return GCUpdates(
-        Array{ComplexF64}(undef, m, m, nq), fill(false, nq),
-        zeros(ComplexF64, nq), zeros(ComplexF64, nq), fill(-1, m),
+        inverse, regular, pf, zeros(ComplexF64, nq), fill(-1, m),
         similar(counts), zeros(ComplexF64, m), zeros(ComplexF64, m),
         zeros(ComplexF64, m, 3), Matrix{ComplexF64}(undef, m, m), 0.0im, 0, 0x9e3779b9,
     )
@@ -362,7 +364,7 @@ function gc_commit!(u, cache, n, next_n, move, a, b)
     return u.ip = gc_sum(cache, u.pf)
 end
 
-function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ratio, draw)
+function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ratio, draw, moves)
     n, next_n = count_ones(mask), count_ones(proposed)
     gc_projected_zero(cache, proposed, next_n) && return gc_reject_zero!(cache, mask, logold)
     ip = gc_candidate!(u, cache, n, next_n, move, a, b)
@@ -374,6 +376,7 @@ function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ra
     if log(draw) < 2*(delta + (log(abs(ip)) - log(abs(u.ip)))) + log(ratio)
         updated = gc_commit!(u, cache, n, next_n, move, a, b)
         iszero(updated) && error("Zero grand canonical amplitude after update")
+        gc_move_accept!(moves)
         copyto!(labels, u.trial)
         copyto!(u.counts, cfg.ele_proj_cnt)
         proj = log_proj_val(u.counts, cache.data)

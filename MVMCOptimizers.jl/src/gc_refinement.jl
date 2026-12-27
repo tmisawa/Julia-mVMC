@@ -79,20 +79,83 @@ Base.@kwdef mutable struct GCFinalDiagnostics
     initial_local_energy::Int = 0
     exhausted::Bool = false
     coefficient_energy::ComplexF64 = NaN + NaN*im
+    chain::Int = 0
+    fault::Symbol = :none
+    forced::Int = 0
+    summary::Bool = false
+    bootstrap::Vector{Int} = Int[]
+    trace::Union{Nothing,GCLanczosTrace} = nothing
+end
+
+const GC_LANCZOS_TEST_FAULTS = (
+    "", "allocation:rank=1", "nonfinite:rank=1", "bootstrap_numeric",
+    "bootstrap_exhausted", "final_numeric", "refine_final",
+)
+
+function gc_lanczos_settings(ctx)
+    settings = zeros(Int, 2)
+    if is_output_rank(ctx)
+        raw = get(ENV, "MVMC_GC_LANCZOS_TEST_FAULT", "")
+        settings[1] = something(findfirst(==(raw), GC_LANCZOS_TEST_FAULTS), 0)
+        settings[2] = !isempty(get(ENV, "MVMC_GC_LANCZOS_TEST_SUMMARY", ""))
+    end
+    bcast!(ctx, settings)
+    id = settings[1]
+    iszero(id) && error("Error: unknown MVMC_GC_LANCZOS_TEST_FAULT value.")
+    fault = (:none, :allocation, :nonfinite, :bootstrap_numeric,
+             :bootstrap_exhausted, :final_numeric, :refine_final)[id]
+    if fault in (:allocation, :nonfinite) && ctx.size0 == 1
+        fault = :none
+    end
+    return (; fault, summary=Bool(settings[2]))
+end
+
+function gc_lanczos_failure(d, stage, mask)
+    numeric = d.fault !== :nonfinite
+    status = numeric ? "amplitude failure" : "nonfinite value"
+    reason = numeric ?
+        "amplitude_state=numeric_zero log_abs=-inf log_error_bound=-30 retry_reason=numeric_zero" :
+        "amplitude_state=unavailable log_abs=nan log_error_bound=nan retry_reason=no_retry"
+    error("Error: stabilized power-Lanczos failed: $status.\n" *
+          "GC Lanczos failure: stage=$stage chain=$(d.chain) N=$(count_ones(mask)) " *
+          "status=$status $reason")
+end
+
+function gc_lanczos_summary(io, d, coeff, chains, blocks, stats)
+    d.summary || return
+    @printf(io, "GC_LANCZOS_SUMMARY v1 c0=%.17e,%.17e c1=%.17e,%.17e ecoeff=%.17e,%.17e chains=%d bootstrap=",
+            real(coeff[1]), imag(coeff[1]), real(coeff[2]), imag(coeff[2]),
+            real(d.coefficient_energy), imag(d.coefficient_energy), chains)
+    for i in 1:5:length(d.bootstrap)
+        i == 1 || print(io, ';')
+        print(io, join(view(d.bootstrap, i:i+4), ':'))
+    end
+    hist = @view stats[3blocks+2:end]
+    println(io, " sectors=", join((Int(real(x)) for x in hist), ','))
+    flush(io)
 end
 
 # Collect per-chain counts before writing. Concurrent println calls from
 # different leaders can splice two diagnostics into a single output line.
 function gc_report_final!(io, ctx, chains, d)
-    counts = zeros(Int, 5 + 4*chains)
+    # The reference summary retains the first 16 chains. Always include
+    # every chain in the aggregate counts and the sector histogram.
+    offset = 5 + 4*chains
+    reported = d.summary ? min(chains, 16) : 0
+    counts = zeros(Int, offset + 5*reported)
     if ctx.rank1 == 0
         counts[1:5] .= (d.attempts, d.initial_exact_zero, d.initial_numeric_zero,
                         d.initial_local_energy, Int(d.exhausted))
-        offset = 5 + 4*ctx.group1
-        counts[offset+1:offset+4] .= (d.calls, d.accepted, d.exact_zero, d.max_precision)
+        if ctx.group1 < reported
+            start = offset + 5*ctx.group1
+            counts[start+1:start+5] .= view(counts, 1:5)
+        end
+        start = 5 + 4*ctx.group1
+        counts[start+1:start+4] .= (d.calls, d.accepted, d.exact_zero, d.max_precision)
     end
     allreduce_sum!(ctx, counts)
     is_output_rank(ctx) || return
+    d.summary && append!(d.bootstrap, view(counts, offset+1:length(counts)))
     for chain in 0:chains-1
         offset = 5 + 4*chain
         calls, accepted, nodes, bits = @view counts[offset+1:offset+4]
@@ -113,7 +176,13 @@ function gc_final_start(::Type{K}, cache, final, trim_cache!, wave, d) where {K}
         d.attempts += 1
         trim_cache!()
         phi = wave(mask, 0)
-        if power_exact_zero(phi)
+        if d.fault === :bootstrap_exhausted || (d.fault === :bootstrap_numeric && attempt == 1)
+            d.initial_numeric_zero += 1
+            if attempt == 1024
+                d.exhausted = true
+                gc_lanczos_failure(d, "final-bootstrap", mask)
+            end
+        elseif power_exact_zero(phi)
             d.initial_exact_zero += 1
         elseif phi.logabs == -Inf
             d.initial_numeric_zero += 1
@@ -130,6 +199,7 @@ end
 struct GCRefinedPoint
     logweight::Float64
     energy::KrylovAmplitude
+    snapshot::Union{Nothing,NTuple{5,KrylovAmplitude}}
 end
 
 struct GCRefinement{K,B}
@@ -276,10 +346,21 @@ function gc_exact_point(y, h, basis, stats)
         gc_narrow(a) && (isempty(h) || gc_narrow(b)) || continue
         all(v -> isempty(v) || gc_narrow(gc_enclose(v, maximum(keys(v)), bits)), basis) ||
             continue
-        logweight = 2*gc_export_center(a.z, sy, bits).logabs
+        phi = gc_export_center(a.z, sy, bits)
+        logweight = 2*phi.logabs
         isfinite(logweight) || error("Nonfinite refined GC weight")
         energy = gc_export_center(b.z/a.z, sh-sy, bits)
-        return GCRefinedPoint(logweight, energy)
+        snapshot = nothing
+        if stats.trace !== nothing && length(basis) == 3
+            q = ntuple(3) do i
+                v = basis[i]
+                isempty(v) && return POWER_ZERO
+                shift = maximum(keys(v))
+                gc_export_center(gc_enclose(v, shift, bits).z, shift, bits)
+            end
+            snapshot = (q..., phi, gc_export_center(b.z, sh, bits))
+        end
+        return GCRefinedPoint(logweight, energy, snapshot)
     end
     error("GC local energy unresolved at 4096 bits")
 end
@@ -319,21 +400,28 @@ function gc_refined_step!(r, current, proposal, u)
     return true
 end
 
-function gc_final_walk(mask, cache, rng, n, trim_cache!, wave, r)
+function gc_final_walk(mask, cache, rng, n, trim_cache!, wave, r, sampling)
+    d = r.stats
     w = haskey(r.points, mask) ? r.points[mask].logweight : 2*wave(mask, 0).logabs
     for _ in 1:n
-        proposed = power_neighbor(mask, cache, rng)
+        proposed = power_neighbor(mask, cache, rng, d.trace)
         u = Float64(power_word!(rng)>>11)*0x1p-53
         trim_cache!()
         phi = wave(proposed, 0)
-        if phi.logabs == -Inf || !power_energy_available(wave(proposed, 1), phi)
-            gc_refined_step!(r, mask, proposed, u) || continue
-            mask, w = proposed, r.points[proposed].logweight
+        force = sampling && d.fault === :refine_final && d.forced < 128 &&
+                gc_projected_spin(cache.gc.data.modpara) > 0
+        force && (d.forced += 1)
+        if force || phi.logabs == -Inf || !power_energy_available(wave(proposed, 1), phi)
+            accepted = gc_refined_step!(r, mask, proposed, u)
+            accepted && (w = r.points[proposed].logweight)
         else
             v = 2*phi.logabs
-            reference_log(u) < v-w || continue
-            mask, w = proposed, v
+            accepted = reference_log(u) < v-w
+            accepted && (w = v)
         end
+        d.trace === nothing || gc_trace_step!(d.trace, mask, proposed, accepted)
+        accepted && (mask = proposed)
+        sampling && d.fault === :final_numeric && gc_lanczos_failure(d, "final-sample", proposed)
     end
     return mask
 end
