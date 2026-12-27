@@ -145,7 +145,9 @@ W 方向の境界条件は `phase0`、L 方向は `phase1` で指定する。
 
 ### Wannier90
 
-RESPACK の出力から `tool/respack2wan90.jl` で変換したファイルを使う。
+RESPACK の出力は `tool/respack2wan90.jl` で変換できる。
+Wannier90 の出力から格子だけを作る場合は
+`julia tool/wout2geom.jl seed.wout zvo_geom.dat` を実行し、行列は別に用意する。
 [2 軌道の Hubbard 模型](../test/integration/reference/mvmc150/standard/wannier90)
 のように `lattice = Wannier90` と指定し、`stan.in` と同じディレクトリに
 `zvo_geom.dat`（格子と軌道中心）、`zvo_hr.dat`（ホッピング）、
@@ -253,6 +255,10 @@ Julia 版は追加ビルドなしで利用できる。
 - RESPACK から Wannier90 への変換は、RESPACK の出力ルートで
   `julia /path/to/Julia-mVMC/tool/respack2wan90.jl [seedname]` を実行する。
   既定のファイル接頭辞は `zvo`。最終行の後に空行がなくても末尾の行列を読み取る。
+- `tool/wout2geom.jl` は `.wout` の `Final State` から軌道中心を読み、
+  逆格子ベクトルで分率座標に変換する。出力先を省くと標準出力に書く。
+  既定では mVMC 1.5.0 が読む座標 3 列を出力する。上流の `wout2geom.sh` と
+  同じ番号列を付けるには入力ファイル名の前に `--indexed` を指定する。
 
 ## greenr2k での後処理
 

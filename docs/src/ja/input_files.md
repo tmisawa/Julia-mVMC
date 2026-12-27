@@ -102,6 +102,16 @@ Kitaev 模型を指定できます。ハニカム格子は第 3 近接、かご�
 ホッピングの両端の軌道でゼロでないサイト内クーロン積分が必要です。
 `wan2site.dat` には 0 始まりのサイト番号と単位胞、軌道の対応を出力します。
 
+[Wannier90 の出力](https://wannier90.readthedocs.io/en/latest/user_guide/wannier90/files/)から
+格子を作るには、リポジトリのルートで
+`julia tool/wout2geom.jl seed.wout zvo_geom.dat` を実行します。
+出力先を省くと標準出力に書き出します。格子の長さの単位は入力のままです。
+逆格子ベクトルを使って最終状態の軌道中心を分率座標に変換し、単位胞外の位置も
+保ちます。ホッピングや相互作用のファイルは別に用意します。
+従来のシェルスクリプトと同じ 0 始まりの番号列が必要な場合は、
+入力ファイル名の前に `--indexed` を指定します。mVMC 1.5.0 の入力には
+既定の 3 列を使います。
+
 相互作用の倍率は共通の `lambda`、個別の `lambda_U` と `lambda_J` で指定します。
 絶対値の下限 `cutoff_t`、`cutoff_u`、`cutoff_j` の既定値は `1e-8` です。
 距離の上限 `cutoff_length_t`、`cutoff_length_u`、`cutoff_length_j` の既定値は
