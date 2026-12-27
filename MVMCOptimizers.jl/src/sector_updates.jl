@@ -1,6 +1,5 @@
-# Fixed-particle t-J and doublon-only proposals use the same Pfaffian kernels
-# as the ordinary sampler. Keep its label order separate from the occupation
-# order used to rebuild amplitudes for local energies and reweighting.
+# Fixed-particle t-J and doublon-only proposals and stored SR measurements
+# use the same Pfaffian kernels and particle order as the ordinary sampler.
 mutable struct SectorUpdates{T}
     state::VMCOptimizationState
     pf::Vector{T}
@@ -36,21 +35,25 @@ function sector_logip(pf::Vector{T}, d) where {T}
     return T === Float64 ? reference_log(abs(ip)) : real(reference_clog(ip))
 end
 
-function sector_rebuild!(u::SectorUpdates{T}, cache, mask) where {T}
-    d = cache.data
-    stop = length(u.pf)+1
-    state = u.state
+function sector_matrix!(cache, state, idx, spins, stop, ::Type{T}) where {T}
     if cache.anti
         f = T === Float64 ? calculate_m_all_real! : calculate_m_all_fcmp!
-        info = f(u.idx, 1, stop, d, state)
+        info = f(idx, 1, stop, cache.data, state)
     else
         f = T === Float64 ? calculate_m_all_fsz_real! : calculate_m_all_fsz!
-        info = f(u.idx, u.spin, 1, stop, d, state)
+        info = f(idx, spins, 1, stop, cache.data, state)
     end
-    u.accepted = 0
     m = state.slater_matrix
     pf = T === Float64 ? m.pf_m_real : m.pf_m
-    u.regular = iszero(info) && all(x -> isfinite(x) && !iszero(x), pf)
+    return iszero(info) && all(x -> isfinite(x) && !iszero(x), pf)
+end
+
+function sector_rebuild!(u::SectorUpdates{T}, cache, mask) where {T}
+    d = cache.data
+    u.accepted = 0
+    u.regular = sector_matrix!(cache, u.state, u.idx, u.spin, length(u.pf)+1, T)
+    m = u.state.slater_matrix
+    pf = T === Float64 ? m.pf_m_real : m.pf_m
     if u.regular
         u.logip = sector_logip(pf, d)
         u.regular = isfinite(u.logip)

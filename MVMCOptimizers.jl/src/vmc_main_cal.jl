@@ -251,6 +251,28 @@ end
 # Green Functions
 # ============================================================================
 
+# The projected Hamiltonian checks the occupation after an entire operator.
+# A single hop can be tested before moving. A local spin flip preserves
+# single occupancy, and a pair hop may leave the sector between its factors.
+@inline function sector_hop_allowed(p, num, dest, src, spin)
+    path = p.nex_update_path
+    dest == src && return true
+    other = (1-spin)*p.nsite + 1
+    path == 6 && return iszero(num[src+other])
+    path in (4,5) && return iszero(num[dest+other])
+    return true
+end
+
+@inline function sector_state_allowed(p, num)
+    n = p.nsite
+    if p.nex_update_path == 6
+        return all(i -> num[i] == num[i+n], 1:n)
+    elseif p.nex_update_path in (4,5)
+        return all(i -> iszero(num[i]) || iszero(num[i+n]), 1:n)
+    end
+    return true
+end
+
 """
     green_func1(ri::Int, rj::Int, s::Int, ip::ComplexF64,
                ele_idx::Vector{Int}, ele_cfg::Vector{Int}, ele_num::Vector{Int},
@@ -290,7 +312,8 @@ function green_func1(
     if ri == rj
         return ComplexF64(ele_num[ri+1+s*n_site])
     end
-    if ele_num[ri+1+s*n_site] == 1 || ele_num[rj+1+s*n_site] == 0
+    if ele_num[ri+1+s*n_site] == 1 || ele_num[rj+1+s*n_site] == 0 ||
+       !sector_hop_allowed(data.modpara, ele_num, ri, rj, s)
         return 0.0 + 0.0im
     end
 
@@ -405,7 +428,8 @@ function green_func1_real_value!(
         ctimer_stop!(c_timer, 927)
         return result
     end
-    if ele_num[ri+1+s*n_site] == 1 || ele_num[rj+1+s*n_site] == 0
+    if ele_num[ri+1+s*n_site] == 1 || ele_num[rj+1+s*n_site] == 0 ||
+       !sector_hop_allowed(data.modpara, ele_num, ri, rj, s)
         ctimer_stop!(c_timer, 927)
         return 0.0
     end
@@ -570,7 +594,8 @@ function green_func1_fsz(
     if ri == rj
         return ComplexF64(ele_num[ri+1+s*n_site])
     end
-    if ele_num[ri+1+s*n_site] == 1 || ele_num[rj+1+s*n_site] == 0
+    if ele_num[ri+1+s*n_site] == 1 || ele_num[rj+1+s*n_site] == 0 ||
+       !sector_hop_allowed(data.modpara, ele_num, ri, rj, s)
         return 0.0 + 0.0im
     end
 
@@ -672,7 +697,8 @@ function green_func1_fsz2(
     rtj = rj + t * n_site  # Source site with spin t
 
     # Check occupation: need electron at (rj, t) and vacancy at (ri, s)
-    if ele_num[rsi+1] == 1 || ele_num[rtj+1] == 0
+    if ele_num[rsi+1] == 1 || ele_num[rtj+1] == 0 ||
+       !sector_hop_allowed(data.modpara, ele_num, ri, rj, s)
         return 0.0 + 0.0im
     end
 
@@ -917,6 +943,7 @@ function green_func2_fsz(
     my_ele_spn[msj+1] = s
     my_ele_num[rsj+1] = 0
     my_ele_num[rsi+1] = 1
+    sector_state_allowed(data.modpara, my_ele_num) || return 0.0 + 0.0im
     proj_cnt_new2 = zeros(Int, n_proj)
     update_proj_cnt!(rj, ri, s, proj_cnt_new2, proj_cnt_new, my_ele_num, data)
 
@@ -1175,6 +1202,7 @@ function green_func2_fsz2(
     my_ele_spn[mj+1] = s
     my_ele_num[XJ+1] = 0
     my_ele_num[XI+1] = 1
+    sector_state_allowed(data.modpara, my_ele_num) || return 0.0 + 0.0im
     update_proj_cnt_fsz!(rj, ri, t, s, proj_cnt_new2, proj_cnt_new, my_ele_num, data)
 
     # Calculate projection ratio
@@ -1383,6 +1411,7 @@ function green_func2(
     my_ele_idx[msj+1] = ri
     my_ele_num[rsj+1] = 0
     my_ele_num[rsi+1] = 1
+    sector_state_allowed(data.modpara, my_ele_num) || return 0.0 + 0.0im
     update_proj_cnt!(rj, ri, s, proj_cnt_new, proj_cnt_new, my_ele_num, data)
 
     # Calculate projection ratio

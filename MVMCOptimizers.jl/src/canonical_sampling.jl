@@ -1,5 +1,6 @@
 # Fixed-particle sampling for projected sectors and configuration-dependent pairing.
 include("sector_updates.jl")
+include("sector_measurement.jl")
 
 function validate_sector(d)
     p = d.modpara
@@ -240,6 +241,10 @@ function canonical_sample!(
         end
         sweep<=warmup && continue
         dumps === nothing || bf_dump_visit!(dumps, mask, idx, spin, sweep-warmup-1)
+        if samples isa Vector{<:SectorVisit}
+            push!(samples, sector_visit(mask, idx, spin, L, logold))
+            continue
+        end
         weight=1.0
         if p.reweight==1 || drift !== nothing
             # Re-evaluate the full amplitude for the drift and reweighting
@@ -364,7 +369,7 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
     d = cache.data
     p = d.modpara
     if p.nsrcg != 0 || p.nstore_o != 0
-        visits = Pair{K,Float64}[]
+        visits = cache.backflow === nothing ? SectorVisit{K}[] : Pair{K,Float64}[]
         ctx.rank1 == 0 && sizehint!(visits, p.nvmc_sample)
         _, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn, visits)
     else
@@ -387,7 +392,11 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
     all_complex = get_all_complex_flag(d)
-    previous = Dict{K,Tuple{Int,ComplexF64}}()
+    labelled = eltype(samples) <: SectorVisit
+    workspace = labelled ? sector_scratch(d, state, all_complex) : nothing
+    Key = labelled ? Vector{Int} : K
+    previous = Dict{Key,Tuple{Int,ComplexF64}}()
+    reuse = store && !(labelled && p.reweight == 1)
     if store
         # Only the SR columns owned by this rank are needed. The configuration
         # workspace can stay small even for a long chain.
@@ -402,41 +411,49 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
     else
         gradient = zeros(ComplexF64, length(d.bf_params)+MVMCExpertModeParsers.count_orbital_parameters(d))
     end
-    for (index, (config, w)) in enumerate(samples)
-        # The occupation mask determines the local energy and derivative.
-        # Reuse only unweighted columns, and still accumulate each visit in
-        # sample order with its own weight.
-        cached = store ? get(previous, config, nothing) : nothing
+    for (index, visit) in enumerate(samples)
+        config, w = labelled ? (visit.mask, 1.0) : visit
+        # Only reuse an unweighted column for an identical particle order.
+        key = labelled ? visit.orbitals : config
+        cached = reuse ? get(previous, key, nothing) : nothing
         if cached !== nothing
             prior, energy = cached
             gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
             _reuse_sr_sample!(sr, prior, index-1, w, energy, sr.sr_opt_size, all_complex)
             continue
         end
-        amplitude = gc_amplitude!(cache, config)
-        energy = gc_local_energy(cache, config, amplitude)
-        gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
-        if cache.backflow===nothing
-            gc_gradient!(
-                sr.sr_opt_o,
-                cache,
-                config,
-                amplitude[1],
-                orbital,
-                sign,
-                trans,
-                phase,
-                d.qp_weights,
-                work,
-                vt,
-            )
+        result = labelled ? sector_measure!(cache, state, visit, workspace, all_complex) : nothing
+        if result !== nothing
+            energy, w = result
         else
-            bf_gradient!(sr.sr_opt_o, cache, config, amplitude[1], gradient, work, vt;
-                         legacy_sr = legacy_bf_sr)
+            amplitude = gc_amplitude!(cache, config)
+            if labelled && p.reweight == 1
+                w = gc_reweight(amplitude, visit.log_amplitude)
+            end
+            energy = gc_local_energy(cache, config, amplitude)
+            if cache.backflow===nothing
+                gc_gradient!(
+                    sr.sr_opt_o,
+                    cache,
+                    config,
+                    amplitude[1],
+                    orbital,
+                    sign,
+                    trans,
+                    phase,
+                    d.qp_weights,
+                    work,
+                    vt,
+                )
+            else
+                bf_gradient!(sr.sr_opt_o, cache, config, amplitude[1], gradient, work, vt;
+                             legacy_sr = legacy_bf_sr)
+            end
         end
+        gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
         _accumulate_sr_sample!(sr, sr.sr_opt_o, w, energy, index - 1, sr.sr_opt_size,
                                all_complex, store, false)
-        store && w == 1 && (previous[config] = (index-1, energy))
+        reuse && w == 1 && (previous[key] = (index-1, energy))
     end
     store && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
     return nothing

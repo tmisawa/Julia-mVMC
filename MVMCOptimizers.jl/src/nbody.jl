@@ -57,6 +57,7 @@ function nbody_green(term, ip, idx, cfg, num, proj, data, state, all_complex, sp
     end
     moved === original && return 1
     spins === nothing && moved.ele_idx == idx && return 1
+    sector_state_allowed(data.modpara, moved.ele_num) || return 0
     _lanczos_recompute_proj_cnt!(moved, data)
     z = proj_rbm_ratio(moved.ele_proj_cnt, proj, moved.ele_num, num, data)
     ws = state.workspace

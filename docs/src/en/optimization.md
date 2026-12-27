@@ -93,6 +93,12 @@ inverse after accepted moves. It rebuilds them after `Nsite + 1` accepted
 moves. If a projected component is singular, it evaluates the full
 amplitude until the inverses can be rebuilt.
 
+Stored SR and SR-CG keep the ordered spin-orbitals of each visit. Each
+rank reconstructs the configurations it measures in that order. The
+projection applies to the result of a complete operator, so a pair hop or
+an exchange can be allowed even if one hop by itself is forbidden. If a
+component is singular, the orbital derivatives use Pfaffian cofactors.
+
 Small systems with up to eight sites can use the occupation cache directly.
 Setting `reweight = 1` keeps an independent running amplitude even on these
 systems. The weight compares a fresh amplitude for the sampled occupation

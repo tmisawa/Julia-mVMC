@@ -106,6 +106,74 @@ end
     end
 end
 
+@testset "Stored projected SR keeps particle labels and projects complete operators" begin
+    M = MVMCOptimizers
+    P = MVMCExpertModeParsers
+    for mode in (:real, :cmp, :fsz), path in (4, 5, 6)
+        fsz = mode == :fsz
+        fsz && path == 6 && continue
+        input = joinpath(@__DIR__, "reference", "hubbard_chain_$mode", "inputs")
+        d = P.parse_expert_mode_files(joinpath(input, "namelist.def"))
+        M.read_opt_para_file!(d, joinpath(input, "initial.def"))
+        p = d.modpara
+        p.nex_update_path, p.nelec, p.ncond = path, 2, 4
+        p.nmp_trans, p.nsp_gauss_leg, p.nstore_o, p.reweight = 2, 1, 1, 1
+        P.init_qp_weight!(d)
+        counts = M._parameter_count_breakdown(d)
+        complex_mode = M.get_all_complex_flag(d)
+        state = M.VMCOptimizationState(6, 2, counts.n_proj, counts.n_para, 2, 1, complex_mode, fsz)
+        fsz ? M.update_slater_elm_fsz!(d, state) : M.update_slater_elm_fcmp!(d, state)
+        # A pair hop or exchange can be legal even when the first hop
+        # alone would leave the selected sector.
+        push!(d.pair_hop_terms, P.PairHopTerm(4, 0, 0.31))
+        push!(d.exchange_terms, P.ExchangeTerm(0, 2, -0.27))
+        push!(d.inter_all_terms, P.InterAllTerm(4,0,0,0, 1,1,2,1, 0.42, false))
+        if complex_mode
+            push!(d.nbody_inter_all, P.NBodyTerm([(4,0,0,0), (1,1,2,1), (1,0,1,0)], 0.3))
+        end
+        if fsz
+            push!(d.transfer_terms, P.TransferTerm(0,1,0,0, 0.31+0.12im))
+            push!(d.transfer_terms, P.TransferTerm(1,1,0,0, 0.28+0.07im))
+        end
+        cache = M.GrandCanonicalCache(UInt64, d, state)
+        idx, spins = [1,0,3,2], [0,0,1,1]
+        if path == 6
+            idx[3:4] .= (0,1)
+        elseif fsz
+            idx, spins = [3,0,2,1], [1,0,1,0]
+        end
+        mask = sum(UInt64(1) << (i + 6s) for (i,s) in zip(idx, spins))
+        logold = M.canonical_log_amplitude(cache, mask)
+        @test isfinite(logold)
+        visit = M.sector_visit(mask, idx, spins, 6, logold)
+        other = M.sector_visit(mask, idx[[2,1,3,4]], spins[[2,1,3,4]], 6, logold - log(2))
+        @test visit.orbitals != other.orbitals
+        sr = state.sr_opt
+        stored = complex_mode ? sr.sr_opt_o_store : sr.sr_opt_o_store_real
+        M.sampled_sr_moments!(cache, state, [mask=>1.0, mask=>4.0, mask=>1.0], zeros(2))
+        expected = (copy(stored), state.energy.etot)
+        M.sampled_sr_moments!(cache, state, [visit, other, visit], zeros(2))
+        @test state.energy.wc ≈ 6
+        @test stored ≈ expected[1] rtol=1e-10
+        @test state.energy.etot ≈ expected[2] atol=1e-10
+        @test visit.orbitals == idx .+ 6 .* spins
+
+        # A zero projection does not invalidate the whole state.
+        p.reweight = 0
+        state.slater_matrix.slater_elm[145:288] .= 0
+        empty!(cache.amplitudes)
+        work = M.sector_scratch(d, state, complex_mode)
+        @test M.sector_measure!(cache, state, visit, work, complex_mode) === nothing
+        M.sampled_sr_moments!(cache, state, [mask=>1.0, mask=>1.0], zeros(2))
+        expected = (copy(stored), state.energy.etot)
+        M.sampled_sr_moments!(cache, state, [visit, visit], zeros(2))
+        @test stored ≈ expected[1]
+        @test state.energy.etot ≈ expected[2]
+        M.sampled_sr_moments!(cache, state, M.SectorVisit{UInt64}[], zeros(2))
+        @test isempty(stored) && iszero(state.energy.wc)
+    end
+end
+
 @testset "First-step Lanczos with per-visit weights" begin
     M = MVMCOptimizers
     P = MVMCExpertModeParsers
