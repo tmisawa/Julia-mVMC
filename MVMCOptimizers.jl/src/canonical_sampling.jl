@@ -1,4 +1,6 @@
 # Fixed-particle sampling for projected sectors and configuration-dependent pairing.
+include("sector_updates.jl")
+
 function validate_sector(d)
     p = d.modpara
     allowed =
@@ -62,6 +64,10 @@ function canonical_chain(cache::GrandCanonicalCache{K}, rng) where {K}
             num[i+s*L+1]=1
             mask|=one(K)<<(i+s*L)
         end
+        updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+        if updates !== nothing && updates.permute_labels
+            bf_permute_particle_labels!(idx, cfg, spin, L)
+        end
         !iszero(first(gc_amplitude!(cache, mask))) &&
             return mask, (idx, cfg, num, loc, spin)
     end
@@ -106,10 +112,10 @@ end
 
 function canonical_sample!(
     cache::GrandCanonicalCache{K},
+    state,
     rng,
     step,
     burn,
-    sequence = nothing,
     samples = nothing,
     drift = nothing,
 ) where {K}
@@ -120,7 +126,9 @@ function canonical_sample!(
     profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
-    logold = canonical_log_amplitude(cache, mask)
+    sector = sector_updates(cache, state, chain)
+    logold = sector === nothing ? canonical_log_amplitude(cache, mask) :
+                                  sector_rebuild!(sector, cache, mask)
     visits=Dict{K,Float64}()
     counter = cache.counter
     fill!(@view(counter[1:6]), 0)
@@ -136,8 +144,10 @@ function canonical_sample!(
                     b = cfg[j+1+t*L]
                     change = (one(K)<<i) | (one(K)<<j)
                     proposed = xor(mask, change | (change<<L))
-                    lognew = canonical_log_amplitude(cache, proposed)
-                    if log(rng_real2(rng)) < 2*(lognew-logold)
+                    lognew, accepted = sector === nothing ?
+                        canonical_trial!(nothing, cache, mask, proposed, logold, rng, false) :
+                        sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, b, t)
+                    if accepted
                         counter[4] += 1
                         update_ele_config_fsz!(a, i, j, s, s, idx, cfg, num, spin, L)
                         update_ele_config_fsz!(b, j, i, t, t, idx, cfg, num, spin, L)
@@ -174,7 +184,9 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
-                lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, true)
+                lognew, accepted = sector === nothing ?
+                    canonical_trial!(updates, cache, mask, proposed, logold, rng, true) :
+                    sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, -1, t)
                 if accepted
                     counter[flip ? 6 : 2] += 1
                     update_ele_config_fsz!(a, i, j, s, t, idx, cfg, num, spin, L)
@@ -210,7 +222,9 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
-            lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
+            lognew, accepted = sector === nothing ?
+                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop) :
+                sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, hop ? -1 : b, t)
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
                 counter[hop ? 2 : 4] += 1
@@ -224,7 +238,6 @@ function canonical_sample!(
             end
         end
         sweep<=warmup && continue
-        sequence===nothing || push!(sequence, mask)
         weight=1.0
         if p.reweight==1 || drift !== nothing
             # Re-evaluate the full amplitude for the drift and reweighting
@@ -254,11 +267,11 @@ end
 
 # Each split chain has a single sampler. Other ranks must learn about
 # initialization failures before waiting for the sequence or histogram.
-function canonical_sample_chain!(cache::GrandCanonicalCache{K}, rng, ctx, step, burn,
-                                 sequence=nothing, samples=nothing, drift=nothing) where {K}
+function canonical_sample_chain!(cache::GrandCanonicalCache{K}, state, rng, ctx, step, burn,
+                                 samples=nothing, drift=nothing) where {K}
     result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
-        canonical_sample!(cache, rng, step, burn, sequence, samples, drift)
+        canonical_sample!(cache, state, rng, step, burn, samples, drift)
     end
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
     if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)
@@ -283,20 +296,21 @@ function canonical_phys!(
         drift === nothing || reset_repair_bin!(drift, bin)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
-        sequence=d.modpara.lanczos_mode>0 ? K[] : nothing
-        visits, burn = canonical_sample_chain!(cache, rng, ctx, bin, burn, sequence, nothing, drift)
+        # Repeated occupations can have different running amplitudes. Send
+        # the weight with each sample, as for stored SR columns.
+        sequence=d.modpara.lanczos_mode>0 ? Pair{K,Float64}[] : nothing
+        visits, burn = canonical_sample_chain!(cache, state, rng, ctx, bin, burn, sequence, drift)
         if sequence === nothing
             visits = local_visits(visits, ctx)
         else
             if ctx.size1 > 1
-                sequence = MPI.bcast(sequence, 0, ctx.comm1)::Vector{K}
+                sequence = MPI.bcast(sequence, 0, ctx.comm1)::Vector{Pair{K,Float64}}
             end
             lo, hi = split_loop(length(sequence), ctx.rank1, ctx.size1)
             guide = d.modpara.lanczos_guide_eps > 0 ? lanczos_sampling(d, ctx) : nothing
-            empty!(visits)
             checked, rejected = collective_stage(ctx, "Canonical Lanczos measurement") do
                 canonical_lanczos!(
-                    cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift,
+                    cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift, burn,
                 )
             end
             if cache.backflow !== nothing && cache.anti
@@ -346,44 +360,59 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
                              legacy_bf_sr = false) where {K}
     d = cache.data
     p = d.modpara
-    cg = p.nsrcg != 0
-    if cg
-        samples = Pair{K,Float64}[]
-        sizehint!(samples, p.nvmc_sample)
-        _, burn = canonical_sample_chain!(cache, rng, ctx, step, burn, nothing, samples)
+    if p.nsrcg != 0 || p.nstore_o != 0
+        visits = Pair{K,Float64}[]
+        ctx.rank1 == 0 && sizehint!(visits, p.nvmc_sample)
+        _, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn, visits)
     else
-        visits, burn = canonical_sample_chain!(cache, rng, ctx, step, burn)
-        samples = local_visits(visits, ctx)
+        visits, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn)
     end
+    samples = local_visits(visits, ctx)
     collective_stage(ctx, "Canonical SR measurement") do
-        canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
+        sampled_sr_moments!(cache, state, samples, zeros(2); legacy_bf_sr)
     end
     return burn
 end
 
-function canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
+function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, number;
+                             legacy_bf_sr = false) where {K}
     d = cache.data
     p = d.modpara
-    cg = p.nsrcg != 0
+    store = p.nsrcg != 0 || p.nstore_o != 0
     clear_phys_quantity!(state)
     sr = state.sr_opt
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
-    number = zeros(2)
-    gradient = zeros(
-        ComplexF64,
-        length(d.bf_params)+MVMCExpertModeParsers.count_orbital_parameters(d),
-    )
     all_complex = get_all_complex_flag(d)
+    previous = Dict{K,Tuple{Int,ComplexF64}}()
+    if store
+        # Only the SR columns owned by this rank are needed. The configuration
+        # workspace can stay small even for a long chain.
+        width = sr.sr_opt_size * (all_complex ? 2 : 1)
+        buffer = all_complex ? sr.sr_opt_o_store : sr.sr_opt_o_store_real
+        resize!(buffer, Base.checked_mul(width, length(samples)))
+    end
     if cache.backflow===nothing
         orbital, sign = cache.anti ? build_orbital_idx_sgn_matrices(d) :
             (d.orbital_idx_matrix, d.orbital_sgn)
         trans, phase = canonical_translations(d)
+    else
+        gradient = zeros(ComplexF64, length(d.bf_params)+MVMCExpertModeParsers.count_orbital_parameters(d))
     end
     for (index, (config, w)) in enumerate(samples)
+        # The occupation mask determines the local energy and derivative.
+        # Reuse only unweighted columns, and still accumulate each visit in
+        # sample order with its own weight.
+        cached = store ? get(previous, config, nothing) : nothing
+        if cached !== nothing
+            prior, energy = cached
+            gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
+            _reuse_sr_sample!(sr, prior, index-1, w, energy, sr.sr_opt_size, all_complex)
+            continue
+        end
         amplitude = gc_amplitude!(cache, config)
         energy = gc_local_energy(cache, config, amplitude)
-        gc_accumulate_energy!(state, config, p.nsite, w, number, energy, true)
+        gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
         if cache.backflow===nothing
             gc_gradient!(
                 sr.sr_opt_o,
@@ -403,9 +432,10 @@ function canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
                          legacy_sr = legacy_bf_sr)
         end
         _accumulate_sr_sample!(sr, sr.sr_opt_o, w, energy, index - 1, sr.sr_opt_size,
-                               all_complex, cg, false)
+                               all_complex, store, false)
+        store && w == 1 && (previous[config] = (index-1, energy))
     end
-    cg && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
+    store && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
     return nothing
 end
 
@@ -470,30 +500,40 @@ function check_backflow_rejections(checked, rejected, report)
     end
 end
 
-function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, guide, drift) where {K}
+function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owned,
+                            visits, guide, drift, burn=nothing) where {K}
     tables=ntuple(_->Dict{K,ComplexF64}(), 3)
     checked = rejected = 0
     rows=resize!(phys.lanczos_samples, 4length(sequence))
     all_complex=get_all_complex_flag(cache.data)
+    check_state = (!cache.anti || cache.backflow !== nothing) &&
+                  lanczos_check_enabled("MVMC_BF_LANCZOS_STATE_CHECK")
+    chain = check_state ? capture_lanczos_state!(nothing, lanczos_chain_state(cache, burn)) : nothing
+    saved = nothing
     # The support estimator gathers equal-size arrays and skips zero weights.
     # Clear unowned rows on every bin, even on ranks without any samples.
     fill!(rows, 0)
     for i in owned
-        mask = sequence[i]
-        weight = 1.0
+        mask, weight = sequence[i]
         if guide !== nothing
             guide.stats[1] += 1
             sampled = 2canonical_log_amplitude(cache, mask)
             amplitude, projection = gc_amplitude!(cache, mask)
             weight = guide_weight!(guide, abs(amplitude), cache.envelopes[mask],
                                    projection, sampled, cache.data, i)
-            iszero(weight) && continue
         end
-        visits[mask] = get(visits, mask, 0.0) + weight
+        iszero(weight) && continue
         length(tables[1])>65536 && foreach(empty!, tables)
+        if check_state
+            saved = capture_lanczos_state!(saved, canonical_lanczos_state(cache, mask))
+        end
         psi=fock_power!(cache, tables, mask, 0)
         h1=fock_power!(cache, tables, mask, 1)/psi
         h2=fock_power!(cache, tables, mask, 2)/psi
+        if check_state
+            check_lanczos_state(saved, canonical_lanczos_state(cache, mask), i-1)
+            check_lanczos_state(chain, lanczos_chain_state(cache, burn), i-1)
+        end
         checked += isfinite(h1)
         if cache.backflow !== nothing && cache.anti && !(isfinite(h1) && isfinite(h2))
             # The Fock evaluator has no candidate rebuild. A nonfinite energy
@@ -509,16 +549,15 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
                     action = "skip-energy"
                 end
                 repair_event!(drift, "measure", -1, 0,
-                    (log(abs(ip)), proj, drift.stored[i], 1.0, real(h1), i-1), 2, action)
+                    (log(abs(ip)), proj, drift.stored[i], weight, real(h1), i-1), 2, action)
             end
-            visits[mask] -= 1.0
-            iszero(visits[mask]) && delete!(visits, mask)
             fill!(view(rows, 4i-3:4i), 0)
             continue
         end
+        visits[mask] = get(visits, mask, 0.0) + weight
         accumulate_lanczos_qqqq!(phys, weight, h1, h2; all_complex)
         cache.data.modpara.lanczos_mode == 2 &&
-            canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
+            canonical_lanczos_green!(cache, tables, mask, phys, psi, h1, weight)
         rows[4i-3]=weight
         rows[4i-2]=h1
         rows[4i-1]=h2
@@ -528,7 +567,7 @@ function canonical_lanczos!(cache, phys, sequence::Vector{K}, owned, visits, gui
 end
 
 # The two rows are <ψ|G|x> and <ψ|HG|x>, normalized by <ψ|x>.
-function canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
+function canonical_lanczos_green!(cache, tables, mask, phys, psi, h1, weight)
     d = cache.data
     n = d.modpara.nsite
     one_body = phys.cis_ajs_idx
@@ -542,17 +581,18 @@ function canonical_lanczos_green!(cache, tables, mask, phys, psi, h1)
         block = p-1 + 2*(q-1)
         right = p == 1 ? one(h1) : h1
         for i in eachindex(one_body)
-            phys.phys_lanczos_qcisajsq[i+block*length(one_body)] += conj(values[i,q])*right
+            phys.phys_lanczos_qcisajsq[i+block*length(one_body)] +=
+                weight*conj(values[i,q])*right
         end
         for (i,(a,b)) in enumerate(factored)
             phys.phys_lanczos_qcisajscktaltq[i+block*length(factored)] +=
-                conj(values[a,q])*values[b,p]
+                weight*conj(values[a,q])*values[b,p]
         end
         for (i,t) in enumerate(direct)
             ops = (gc_pair(n, t.site1, t.spin1==:down, t.site2, t.spin2==:down)...,
                    gc_pair(n, t.site3, t.spin3==:down, t.site4, t.spin4==:down)...)
             value = power_transition(cache, tables, mask, q, ops) / psi
-            phys.phys_lanczos_qcisajscktaltq_dc[i+block*length(direct)] += value*right
+            phys.phys_lanczos_qcisajscktaltq_dc[i+block*length(direct)] += weight*right*value
         end
     end
 end

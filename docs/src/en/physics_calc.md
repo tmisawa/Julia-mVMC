@@ -39,6 +39,22 @@ only (`NLanczosMode = 1`, `NLanczosStep = 1`) and uses diagonal plus Transfer
 Hamiltonian terms; OptTrans, Twist, reweighting and spin projection are not
 combined with it.
 
+## Checking the sampled state
+
+Set `MVMC_LANCZOS2_STATE_CHECK=1` to check each worker's electron
+configuration, projection counts, Pfaffians and inverse matrices before
+and after evaluating the second-step powers.
+
+For first-step measurements with BackFlow or FSZ, set
+`MVMC_BF_LANCZOS_STATE_CHECK=1`. Julia reconstructs the occupation,
+projection counts and occupied pairing matrix after evaluating the powers.
+It also checks the persistent particle labels and any saved BackFlow
+inverse and Pfaffians on the sampling rank. Reconstructing BackFlow rows
+can increase the work reported by the profiler.
+
+Both checks stop the calculation if the state changes. Unset the variable
+or give it an empty value or `0` to disable the corresponding check.
+
 ## MPI PhysCal
 
 Normal Green measurements and spin-conserving Lanczos support MPI splitting

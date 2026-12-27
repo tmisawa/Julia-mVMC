@@ -61,9 +61,8 @@ end
     A = ComplexF64[0 0 1 0; 0 0 0 1; -1 0 0 0; 0 -1 0 0]
     state.slater_matrix.slater_elm[1:16] .= vec(transpose(A))
     cache = M.GrandCanonicalCache(UInt, data, state)
-    function sample(stored)
+    function sample(stored, visits=Dict{UInt,Float64}())
         rng = MersenneTwister(77)
-        visits = Dict{UInt,Float64}()
         labels = [0, 3, -1, -1]
         mask, _ = M.gc_sample_chain!(visits, cache, rng, M.serial_context(), labels, stored)
         return mask, visits, rand(rng, UInt32)
@@ -72,6 +71,14 @@ end
         # The stored up-0, down-1 pair no longer has support. Redrawing
         # it must consume the same random stream as a fresh chain.
         @test sample(UInt(9)) == sample(nothing)
+        mask, histogram, next = sample(nothing)
+        stored_mask, columns, stored_next = sample(nothing, Pair{UInt,Float64}[])
+        @test (stored_mask, stored_next) == (mask, next)
+        @test length(columns) == data.modpara.nvmc_sample
+        @test length(columns) > length(histogram)
+        for (bits, count) in histogram
+            @test sum(w for (config, w) in columns if config == bits) == count
+        end
         # A supported state keeps the one-sweep burn-in between bins.
         restored = sample(UInt(5))
         data.modpara.nvmc_warmup = 1

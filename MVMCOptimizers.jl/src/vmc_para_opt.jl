@@ -179,7 +179,8 @@ function vmc_para_opt!(
     gc_stats = GCComponentStats(interval=grand_canonical ? gc_debug_interval() : 0)
     sr_dump = grand_canonical && bcast_scalar(ctx, !isempty(get(ENV, "MVMC_GC_SR_DUMP", "")))
     histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
-    # SR-CG uses one derivative column per sample, even for repeated masks.
+    # Direct SR on occupation masks sizes its derivative buffer after splitting
+    # the samples. SR-CG needs the full sequence on each chain's single rank.
     n_vmc_sample = histogram_sampling && n_sr_cg == 0 ? 1 : data.modpara.nvmc_sample
 
     state = VMCOptimizationState(

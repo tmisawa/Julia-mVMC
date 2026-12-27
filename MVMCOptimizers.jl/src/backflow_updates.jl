@@ -5,6 +5,7 @@ mutable struct BFUpdates{K}
     check::Union{Nothing,BFUpdateCheck}
     force_pf::Bool
     force_inverse::Bool
+    permute_labels::Bool
     anchor::Union{Nothing,K}
     regular::Bool
     path::Symbol
@@ -33,6 +34,7 @@ function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing) wher
     k = min(n-1, kfull-1)
     return BFUpdates{K}(
         check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_inverse,
+        opts !== nothing && opts.permute_labels,
         nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),

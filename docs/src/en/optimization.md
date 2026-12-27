@@ -35,6 +35,34 @@ For `NVMCCalMode = 0`, the C mVMC 1.5 contract is enforced at parse and runtime
 entry points: `NSROptItrStep >= 1` and
 `1 <= NSROptItrSmp <= NSROptItrStep`.
 
+## Storing SR derivatives
+
+With `NStore = 1`, direct SR stores a column of logarithmic derivatives
+multiplied by the square root of the sample weight. It forms the overlap
+matrix with BLAS. Grand canonical, BackFlow, t-J and doublon-only runs
+preserve sample order, including repeated occupations and their individual
+weights. In split chains each rank stores its own range of columns.
+
+Use `NStore = 0` to accumulate the direct SR matrix without those columns.
+Roundoff can affect parameter selection near a cutoff. SR-CG always uses
+stored columns and requires `NSplitSize = 1`.
+
+## Projected sampling
+
+For t-J sampling (`NExUpdatePath = 4` or `5`) and doublon-only sampling
+(`6`), the sampler tracks particle labels and updates the Pfaffian and
+inverse after accepted moves. It rebuilds them after `Nsite + 1` accepted
+moves. If a projected component is singular, it evaluates the full
+amplitude until the inverses can be rebuilt.
+
+Small systems with up to eight sites can use the occupation cache directly.
+Setting `reweight = 1` keeps an independent running amplitude even on these
+systems. The weight compares a fresh amplitude for the sampled occupation
+with the running amplitude. For first-step Power-Lanczos, each sample
+retains its own weight in the support test, the moments and the mode 2
+Green functions. This also applies to repeated occupations and split
+chains. Guide sampling uses the full amplitude and requires `reweight = 0`.
+
 ## Verified models
 
 The strict public integration gate compares the first 10 SR steps against

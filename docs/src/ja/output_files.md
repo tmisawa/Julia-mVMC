@@ -154,7 +154,12 @@ Julia API では `MVMC_C_TIMER=1` も指定してください。ランク 0 の�
 | `MVMC_BF_FSZ_INV_UPDATE_CHECK` | 採択時の Pfaffian と逆行列を照合。逆行列の許容値は `1e-9` |
 | `MVMC_BF_FSZ_PF_UPDATE_FORCE_FALLBACK` | Pfaffian の更新を試した後に全計算を強制 |
 | `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | 採択時に逆行列を破棄し、次に使うときに再計算 |
+| `MVMC_BF_FSZ_PERMUTE_PARTICLE_LABELS` | 連鎖の初期化時に先頭の粒子と最初の逆スピン粒子のラベルを交換 |
 | `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | 全提案を棄却して保存状態が変わらないか検査 |
+
+ラベル交換には両方向のスピンが必要です。初期配置の占有数は同じですが、
+同じ乱数シードでも以降の更新で選ばれる粒子が変わることがあります。
+前のビンから継続する連鎖ではラベルを保持します。
 
 最後の設定ではサンプリングが変わります。全提案を棄却した計算結果を物理量の
 推定に使わないでください。許容値との比較には絶対差を `max(1, abs(参照値))`
