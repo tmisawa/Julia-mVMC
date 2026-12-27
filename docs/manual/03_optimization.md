@@ -108,11 +108,12 @@ Treat them as "expected to work but not continuously verified in this repo":
 if you hit a regression on an unbundled model, please open an issue with a
 reduced fixture so it can be added to the public CI.
 
-`SpinChainLanczos` and `HubbardChainLanczos` reproduce C only at
-step 0 in the ParaOpt path (the SR section is bypassed there).
-`NLanczosMode > 0` is still rejected for ParaOpt; the R1 Lanczos
-support is limited to PhysCal energy/QQQQ output — see
-[`05_compatibility.md`](05_compatibility.md).
+For ordinary spin-conserving SR, a ModPara file can retain
+`NLanczosMode = 1` or `2` with the default first step. As in C mVMC
+1.5.0, `NVMCCalMode = 0` still runs SR and writes the usual optimization
+files. Use `NVMCCalMode = 1` to measure Lanczos observables. Set
+`NLanczosMode = 0` when optimizing general orbitals, BackFlow, real RBM,
+NBodyInterAll or grand-canonical inputs.
 
 ## Output files
 

@@ -352,15 +352,18 @@ end
         end
     end
 
-    @testset "NLanczosMode > 0 is rejected for ParaOpt" begin
-        for bad in (1, 2)
-            modpara = ModParaParameters(lanczos_mode = bad)
-            threw, msg = capture_error_message(
-                () -> MVMCOptimizers.validate_supported_para_opt_modpara(modpara),
-            )
-            @test threw
-            @test occursin("NLanczosMode > 0", msg)
-            @test occursin("parameter optimization", msg)
+    @testset "First-step measurement selectors in ordinary SR" begin
+        for mode in (1, 2)
+            data = ExpertModeData()
+            data.modpara.lanczos_mode = mode
+            @test MVMCOptimizers.validate_supported_para_opt_modpara(data.modpara) === nothing
+            @test MVMCOptimizers.validate_supported_para_opt_data(data) === nothing
+            @test data.modpara.lanczos_mode == mode
+            data.modpara.grand_canonical = true
+            @test_throws "NLanczosMode" MVMCOptimizers.validate_supported_para_opt_modpara(data.modpara)
+            data.modpara.grand_canonical = false
+            data.i_flg_orbital_general = 1
+            @test_throws "FSZ" MVMCOptimizers.validate_supported_para_opt_data(data)
         end
     end
 
@@ -403,6 +406,7 @@ end
     @testset "entry points enforce the Lanczos contract" begin
         para_data = ExpertModeData()
         para_data.modpara.lanczos_mode = 1
+        para_data.i_flg_orbital_general = 1
         threw, msg = capture_error_message(() -> vmc_para_opt!(para_data))
         @test threw
         @test occursin("NLanczosMode > 0", msg)

@@ -123,10 +123,9 @@
     - `useDiagScale != 0` / `RescaleSmat != 0` は reject
   - `unit/unsupported_inputs: NLanczosMode contract` → `validate_supported_modpara`
     - `NLanczosMode = 0/1/2` は global 値として許容、未知値は reject
-    - ParaOpt は `NLanczosMode > 0` を reject、PhysCal は sz-conserved
-      `NSplitSize = 1` path で `NLanczosMode = 1/2` を許容
-    - PhysCal では `NSplitSize > 1` Lanczos と FSZ/general-orbital Lanczos
-      （`TwoBodyGEx` 付き含む）を reject
+    - 通常のスピン保存系の ParaOpt で第 1 ステップの測定設定を許容
+    - FSZ、BackFlow、グランドカノニカルの ParaOpt では非ゼロの設定を拒否
+    - PhysCal ではスピン保存系と一般軌道で異なる Lanczos の制約を検証
 
 ### `src/green_func_calc.jl` + `vmc_phys_cal.jl`（factored two-body Green）
 - `test_unit/test_unit_physcal_factored_green.jl`

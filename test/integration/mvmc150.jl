@@ -248,6 +248,7 @@ include("lanczos_oracle.jl")
 include("sector.jl")
 include("stabilized_lanczos.jl")
 include("real_rbm.jl")
+include("optimization_lanczos_flags.jl")
 
 @testset "mVMC 1.5.0 scalar interaction definitions" begin
     mktempdir() do dir
