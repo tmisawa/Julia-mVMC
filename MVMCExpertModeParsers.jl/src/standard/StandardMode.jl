@@ -28,10 +28,18 @@ function option!(options, name, default)
     return convert(typeof(default), value)
 end
 
-# Use either the direction-independent coupling or its chain-specific name.
-function direction_key(options, key)
-    directed = first(key) * "0" * key[2:end]
-    return any(s -> haskey(options, directed * s), ("", "x", "y", "z")) ? directed : key
+include("lattice.jl")
+
+# Each neighbor shell accepts either a shared coefficient or individual
+# directions. Consume shared values once and reject conflicting names.
+function bond_parameters!(read!, options, bonds, prefix)
+    names = map(bonds) do (suffix, _)
+        key = prefix * suffix[2:end]
+        shared = any(axis -> haskey(options, key * axis), ("", "x", "y", "z"))
+        return shared ? key : prefix * suffix
+    end
+    values = Dict(key => read!(options, key) for key in unique(names))
+    return [values[key] for key in names]
 end
 
 # In the fixed-Sz sector Jx = Jy. An isotropic J and individual components
@@ -46,17 +54,15 @@ function spin_coupling!(options, key)
     return (xy=x, z=z)
 end
 
-function model_parameters!(options, model)
+function model_parameters!(options, model, bonds)
     field = option!(options, "h", 0.0)
     if model == :spin
-        j = map(("j", "j'", "j''")) do key
-            spin_coupling!(options, direction_key(options, key))
-        end
+        j = bond_parameters!(spin_coupling!, options, bonds, "j")
         return (; field, j, anisotropy=option!(options, "D", 0.0))
     end
-    coupling(key) = option!(options, direction_key(options, key), 0.0)
-    t = coupling.(("t", "t'", "t''"))
-    v = coupling.(("v", "v'", "v''"))
+    scalar!(options, key) = option!(options, key, 0.0)
+    t = bond_parameters!(scalar!, options, bonds, "t")
+    v = bond_parameters!(scalar!, options, bonds, "v")
     u, mu = option!(options, "U", 0.0), option!(options, "mu", 0.0)
     j = model == :kondo ? spin_coupling!(options, "j") : nothing
     return (; field, t, v, u, mu, j)
@@ -78,20 +84,16 @@ function settings(options)
     else
         throw(ArgumentError("Expected model Hubbard, Spin or Kondo"))
     end
-    lowercase(take("lattice", "")) == "chain" ||
-        throw(ArgumentError("Native Standard mode requires a chain"))
-    n = take("L", 0)
-    sub = take("Lsub", n)
-    2 <= n && 1 <= sub <= n && n % sub == 0 ||
-        throw(ArgumentError("L must be at least 2 and Lsub must divide L"))
+    grid = lattice_settings!(options)
+    n, sub = prod(grid.dims), prod(grid.subdims)
     # Kondo places all localized spins before the itinerant sites.
     layers = model == :kondo ? 2 : 1
+    n <= isqrt(typemax(Cint)) ÷ layers || throw(ArgumentError("Nsite² exceeds C index range"))
     nsite = layers * n
     nlocal = model == :hubbard ? 0 : n
-    nsite <= typemax(Cint) ÷ nsite || throw(ArgumentError("Nsite² exceeds C index range"))
     electrons = model == :spin ? 0 : take("Ncond", -1)
     if model != :spin && !(0 < electrons <= 2n)
-        throw(ArgumentError("Specify Ncond or nelec in 1:2L"))
+        throw(ArgumentError("Specify Ncond or nelec in 1:$(2n)"))
     end
     iseven(nlocal + electrons) || throw(ArgumentError("NlocalSpin + Ncond must be even"))
     if model == :spin && !free_spin && !haskey(options, "2sz")
@@ -104,8 +106,6 @@ function settings(options)
     end
     parallel = free_spin || two_sz != 0
     update = model == :hubbard ? 0 : model == :spin ? 2 : free_spin ? 3 : 1
-    phase = take("phase0", 0.0)
-    phase in (0, 180) || throw(ArgumentError("phase0 must be 0 or 180 degrees"))
     complex_type = take("ComplexType", Int(parallel))
     complex_type in (0, 1) || throw(ArgumentError("Expected ComplexType 0 or 1"))
     output = lowercase(take("OutputMode", "correlation"))
@@ -119,7 +119,7 @@ function settings(options)
     mode == 1 && haskey(options, "nsroptitrsmp") &&
         throw(ArgumentError("NSROptItrSmp is only used in optimization mode"))
     translations = take("NMPTrans", -1)
-    1 <= abs(translations) <= sub || throw(ArgumentError("Expected 1 ≤ abs(NMPTrans) ≤ Lsub"))
+    1 <= abs(translations) <= sub || throw(ArgumentError("Expected 1 ≤ abs(NMPTrans) ≤ $sub"))
     steps = take("NSROptItrStep", 1000)
     window = take("NSROptItrSmp", max(1, steps ÷ 10))
     mode == 0 && !(1 <= window <= steps) &&
@@ -139,10 +139,10 @@ function settings(options)
         NExUpdatePath=update, RndSeed=take("RndSeed", 123456789),
         NSplitSize=take("NSplitSize", 1), NStore=take("NStore", 1), NSRCG=take("NSRCG", 0),
     )
-    couplings = model_parameters!(options, model)
+    couplings = model_parameters!(options, model, grid.bonds)
     isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
                                              join(sort!(collect(keys(options))), ", ")))
-    return (; model, n, sub, nsite, nlocal, layers, parallel, phase, complex_type, correlations,
+    return (; model, n, sub, nsite, nlocal, layers, parallel, grid, complex_type, correlations,
             parameters, couplings)
 end
 
@@ -171,24 +171,15 @@ function header(io, label, count, description; width=45, complex_type=nothing)
     println(io, rule)
 end
 
-function write_geometry(io, p)
-    for row in ((1,0,0), (0,1,0), (0,0,1), (0,p.phase,0))
-        @printf(io, "%25.15e %25.15e %25.15e\n", row...)
-    end
-    println(io, "1 0 0\n0 ", p.n, " 0\n0 0 1")
-    for layer in 0:p.layers-1, i in 0:p.n-1
-        println(io, "0 ", i, " 0 ", layer)
-    end
-end
-
-include("chain.jl")
+include("definitions.jl")
 include("parallel_orbitals.jl")
 
 """
     generate_standard_inputs(path; output_dir=pwd())
 
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
-spin or Kondo chain. For nonzero 2Sz or a GC model suffix, include parallel
+spin or Kondo model on a chain, square or triangular lattice.
+For nonzero 2Sz or a GC model suffix, include parallel
 orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.
 Return the path to namelist.def. Unimplemented settings are rejected

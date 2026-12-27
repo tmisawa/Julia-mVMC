@@ -80,6 +80,17 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 等方的な `J` の代わりに `Jx`、`Jy`、`Jz`（`Jx = Jy`）を指定できる。
 全模型で縦磁場 `h` に対応する。未対応の模型や設定には C 版を使う。
 
+### 正方格子と三角格子
+
+[正方格子](../test/integration/reference/mvmc150/standard/square.in)では
+`lattice = "square"` または `"tetragonal"`、
+[三角格子](../test/integration/reference/mvmc150/standard/triangular.in)では
+`"triangular"` とし、`W` と `L` を指定する。鎖と同じ 3 模型に対応する。
+`Wsub` と `Lsub` は各方向の約数で、両方省略すると格子全体、片方を省略すると
+その方向は 1 になる。`abs(NMPTrans)` の上限は `Wsub*Lsub`。
+W 方向の境界条件は `phase0`、L 方向は `phase1` で指定する。
+サイトは W 方向を先に数える。射影時の Jastrow パラメータは変位の順に並ぶ。
+
 ### 磁化と平行スピン軌道
 
 `2Sz` に系が取り得る偶数を指定すると磁化を固定する。
