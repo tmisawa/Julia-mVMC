@@ -9,7 +9,7 @@ function read_options(path)
     for (line, raw) in enumerate(eachline(path))
         text = strip(first(split(raw, r"//|#"; limit=2)))
         isempty(text) && continue
-        pair = match(r"""^([a-zA-Z0-9_']+)\s*=\s*(?:"([^"]+)"|([^\s"=]+))$""", text)
+        pair = match(r"""^([a-zA-Z0-9_']+)\s*=\s*(?:"([^"]+)"|([^\s"=,]*\s*,\s*[^\s"=,]*|[^\s"=,]+))$""", text)
         isnothing(pair) && throw(ArgumentError("$path:$line expected keyword = value"))
         key = lowercase(pair[1])
         key == "nelec" && (key = "ncond")
@@ -45,6 +45,23 @@ function bond_parameters!(read!, options, bonds, prefix)
     return [values[key] for key in names]
 end
 
+# StdFace accepts t = real,imag, with either component optional. Commas
+# belong to the hopping syntax only, including directional and primed t.
+function hopping!(options, key)
+    raw = pop!(options, key, nothing)
+    isnothing(raw) && return 0.0 + 0.0im
+    parts = strip.(split(raw, ','))
+    (length(parts) <= 2 && !all(isempty, parts)) ||
+        throw(ArgumentError("Invalid $key = $raw"))
+    function component(s)
+        isempty(s) && return 0.0
+        value = tryparse(Float64, s)
+        (isnothing(value) || !isfinite(value)) && throw(ArgumentError("Invalid $key = $raw"))
+        return value
+    end
+    return complex(component(parts[1]), length(parts) == 2 ? component(parts[2]) : 0.0)
+end
+
 function model_parameters!(options, model, bonds)
     field = option!(options, "h", 0.0)
     transverse = complex(option!(options, "Gamma", 0.0), option!(options, "Gamma_y", 0.0)) / 2
@@ -53,7 +70,7 @@ function model_parameters!(options, model, bonds)
         return (; field, transverse, j, anisotropy=option!(options, "D", 0.0))
     end
     scalar!(options, key) = option!(options, key, 0.0)
-    t = bond_parameters!(scalar!, options, bonds, "t")
+    t = bond_parameters!(hopping!, options, bonds, "t")
     v = bond_parameters!(scalar!, options, bonds, "v")
     u, mu = option!(options, "U", 0.0), option!(options, "mu", 0.0)
     j = model == :kondo ? spin_coupling!(options, "j") : nothing

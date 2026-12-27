@@ -1,0 +1,11 @@
+model = Hubbard
+lattice = chain
+L = 6
+nelec = 6
+t = 1, 0.25
+t' = ,-0.5
+phase0 = 90
+U = 4
+ComplexType = 1
+NVMCSample = 100
+NSROptItrStep = 3

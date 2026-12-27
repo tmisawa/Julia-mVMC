@@ -72,16 +72,17 @@ function lattice_settings!(options)
     mapping = cell_map(box, subbox)
     phase0 = take("phase0", 0.0)
     phases = chain ? (0.0, phase0, 0.0) : (phase0, take("phase1", 0.0), 0.0)
-    all(x -> x in (0, 180), phases) ||
-        throw(ArgumentError("Boundary phases must be 0 or 180 degrees"))
-    anti = phases .== 180
+    twists = map(angle -> complex(cosd(angle), sind(angle)), phases)
+    # The phase on a hopping can be complex. Orbital and translation
+    # signs recognise only an antiperiodic boundary, as in StdFace.
+    anti = map(z -> abs(z + 1) < 1e-6, twists)
     a = take("a", 1.0)
     w, l = take("Wlength", a), take("Llength", a)
     triangular = kind in (:triangular, :honeycomb, :kagome)
     lx, ly = triangular ? (l / 2, l / 2 * sqrt(3.0)) : (0.0, l)
     vectors = ((take("Wx", w), take("Wy", 0.0), 0.0),
                (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
-    return (; mapping..., basis, phases, anti, vectors, bonds=lattice_bonds(kind))
+    return (; mapping..., basis, phases, twists, anti, vectors, bonds=lattice_bonds(kind))
 end
 
 function write_geometry(io, p)

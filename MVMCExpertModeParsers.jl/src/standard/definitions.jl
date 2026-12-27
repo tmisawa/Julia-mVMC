@@ -73,9 +73,9 @@ function lattice_terms(p)
             # StdFace_trans skips zero hoppings before merging. Coulomb
             # terms, even when zero, establish the ordering of later bonds.
             abs(c.t[d]) < 1e-12 && continue
-            value = boundary_sign(p.grid, position) * c.t[d]
+            value = hopping_phase(p.grid, position) * c.t[d]
             for spin in 0:1
-                push!(hops, (j, spin, i, spin) => value, (i, spin, j, spin) => value)
+                push!(hops, (j, spin, i, spin) => value, (i, spin, j, spin) => conj(value))
             end
         end
     end

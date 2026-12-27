@@ -65,10 +65,16 @@ Julia での入力生成だけを行う場合は `tool/vmcdry.jl stan.in` また
 Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "chain"`
 に対応する。長さ `L` は 2 以上、`Lsub` は `L` の約数（省略時は `L`）。
 `nelec` または `ncond` で偶数の電子数を指定する。`2Sz` の既定値は 0。
-実数の `t`、`V` は第 3 近接まで（`t'`、`t''`、`V'`、`V''`）、`U`、`mu`、
-`phase0`（0 または 180 度）、`ComplexType`（0 または 1）を使用できる。
+ホッピング `t` と密度相互作用 `V` は第 3 近接まで（`t'`、`t''`、`V'`、`V''`）、`U`、`mu`、
+`phase0`（度単位）、`ComplexType`（0 または 1）を使用できる。
 `NMPTrans` の絶対値は 1 以上 `Lsub` 以下。反周期境界の符号を使う場合は負にする。
 `OutputMode` は `correlation`（既定）または `none`。未対応の指定はエラーになる。
+
+[複素ホッピングの例](../test/integration/reference/mvmc150/standard/hopping.in)は
+`t = 1, 0.25`、`t' = ,-0.5`、`phase0 = 90` である。コンマの前が実部、後ろが
+虚部であり、省略した成分は 0 になる。境界を正方向にまたぐとホッピングに
+位相因子が掛かり、逆向きの項はその複素共役になる。虚部が残る場合は
+`ComplexType = 1` を指定する。軌道と並進の符号が変わるのは反周期境界だけである。
 
 [スピン 1/2 鎖](../test/integration/reference/mvmc150/standard/spin.in)は
 `model = "Spin"` と `2Sz` を指定し、`nelec` は省略する。`J`、`J'`、`J''`

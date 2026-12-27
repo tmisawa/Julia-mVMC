@@ -21,10 +21,17 @@ to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`
 This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 
 The native generator supports Hubbard chains with even `nelec` (or `ncond`),
-`Lsub` dividing `L`, real hopping and density interactions through
-third neighbors, `U`, `mu`, `phase0` of 0 or 180 degrees and `ComplexType`
+`Lsub` dividing `L`, hopping and density interactions through third neighbors,
+`U`, `mu`, a boundary angle `phase0` in degrees and `ComplexType`
 of 0 or 1. Use negative `NMPTrans` for antiperiodic signs. `OutputMode` defaults
 to `correlation` and can be set to `none`.
+
+For complex hopping, specify the real and imaginary parts separated by
+a comma. For example, `t = 1, 0.25` sets the forward hopping to
+`1 + 0.25im` and the reverse hopping to its conjugate. A hop across a
+boundary gains the phase for that direction on each crossing. Only an
+antiperiodic boundary affects the signs in the orbital and translation
+tables. Set `ComplexType = 1` if the Hamiltonian has imaginary coefficients.
 
 For a spin-1/2 chain set `model = "Spin"`, specify `2Sz` and omit
 `nelec`. Use `J`, `J'` and `J''` for exchange through third neighbors.
@@ -35,8 +42,8 @@ and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
 
 For a square (`square`, `tetragonal`) or triangular (`triangular`) lattice,
 use `W` and `L` to set the dimensions. The site index is `w + W*l` with zero-based coordinates.
-Use `phase0` for the W boundary and `phase1` for L. Each accepts 0 or 180
-degrees. The same three models are available. Kondo uses `W*L` local spins,
+Use `phase0` for the W boundary and `phase1` for L. Both are in degrees.
+The same three models are available. Kondo uses `W*L` local spins,
 followed by the itinerant sites.
 
 The variational cell defaults to the whole lattice. If you specify either

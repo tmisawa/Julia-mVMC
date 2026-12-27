@@ -282,7 +282,7 @@ end
         @test data.orbital_idx_matrix[[1, 9], [1, 9]] == [0 2; 1 3]
         @test length(data.transfer_terms) == 32  # The two vertical paths cancel.
 
-        for extra in ("t=1", "V1=1", "Wsub=2", "Wsub=0", "phase1=60", "J=1")
+        for extra in ("t=1", "V1=1", "Wsub=2", "Wsub=0", "phase1=NaN", "J=1")
             write(input, base, extra)
             @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
         end
@@ -457,6 +457,58 @@ end
                         "a0W=2\na0L=1\na1W=4\na1L=2", "W=2\nL=3\na0Wsub=0",
                         "a0W=2\na0L=1\na1W=2\na1L=3\nLsub=2", "a0W=2147483647\na1L=2")
             write(input, valid, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end
+
+@testset "Standard complex hopping and boundary twists" begin
+    chain = standard_reference("hopping"; mode=:cmp)
+    hop(t, i, j) = only(x.value for x in t.transfer_terms if
+                         (x.site1, x.spin1, x.site2, x.spin2) == (i, 0, j, 0))
+    @test hop(chain, 1, 0) == 1 + 0.25im
+    @test hop(chain, 0, 1) == 1 - 0.25im
+    @test hop(chain, 2, 0) == -0.5im
+    @test hop(chain, 0, 5) == -0.25 + im
+    @test hop(chain, 5, 0) == -0.25 - im
+    @test all(==(1), chain.orbital_sgn)
+    @test all(row -> all(==(1), row), chain.qp_trans_sgn)
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        out = mktempdir(dir)
+        base = """
+            model=Hubbard
+            lattice=square
+            W=3
+            L=4
+            nelec=8
+            t0=0.25,
+            t1=0.5,0.125
+            phase0=-180
+            phase1=-90
+            NMPTrans=-4
+            """
+        write(input, base, "ComplexType=1")
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test hop(data, 0, 2) == -0.25
+        @test hop(data, 0, 9) == 0.125 - 0.5im
+        @test hop(data, 9, 0) == conj(hop(data, 0, 9))
+        @test data.qp_trans_sgn[2] == repeat([1, 1, -1], 4)
+        @test data.qp_trans_sgn[4] == ones(Int, 12)
+        write(input, base, "ComplexType=0")
+        @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+
+        # A third-neighbor hop on two sites can cross the boundary twice.
+        short = "model=HubbardGC\nlattice=chain\nL=2\nnelec=2\nphase0=90\n"
+        write(input, short, "t''=0.25,0.125")
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test hop(data, 1, 0) == im * (0.25 + 0.125im) - (0.25 - 0.125im)
+        for bad in ("1,2,3", ",", "1,NaN", "Inf,1", "1,2i", "1 2")
+            write(input, short, "t=$bad")
             @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
         end
     end

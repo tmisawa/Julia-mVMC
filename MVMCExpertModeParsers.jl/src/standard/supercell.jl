@@ -34,9 +34,16 @@ function fold_cell(box, point)
     return div.(r[1] .* a .+ r[2] .* b .+ r[3] .* c, box.count)
 end
 
+function boundary_wraps(grid, position)
+    return fld.(fractional(grid.box, position), grid.box.count)
+end
+
 function boundary_sign(grid, position)
-    wraps = fld.(fractional(grid.box, position), grid.box.count)
-    return isodd(sum(wraps .* grid.anti)) ? -1 : 1
+    return isodd(sum(boundary_wraps(grid, position) .* grid.anti)) ? -1 : 1
+end
+
+function hopping_phase(grid, position)
+    return prod(grid.twists .^ boundary_wraps(grid, position))
 end
 
 grid_coordinates(grid, i) = grid.cells[i+1]
