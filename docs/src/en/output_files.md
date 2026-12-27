@@ -226,6 +226,15 @@ checks add full evaluations and stop on a mismatch.
 | `MVMC_BF_FSZ_MATRIX_FREE_ARGUMENT_CHECK` | Check candidate column dimensions and enable the full matrix-free comparison. |
 | `MVMC_BF_FSZ_PF_UPDATE_EXPLICIT_STATE_CHECK` | Recompute using an explicit snapshot while the stored Pfaffian and inverse are poisoned with NaN. |
 | `MVMC_BF_FSZ_INV_UPDATE_EXPLICIT_STATE_CHECK` | Replay the accepted inverse update with a separate input and compare the result. |
+| `MVMC_BF_FSZ_MULTI_MOVE_ROW_CHECK` | Check both orders of a two-particle move against the full occupied Slater block, including affected neighbors. |
+| `MVMC_BF_FSZ_C2_STATE_CHECK` | Verify that a two-body probe preserves the accepted labels, occupations, Pfaffians and inverses. |
+| `MVMC_BF_FSZ_C2_BUFFER_CHECK` | Check with a sentinel that column updates leave the full Slater workspace untouched. |
+| `MVMC_BF_FSZ_C2_FORCE_SECTOR_ZERO` | Force a sector zero for two disjoint hops, including N-body products that reduce to two hops. |
+
+**Use `MVMC_BF_FSZ_C2_FORCE_SECTOR_ZERO` only for testing.** It changes the
+Hamiltonian and Green measurements for genuine two-particle moves. A
+product that reduces to a single hop or to density factors keeps its
+ordinary value.
 
 The argument checks use the number of changed columns in the current
 trial to test the lower bound on workspace size. The C 1.5.0 Pfaffian

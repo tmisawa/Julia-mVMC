@@ -210,24 +210,7 @@ function bf_try_pf!(u, cache, parity, old_pf=u.pf, inverse=u.inverse)
     return psi
 end
 
-function bf_low_rank!(u, cache, current, proposed, L, force_pf)
-    u.path = :direct
-    n = length(u.labels)
-    if u.kfull == 1 || count_ones(proposed) != n || gc_projected_zero(cache, proposed, n)
-        return nothing
-    end
-    if !bf_anchor!(u, cache, current, L)
-        u.path = :fallback
-        return nothing
-    end
-    cfg = gc_config!(cache, proposed)
-    parity = bf_trial_order!(u, cache.backflow, cfg, L)
-    k = length(u.affected)
-    0 < k < min(n, u.kfull) || return nothing
-    if u.pair === nothing && u.check !== nothing
-        opts = u.check.options
-        (opts.pf_arguments || opts.column_arguments) && bf_check_pf_arguments!(u.check, u)
-    end
+function bf_staged_pf!(u, cache, parity, L)
     bf_trial_columns!(u, cache, L)
     timer = cache.backflow.timer
     ctimer_start!(timer, 61)
@@ -239,6 +222,36 @@ function bf_low_rank!(u, cache, current, proposed, L, force_pf)
         bf_try_pf!(u, cache, parity)
     end
     ctimer_stop!(timer, 61)
+    return psi
+end
+
+function bf_low_rank!(u, cache, current, proposed, L, force_pf, two_move=false)
+    u.path = :direct
+    n = length(u.labels)
+    multi = two_move && u.check.options.multi_move && !u.check.probed_multi
+    if (u.kfull == 1 && !multi) || count_ones(proposed) != n || gc_projected_zero(cache, proposed, n)
+        return nothing
+    end
+    if !bf_anchor!(u, cache, current, L)
+        u.path = :fallback
+        return nothing
+    end
+    cfg = gc_config!(cache, proposed)
+    parity = bf_trial_order!(u, cache.backflow, cfg, L)
+    multi && bf_check_multi_move!(u.check, u, current, proposed, L)
+    k = length(u.affected)
+    0 < k < min(n, u.kfull) || return nothing
+    if u.pair === nothing && u.check !== nothing
+        opts = u.check.options
+        (opts.pf_arguments || opts.column_arguments) && bf_check_pf_arguments!(u.check, u)
+    end
+    psi = if two_move && u.check.options.c2_buffer
+        bf_check_column_buffer!(u.check, cache) do
+            bf_staged_pf!(u, cache, parity, L)
+        end
+    else
+        bf_staged_pf!(u, cache, parity, L)
+    end
     if !cache.anti && u.check !== nothing
         bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf)
     end
@@ -256,7 +269,11 @@ end
 function bf_trial!(u, cache, current, proposed; sampling=false)
     L = cache.data.modpara.nsite
     force_pf = sampling ? u.force_sample_pf : u.force_pf
-    value = bf_low_rank!(u, cache, current, proposed, L, force_pf)
+    two_move = !sampling && !cache.anti && u.check !== nothing &&
+               count_ones(xor(current, proposed)) == 4
+    state_check = two_move && u.check.options.c2_state
+    state_check && bf_check_snapshot!(u.check, u, cache, current, false)
+    value = bf_low_rank!(u, cache, current, proposed, L, force_pf, two_move)
     profile = cache.backflow.timer.profile
     if bf_profile_enabled(profile) && !cache.anti
         stats = profile.sampling ? profile.sample : profile.green
@@ -264,7 +281,9 @@ function bf_trial!(u, cache, current, proposed; sampling=false)
         id = u.path === :optimized ? 1 : u.path === :direct ? 2 : 3
         profile.paths[profile.sampling ? id : id+3] += 1
     end
-    return value === nothing ? gc_amplitude!(cache, proposed) : value
+    result = value === nothing ? gc_amplitude!(cache, proposed) : value
+    state_check && bf_check_reject!(u.check, u, current)
+    return result
 end
 
 # Woodbury in the old label order. Verify the new columns before storing

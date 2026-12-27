@@ -535,6 +535,12 @@ function gc_green(cache, mask, amplitude, ops, kind=:none, index=-1)
     next, sign=fock_apply(mask, ops)
     next == mask && return complex(sign)
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+    # The FSZ two-body kernel also receives N-body products that reduce
+    # to two moves. A contraction leaving only one hop uses the C1 kernel.
+    if updates !== nothing && !cache.anti && updates.check !== nothing &&
+       updates.check.options.c2_zero && count_ones(xor(mask, next)) == 4
+        return zero(ComplexF64)
+    end
     check = kind === :none || cache.backflow === nothing ? nothing : cache.backflow.green_check
     if check !== nothing
         # Contractions of a two-body term can leave a single hop.

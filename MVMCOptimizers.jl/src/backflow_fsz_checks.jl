@@ -116,3 +116,61 @@ function bf_explicit_inverse!(u, q, profile=nothing)
         error("BackFlow FSZ explicit inverse state mismatch at qp=$(q-1)")
     return ok
 end
+
+# Optimized two-body probes have a column buffer and must leave the full
+# Slater workspace alone. Use a NaN sentinel so that an accidental rebuild
+# of an identical matrix is caught as well.
+function bf_check_column_buffer!(f, check, cache)
+    old = check.old_slater
+    slater = view(cache.slater, eachindex(old))
+    copyto!(old, slater)
+    poison = complex(NaN, NaN)
+    fill!(slater, poison)
+    try
+        result = f()
+        all(isequal(poison), slater) ||
+            error("BackFlow FSZ two-body update overwrote the full Slater workspace")
+        return result
+    finally
+        copyto!(slater, old)
+    end
+end
+
+function bf_multi_coverage(affected, moved, n)
+    return length(moved) == 2 && moved[1] != moved[2] &&
+        all(r -> 1 <= r <= n, affected) && issorted(affected) && allunique(affected) &&
+        all(r -> r in affected, moved)
+end
+
+# Check both insertion orders against the full occupied block. A trial
+# can select every row, even when the ordinary low-rank buffers are small.
+function bf_check_multi_move!(check, u, current, proposed, L)
+    n, nq = length(u.labels), length(u.pf)
+    moved = findall(r -> u.trial[r] != u.labels[r], eachindex(u.labels))
+    bf_multi_coverage(u.affected, moved, n) || error("BackFlow FSZ incomplete multi-move coverage")
+    cfg = gc_config!(check, proposed)
+    bf_slater!(check, cfg, n, L)
+    k = length(u.affected)
+    scratch = (; backflow=BackflowBasis(check.data), config=cfg, anti=false)
+    for order in (u.affected, reverse(u.affected))
+        columns = zeros(ComplexF64, n, k, nq)
+        probe = (; trial=u.trial, pf=u.pf, positions=zeros(Int, 2L), affected=order, columns)
+        bf_trial_columns!(probe, scratch, L)
+        for q in 1:nq, (j, r) in enumerate(order), i in 1:n
+            full = gc_slater(check, q, u.trial[r], u.trial[i])
+            columns[i,j,q] == full || error("BackFlow FSZ multi-move column mismatch")
+        end
+    end
+    # Rebuild the base as well to catch omitted neighbors, independently
+    # of the endpoint selector used to produce the candidate list.
+    before = copy(check.slater)
+    bf_slater!(check, gc_config!(check, current), n, L)
+    stationary = setdiff(1:n, u.affected)
+    for q in 1:nq, r in stationary, i in stationary
+        a, b = u.trial[r], u.trial[i]
+        gc_slater(check, q, a, b) == before[((q-1)*2L+a)*2L+b+1] ||
+            error("BackFlow FSZ multi-move omitted a changed pair")
+    end
+    check.probed_multi = true
+    return nothing
+end

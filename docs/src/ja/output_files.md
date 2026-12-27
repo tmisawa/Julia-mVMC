@@ -214,6 +214,14 @@ Julia API では `MVMC_C_TIMER=1` も指定してください。ランク 0 の�
 | `MVMC_BF_FSZ_MATRIX_FREE_ARGUMENT_CHECK` | 候補列の寸法を検査し、行列全体との比較も有効化 |
 | `MVMC_BF_FSZ_PF_UPDATE_EXPLICIT_STATE_CHECK` | 保存した Pfaffian と逆行列に NaN を入れ、明示的に渡したコピーから再計算 |
 | `MVMC_BF_FSZ_INV_UPDATE_EXPLICIT_STATE_CHECK` | 別の入力配列で採択時の逆行列更新を再実行し、結果を比較 |
+| `MVMC_BF_FSZ_MULTI_MOVE_ROW_CHECK` | 2 粒子の移動を両順序で適用し、影響を受ける近傍を含めて占有 Slater 行列全体と比較 |
+| `MVMC_BF_FSZ_C2_STATE_CHECK` | 2 体演算の前後で採択済みのラベル、占有数、Pfaffian、逆行列が不変か検査 |
+| `MVMC_BF_FSZ_C2_BUFFER_CHECK` | 列更新時に Slater 行列全体の作業領域に書き込まないことを検査 |
+| `MVMC_BF_FSZ_C2_FORCE_SECTOR_ZERO` | 異なる 4 軌道間の 2 ホップを強制的にセクター外と扱う。2 ホップに縮約された多体演算も対象 |
+
+**`MVMC_BF_FSZ_C2_FORCE_SECTOR_ZERO` はテスト専用です。**
+2 粒子が移動するハミルトニアン項とグリーン関数の値が変わります。
+1 ホップまたは数演算子に縮約できる積の値は変わりません。
 
 引数検査では、その提案で変更する列数から必要な作業領域の下限を求めます。
 C 1.5.0 の Pfaffian の自己検査では最大確保量から 1 要素を引くため、

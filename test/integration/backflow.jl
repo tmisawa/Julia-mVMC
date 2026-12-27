@@ -12,6 +12,7 @@ include("backflow_canonical_green.jl")
 include("backflow_fsz_recovery.jl")
 include("backflow_fsz_checks.jl")
 include("backflow_inverse_profile.jl")
+include("backflow_two_body_checks.jl")
 include("lanczos_rejections.jl")
 
 @testset "BackFlow affected rows across configuration changes" begin
