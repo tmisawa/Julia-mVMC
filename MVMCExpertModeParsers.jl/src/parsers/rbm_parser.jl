@@ -111,11 +111,7 @@ function _parse_opt_flags(opt_entries::Vector{Tuple{Int, Vector{String}}})::Dict
         if length(tokens) < 2
             continue
         end
-        idx = safe_parse_int(tokens[1], -1)
-        opt_flag = safe_parse_int(tokens[2], -1)
-        if idx >= 0 && opt_flag >= 0
-            opt_flags[idx] = opt_flag
-        end
+        opt_flags[length(opt_flags)] = safe_parse_int(tokens[2], 0)
     end
     return opt_flags
 end
@@ -399,4 +395,75 @@ end
 
 function parse_general_rbm_phys_hidden_def(filepath::String)::ParseResult{Vector{GeneralRBMPhysHiddenTerm}}
     return _read_and_parse_rbm(filepath, parse_general_rbm_phys_hidden_content_extended, GeneralRBMPhysHiddenTerm)
+end
+
+
+# Same section order as RETAINED_RBM_FAMILIES and the C restart vector.
+const _rbm_sections = (
+    ("ChargeRBM_PhysLayer", parse_charge_rbm_phys_layer_content_extended),
+    ("SpinRBM_PhysLayer", parse_spin_rbm_phys_layer_content_extended),
+    ("GeneralRBM_PhysLayer", parse_general_rbm_phys_layer_content_extended),
+    ("ChargeRBM_HiddenLayer", parse_charge_rbm_hidden_layer_content_extended),
+    ("SpinRBM_HiddenLayer", parse_spin_rbm_hidden_layer_content_extended),
+    ("GeneralRBM_HiddenLayer", parse_general_rbm_hidden_layer_content_extended),
+    ("ChargeRBM_PhysHidden", parse_charge_rbm_phys_hidden_content_extended),
+    ("SpinRBM_PhysHidden", parse_spin_rbm_phys_hidden_content_extended),
+    ("GeneralRBM_PhysHidden", parse_general_rbm_phys_hidden_content_extended),
+)
+const _rbm_keys = map(first, _rbm_sections)
+
+function rbm_mapping_dims(p, section)
+    family = mod1(section, 3)
+    hidden = (p.nneuron_charge, p.nneuron_spin, p.nneuron_general)[family]
+    physical = family == 3 ? (p.nsite, 2) : (p.nsite,)
+    section <= 3 && return physical
+    section <= 6 && return (hidden,)
+    return (physical..., hidden)
+end
+
+# GetInfoRBM_Layer and GetInfoRBM_PhysHidden use fixed mapping dimensions.
+# Count the entries before interpreting any two-column records as flags.
+function read_rbm_indices(::Type{T}, content, kind, dims::NTuple{N,Int}) where {T<:RBMTerm,N}
+    lines = split(content, '\n')
+    count = index_parameter_count(lines, kind)
+    complex = _index_complex_flag(lines)
+    values = index_integers(@view lines[6:end])
+    all(>(0), dims) || error("$kind needs positive layer sizes")
+    nrows = foldl(Base.checked_mul, dims)
+    width = N + 1
+    nrows <= length(values) ÷ width && length(values) == width * nrows + 2 * count ||
+        error("$kind expects $nrows mappings and $count optimization flags")
+    seen = falses(dims)
+    terms = Vector{T}(undef, nrows)
+    for row in 1:nrows
+        start = (row - 1) * width
+        indices = ntuple(k -> Int(values[start+k]), Val(N))
+        idx = Int(values[start+width])
+        coord = CartesianIndex(indices .+ 1)
+        checkbounds(Bool, seen, coord) && 0 <= idx < count ||
+            error("$kind index out of range at mapping $row")
+        seen[coord] && error("$kind duplicate mapping for $indices")
+        seen[coord] = true
+        terms[row] = T(indices..., zero(ComplexF64), complex, idx)
+    end
+    flags = positional_opt_flags(@view(values[width*nrows+1:end]), count)
+    return RBMParseResult{T}(true, terms, count, flags, complex, "", length(lines))
+end
+
+function read_rbm_block!(data, section, path)
+    kind, parse_fragment = _rbm_sections[section]
+    name = RETAINED_RBM_FAMILIES[section]
+    content = read_def_file(path)
+    result = if data.modpara.nsite > 0
+        dims = rbm_mapping_dims(data.modpara, section)
+        read_rbm_indices(eltype(getfield(data, name)), content, kind, dims)
+    else
+        # Isolated definition files can be inspected without a ModPara file.
+        parse_fragment(content)
+    end
+    result.success || error("Error parsing $kind: $(result.error_message)")
+    _rbm_section_nparam(result.terms) <= result.n_rbm_idx || error("$kind index exceeds header count")
+    setfield!(data, name, result.terms)
+    data.rbm_declared_widths = Base.setindex(rbm_section_sizes(data), result.n_rbm_idx, section)
+    return result
 end

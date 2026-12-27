@@ -185,6 +185,17 @@ U = 4
 
 ## Core files
 
+In Expert `modpara.def`, legacy integer fields such as `Nsite`,
+`NSROptItrStep` and `RndSeed` accept a floating-point number and truncate
+toward zero. For instance, `Nsite 6.75` selects six sites. Use plain
+integers to avoid losing a fractional part. Julia rejects nonfinite
+numbers and values outside the signed 32-bit range after truncation.
+
+`NVMCInterval` and `NVMCSample` require positive, integral values.
+`NLanczosStep`, `NLanczosEstimatorMode` and `NLanczosSupportMode` also
+require integral values. `NMPTrans` requires a decimal integer with no
+extra fields.
+
 | File / keyword | Purpose | Status |
 |----------------|---------|--------|
 | `namelist.def` | Lists all other input files | Supported |
@@ -248,6 +259,13 @@ Every definition referenced in `namelist.def` must exist. Remove unused
 RBM definitions when using general orbitals or update paths 4–6. A listed
 RBM definition activates these restrictions even with no mapping rows.
 
+RBM mapping sizes follow `Nsite` and the hidden counts `NneuronCharge`,
+`NneuronSpin` and `NneuronGeneral`. Charge and spin layers use one visible
+unit per site. The general layer uses one per site and spin. List each
+visible unit in `PhysLayer`, each hidden unit in `HiddenLayer` and every
+visible–hidden pair in `PhysHidden`. Then give one `index flag` pair per
+declared parameter in file order. Whitespace can separate or split records.
+
 In `Gutzwiller`, `Jastrow`, `SpinJastrow`, `DH2` and `DH4`, follow the
 mapping table with `index flag` pairs. The flags apply in file order.
 Use 0 to fix a parameter and 1 to optimize it. Whitespace and line breaks
@@ -289,6 +307,20 @@ parameter, the overlay wins.
 
 Supported overlays include `InGutzwiller.def`, `InJastrow.def`, `InDH2.def`,
 `InDH4.def`, `InOrbital*.def`, `InOptTrans.def`, and RBM layer overlays.
+
+The body contains `index real imaginary` triples. Unlike the optimization
+flags, each triple updates the indicated zero-based index. A triple can
+span lines, and multiple triples can share a line. When several files
+update the same orbital, the last applicable keyword in this sequence wins
+regardless of namelist order.
+
+1. `InOrbital`
+2. `InOrbitalAntiParallel`
+3. `InOrbitalParallel`
+4. `InOrbitalGeneral`
+
+The parallel file covers both spins. The general file covers the entire
+orbital vector, including any antiparallel and parallel blocks.
 
 ## SpinJastrow and Twist
 

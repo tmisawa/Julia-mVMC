@@ -103,9 +103,7 @@ function parse_modpara_content(content::String; antiparallel::Bool=true)::ParseR
                 exact_spin_record(line) || error("expected one decimal integer")
             else
                 # The legacy conversion truncates finite values toward zero.
-                number = parse(Float64, value)
-                typemin(Cint) <= number <= typemax(Cint) || error("outside C int range")
-                value = string(trunc(Cint, number))
+                value = string(modpara_integer(value))
             end
             parse_modpara_parameter!(params, key, value, context)
         catch e
@@ -169,6 +167,28 @@ end
 exact_spin_record(line) =
     ncodeunits(line) <= 254 && occursin(r"^\s*\S+\s+[+-]?[0-9]+\s*$", line)
 
+# GetInfoFromModPara reads a numeric prefix with strtod. Many legacy
+# keywords then cast to int, even when the token has a fractional part.
+# Require some digits and a finite value, and let trunc detect Cint overflow.
+function modpara_number(value)
+    x = tryparse(Float64, value)
+    if x === nothing
+        # The C reader also accepts prefixes (including hexadecimal
+        # ones) and floating-point underflow. Keep the original buffer
+        # alive until we have checked that the conversion consumed input.
+        token = String(value)
+        stop = Ref{Ptr{UInt8}}()
+        GC.@preserve token begin
+            x = ccall(:strtod, Cdouble, (Cstring, Ref{Ptr{UInt8}}), token, stop)
+            stop[] == pointer(token) && error("expected a number")
+        end
+    end
+    isfinite(x) || error("expected a finite number")
+    return x
+end
+
+modpara_integer(value) = trunc(Cint, modpara_number(value))
+
 """
     parse_modpara_parameter!(params::ModParaParameters, name::AbstractString, value::AbstractString, context::ParsingContext)
 
@@ -186,46 +206,46 @@ function parse_modpara_parameter!(
     if key == "outputdir"
         params.output_dir = value
     elseif key == "nlanczosstep"
-        params.lanczos_step = parse(Int, value)
+        params.lanczos_step = Int(modpara_number(value))
         params.lanczos_step in (1, 2) || error("NLanczosStep must be 1 or 2")
     elseif key == "nlanczossupportmode"
-        params.lanczos_support_mode = parse(Int, value)
+        params.lanczos_support_mode = Int(modpara_number(value))
         params.lanczos_support_mode in (0, 1) || error("NLanczosSupportMode must be 0 or 1")
     elseif key == "dlanczosguideeps"
-        eps = parse(Float64, value)
-        isfinite(eps) && eps >= 0 || error("DLanczosGuideEps must be finite and nonnegative")
+        eps = modpara_number(value)
+        eps >= 0 || error("DLanczosGuideEps must be finite and nonnegative")
         params.lanczos_guide_eps = eps
     elseif key == "ngrandcanonical"
-        params.grand_canonical = Bool(parse(Int,value))
+        params.grand_canonical = Bool(modpara_integer(value))
     elseif key == "ngcinitnelec"
-        params.gc_init_nelec = parse(Int,value)
+        params.gc_init_nelec = modpara_integer(value)
     elseif key == "nlanczosestimatormode"
-        params.stabilized_lanczos = Bool(parse(Int, value))
+        params.stabilized_lanczos = Bool(modpara_number(value))
     elseif key == "nsite"
-        params.nsite = parse(Cint, value)
+        params.nsite = modpara_integer(value)
     elseif key in ("ne", "nelectron", "nelec")
-        params.nelec = parse(Cint, value)
+        params.nelec = modpara_integer(value)
     elseif key in ("nlocspin", "nlocalspin")
         params.nlocspin = parse(Cint, value)
     elseif key == "ncond"
-        params.ncond = parse(Cint, value)
+        params.ncond = modpara_integer(value)
 
         # Calculation modes
         # Support both "NVMCCalMode" and "VMCCalMode" (C implementation uses "NVMCCalMode")
     elseif key in ("vmccalmode", "nvmccalmode")
-        params.vmc_calc_mode = safe_parse_int(value, DEFAULT_VMC_CALC_MODE)
+        params.vmc_calc_mode = modpara_integer(value)
     elseif key in ("lanczosmode", "nlanczosmode")
-        params.lanczos_mode = safe_parse_int(value, DEFAULT_LANCZOS_MODE)
+        params.lanczos_mode = modpara_integer(value)
 
         # VMC parameters
     elseif key == "nsroptitrstep"
-        params.nsr_opt_itr_step = safe_parse_int(value, DEFAULT_NSR_OPT_ITR_STEP)
+        params.nsr_opt_itr_step = modpara_integer(value)
     elseif key == "nsroptitrsmp"
-        params.nsr_opt_itr_smp = safe_parse_int(value, DEFAULT_NSR_OPT_ITR_SMP)
+        params.nsr_opt_itr_smp = modpara_integer(value)
     elseif key == "nsroptfixsmp"
         params.nsr_opt_fix_smp = safe_parse_int(value, 1)
     elseif key == "nvmcwarmup"
-        params.nvmc_warmup = safe_parse_int(value, DEFAULT_NVMC_WARMUP)
+        params.nvmc_warmup = modpara_integer(value)
     elseif key in ("nvmcinterval", "nvmcsample")
         number = parse(Float64, value)
         isinteger(number) && 1 <= number <= typemax(Cint) ||
@@ -238,21 +258,21 @@ function parse_modpara_parameter!(
 
         # SR parameters
     elseif key == "dsroptredcut"
-        params.dsr_opt_red_cut = safe_parse_float(value, DEFAULT_DSR_OPT_RED_CUT)
+        params.dsr_opt_red_cut = modpara_number(value)
     elseif key == "dsroptstadel"
-        params.dsr_opt_sta_del = safe_parse_float(value, DEFAULT_DSR_OPT_STA_DEL)
+        params.dsr_opt_sta_del = modpara_number(value)
     elseif key == "dsroptstepdt"
-        params.dsr_opt_step_dt = safe_parse_float(value, DEFAULT_DSR_OPT_STEP_DT)
+        params.dsr_opt_step_dt = modpara_number(value)
     elseif key == "dsroptcgtol"
-        params.dsr_opt_cg_tol = safe_parse_float(value, DEFAULT_DSR_OPT_CG_TOL)
+        params.dsr_opt_cg_tol = modpara_number(value)
     elseif key == "nsroptcgmaxiter"
-        params.nsr_opt_cg_max_iter = safe_parse_int(value, DEFAULT_NSR_OPT_CG_MAX_ITER)
+        params.nsr_opt_cg_max_iter = modpara_integer(value)
 
         # Random number generation
     elseif key == "rndseed"
-        params.rnd_seed = safe_parse_int(value, DEFAULT_RND_SEED)
+        params.rnd_seed = modpara_integer(value)
     elseif key == "nsplitsize"
-        params.nsplit_size = parse(Cint, value)
+        params.nsplit_size = modpara_integer(value)
         params.nsplit_size >= 1 || error("NSplitSize must be positive")
 
         # Quantum projection
@@ -269,9 +289,9 @@ function parse_modpara_parameter!(
 
         # Data output
     elseif key == "ndataidxstart"
-        params.n_data_idx_start = safe_parse_int(value, DEFAULT_N_DATA_IDX_START)
+        params.n_data_idx_start = modpara_integer(value)
     elseif key == "ndataqtysmp"
-        params.n_data_qty_smp = safe_parse_int(value, DEFAULT_N_DATA_QTY_SMP)
+        params.n_data_qty_smp = modpara_integer(value)
     elseif key == "cdatafilehead"
         params.c_data_file_head = value
     elseif key == "cparafilehead"
@@ -282,24 +302,24 @@ function parse_modpara_parameter!(
         params.n_file_flush_interval = safe_parse_int(value, DEFAULT_N_FILE_FLUSH_INTERVAL)
     elseif key == "nstore"
         # NStoreO: 0 = normal, !=0 = store O samples for BLAS calculation
-        params.nstore_o = safe_parse_int(value, 1)  # Default is 1 (from C SetDefaultValuesModPara)
+        params.nstore_o = modpara_integer(value)  # Default is 1 (from C SetDefaultValuesModPara)
     elseif key == "nsrcg"
-        params.nsrcg = parse(Cint, value)
+        params.nsrcg = modpara_integer(value)
         params.nsrcg in 0:2 || error("NSRCG must be 0, 1 or 2")
     elseif key == "usediagscale"
         # C CG option: DiagScale-preconditioned CG
-        params.use_diag_scale = safe_parse_int(value, 0)
+        params.use_diag_scale = modpara_integer(value)
     elseif key == "rescalesmat"
         # C CG option: Slater-block S-matrix rescaling before SR-CG
-        params.rescale_smat = safe_parse_int(value, 0)
+        params.rescale_smat = modpara_integer(value)
     elseif key == "nsrcgfallback"
         # C 1.4.0: retry a failed SR-CG solve with the other CG variant
-        params.nsrcg_fallback = safe_parse_int(value, 0)
+        params.nsrcg_fallback = modpara_integer(value)
     elseif key == "nsrcgabortonfail"
         # C 1.4.0: abort on a failed SR-CG solve (default 1)
-        params.nsrcg_abort_on_fail = safe_parse_int(value, 1)
+        params.nsrcg_abort_on_fail = modpara_integer(value)
     elseif key == "reweight"
-        params.reweight = safe_parse_int(value, 0)
+        params.reweight = modpara_integer(value)
 
     # Complex flag
     elseif key == "complextype"
@@ -307,17 +327,17 @@ function parse_modpara_parameter!(
 
         # RBM parameters
     elseif key == "nneuron"
-        params.nneuron = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron = modpara_integer(value)
     elseif key == "nneurongeneral"
-        params.nneuron_general = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron_general = modpara_integer(value)
     elseif key == "nneuroncharge"
-        params.nneuron_charge = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron_charge = modpara_integer(value)
     elseif key == "nneuronspin"
-        params.nneuron_spin = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron_spin = modpara_integer(value)
     elseif key == "nblocksize_rbmratio"
         # ReadDefFileNInt rounds positive sizes down to a multiple of eight
         # with a minimum of one block. The partition affects LogRBMRatio.
-        block_size = safe_parse_int(value, DEFAULT_NBLOCK_SIZE_RBM_RATIO)
+        block_size = modpara_integer(value)
         params.nblock_size_rbm_ratio = block_size > 0 ? max(8, 8 * (block_size ÷ 8)) : block_size
 
         # Lanczos parameters
@@ -330,7 +350,7 @@ function parse_modpara_parameter!(
 
         # Exchange update
     elseif key == "nexupdatepath"
-        params.nex_update_path = safe_parse_int(value, DEFAULT_NEX_UPDATE_PATH)
+        params.nex_update_path = modpara_integer(value)
 
     else
         push!(context.warnings, "Unknown parameter: $name")

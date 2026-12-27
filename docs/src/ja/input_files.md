@@ -172,6 +172,16 @@ U = 4
 
 ## Core files
 
+Expert モードの `modpara.def` で、`Nsite`、`NSROptItrStep`、`RndSeed`
+など従来の整数項目に浮動小数点数を指定すると、小数部分をゼロ方向に
+切り捨てます。例えば `Nsite 6.75` は 6 サイトを指定します。意図しない
+切り捨てを避けるため、整数での指定を推奨します。Julia 版は非有限値と、
+切り捨て後に符号付き 32 ビット整数の範囲を超える値を受け付けません。
+
+`NVMCInterval` と `NVMCSample` には正の整数値が必要です。`NLanczosStep`、
+`NLanczosEstimatorMode`、`NLanczosSupportMode` も整数値を指定します。
+`NMPTrans` は十進整数で記述し、行末に別の項目を追加しないでください。
+
 | File / keyword | Purpose | Status |
 |----------------|---------|--------|
 | `namelist.def` | 他の入力 file の一覧 | Supported |
@@ -234,6 +244,13 @@ VMC の実行には、遍歴電子のみの系でも `ModPara` と `LocSpin` が
 使う場合は RBM の指定を外します。対応表が空でもファイルを指定すると
 RBM の制限が適用されます。
 
+RBM の対応表の大きさは `Nsite` と隠れユニット数 `NneuronCharge`、
+`NneuronSpin`、`NneuronGeneral` で決まります。可視ユニットは電荷型とスピン型で
+各サイトに 1 個、一般型では各サイトの各スピンに 1 個です。`PhysLayer` には全可視ユニット、
+`HiddenLayer` には全隠れユニット、`PhysHidden` には両者の全組み合わせを書きます。
+続けて、宣言したパラメーター数だけ `番号 フラグ` の組を書きます。
+フラグは記載順で割り当て、空白と改行を同じ区切りとして扱います。
+
 `Gutzwiller`、`Jastrow`、`SpinJastrow`、`DH2`、`DH4` では、対応表の後に
 `番号 フラグ` の組を書きます。フラグはファイル中の順に適用され、0 で固定、
 1 で最適化します。空白と改行は同じ区切りとして扱います。各クラスに対して
@@ -271,6 +288,18 @@ RBM の制限が適用されます。
 
 対応 overlay には `InGutzwiller.def`, `InJastrow.def`, `InDH2.def`,
 `InDH4.def`, `InOrbital*.def`, `InOptTrans.def`, RBM layer overlay が含まれます。
+
+本文には `番号 実部 虚部` の組を書き、0 始まりの番号で更新先を指定します。
+1 組を複数行に分けたり、複数組を 1 行に並べたりできます。同じ軌道を複数のファイルで
+指定すると、`namelist.def` の記載順によらず、次の順で後から適用した値が残ります。
+
+1. `InOrbital`
+2. `InOrbitalAntiParallel`
+3. `InOrbitalParallel`
+4. `InOrbitalGeneral`
+
+`InOrbitalParallel` は両スピンの平行軌道を、`InOrbitalGeneral` は反平行・平行の
+両ブロックを含む軌道全体を指定します。
 
 ## SpinJastrow と Twist
 
