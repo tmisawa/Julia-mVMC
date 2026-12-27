@@ -4,6 +4,18 @@ Validation Utilities for Expert Mode Parsing
 Parameter validation and consistency checking functions.
 """
 
+function local_spin_error(params)
+    params.nlocspin > 0 || return nothing
+    if params.nlocspin == 2 * params.nelec && params.nex_update_path != 2
+        return "NExUpdatePath must be 2 when 2*Ne = NLocalSpin (spin system)"
+    elseif params.nex_update_path == 0
+        return "NExUpdatePath=0 is incompatible with local spins"
+    elseif params.nlocspin > 2 * params.nelec
+        return "2*Ne must satisfy 2*Ne >= NLocalSpin"
+    end
+    return nothing
+end
+
 """
     validate_modpara_params(params::ModParaParameters) -> ValidationResult
 
@@ -49,16 +61,8 @@ function validate_modpara_params(params::ModParaParameters)::ValidationResult
         push!(errors, "2Sz must be even or -1")
     end
 
-    # Local spin consistency
-    if params.nlocspin > 0
-        if params.nlocspin == 2 * params.nelec && params.nex_update_path != 2
-            push!(errors, "NExUpdatePath must be 2 when 2*Ne = NLocalSpin (spin system)")
-        elseif params.nex_update_path == 0
-            push!(errors, "NExUpdatePath must be 1")
-        elseif params.nlocspin > 2 * params.nelec
-            push!(errors, "2*Ne must satisfy 2*Ne >= NLocalSpin")
-        end
-    end
+    spin_error = local_spin_error(params)
+    isnothing(spin_error) || push!(errors, spin_error)
 
     # VMC parameters
     if params.nvmc_sample <= 0

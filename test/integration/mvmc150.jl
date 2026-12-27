@@ -373,3 +373,29 @@ end
         @test_throws "GC spin projection requires anti-parallel pairing" MVMCExpertModeParsers.parse_expert_mode_files(list)
     end
 end
+
+@testset "LocSpin errors stop the calculation" begin
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "kondo_chain_real", "physcal_ref", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        path = joinpath(input, "locspn.def")
+        header = "===\nLocalized 4\n===\n===\n===\n"
+        rows = ["$i $(Int(i < 4))" for i in 0:7]
+        measure() = run_phys_cal_from_namelist(list; mode=:real, opt_para=nothing, output_dir=joinpath(dir, "julia"))
+        check_c = haskey(ENV, "MVMC_150_BIN")
+        write(path, header, join(reverse(rows), "\n"))
+        @test parse_expert_mode_files(list).modpara.nlocspin == 4
+        check_c && run_mvmc_150(list)
+        for (last_row, message) in (("7 1", "flag count"), ("8 0", "Site index"),
+                                    ("7 2", "flag must be 0 or 1"), ("6 0", "Duplicate"),
+                                    ("", "Missing"), ("not-an-index", "Malformed"))
+            write(path, header, join(rows[1:end-1], "\n"), "\n", last_row)
+            @test_throws message measure()
+            check_c && @test_throws ProcessFailedException run_mvmc_150(list)
+        end
+        write(list, replace(read(list, String), r"(?m)^\s*LocSpin\s+\S+\s*$" => ""))
+        @test_throws "Missing required LocSpin" measure()
+        check_c && @test_throws ProcessFailedException run_mvmc_150(list)
+    end
+end

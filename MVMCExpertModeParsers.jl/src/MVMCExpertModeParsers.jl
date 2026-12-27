@@ -87,7 +87,7 @@ const _namelist_keys = let
 end
 
 """
-    parse_expert_mode_files(namelist_path::String; opt_trans=nothing) -> ExpertModeData
+    parse_expert_mode_files(namelist_path::String; opt_trans=nothing, require_run_files=false) -> ExpertModeData
 
 Parse all Expert Mode files referenced by a `namelist.def` file. The
 base directory for relative `.def` paths is derived from
@@ -97,6 +97,8 @@ base directory for relative `.def` paths is derived from
 - `namelist_path`: Path to the `namelist.def` file (relative or absolute).
 - `opt_trans`: Require (`true`) or ignore (`false`) the OptTrans definition.
   By default, use it when present.
+- `require_run_files`: Require ModPara and LocSpin as in the VMC entry points.
+  The default also accepts definition fragments.
 
 # Returns
 - `ExpertModeData`: Complete Expert Mode data structure.
@@ -106,11 +108,20 @@ base directory for relative `.def` paths is derived from
 data = parse_expert_mode_files("inputs/namelist.def")
 ```
 """
-function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing,Bool}=nothing)::ExpertModeData
+function parse_expert_mode_files(
+    namelist_path::String; opt_trans::Union{Nothing,Bool}=nothing, require_run_files::Bool=false,
+)::ExpertModeData
     base_dir = dirname(abspath(namelist_path))
 
     data = ExpertModeData()
     file_list = parse_namelist_content(read_def_file(namelist_path))
+    # File fragments are useful for inspecting isolated definitions. A VMC
+    # calculation requires both files, even for a purely itinerant model.
+    if require_run_files
+        for key in ("ModPara", "LocSpin")
+            any(pair -> first(pair) == key, file_list) || error("Missing required $key definition")
+        end
+    end
     if opt_trans === true && !any(pair -> first(pair) == "OptTrans", file_list)
         error("OptTrans mode requires an OptTrans definition in the namelist")
     end
@@ -247,6 +258,10 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         end
         if !p.grand_canonical
             p.nelec > 0 || error("Ne must be positive when NGrandCanonical=0")
+            if !isempty(data.locspin_terms)
+                spin_error = local_spin_error(p)
+                isnothing(spin_error) || error(spin_error)
+            end
             0 <= 2p.nelec - p.nlocspin <= 2*(p.nsite - p.nlocspin) ||
                 error("Ncond must be between 0 and 2*(Nsite-NLocalSpin)")
         end
@@ -478,28 +493,11 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
         result.success || error(result.error_message)
         data.modpara = result.data
     elseif file_type == "LocSpin"
-        # Read NLocSpin from the first line of locspn.def (C code: ReadBuffInt)
-        # Format: first line after separator contains "NlocalSpin N"
-        content = read_def_file(file_path)
-        lines = split(content, '\n')
-        # Look for "NlocalSpin" or "NLocSpin" in the first few lines
-        for line in lines[1:min(5, length(lines))]
-            clean_line_str = clean_line(line)
-            if isempty(clean_line_str)
-                continue
-            end
-            tokens = split_def_line(clean_line_str)
-            if length(tokens) >= 2 && (tokens[1] == "NlocalSpin" || tokens[1] == "NLocSpin")
-                n_locspin = safe_parse_int(tokens[2], 0)
-                data.modpara.nlocspin = n_locspin
-                break
-            end
-        end
-
-        result = parse_locspin_def(file_path)
-        if result.success
-            data.locspin_terms = result.data
-        end
+        nsite = data.modpara.nsite == 0 ? nothing : data.modpara.nsite
+        result = parse_locspin_def(file_path; nsite)
+        result.success || error(result.error_message)
+        data.locspin_terms = result.data
+        data.modpara.nlocspin = sum(term.spin_value for term in result.data)
     elseif file_type == "Lattice"
         read_lattice!(data, file_path)
     elseif file_type == "Twist"

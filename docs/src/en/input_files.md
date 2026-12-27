@@ -197,6 +197,14 @@ U = 4
 | `lstrans.def` (`LsTrans`) and `lsinterall.def` (`LsInterAll`) | independent Lanczos operator | Supported for the stabilized first step |
 | `Lattice` + `Twist` | twist operator and boundary phases | Supported on CPU |
 
+A VMC run needs both `ModPara` and `LocSpin`, including for itinerant systems.
+Line two of `locspn.def` contains a label and the number of local spins.
+After five header lines, give every site from 0 through `Nsite - 1` once,
+in any order. The second field is 1 for a local spin and 0 for an itinerant
+site. The flags must sum to the header count. Blank lines and separate
+comment lines in this table are errors. Use `NExUpdatePath=2` when all
+electrons are localized. Path 0 requires all flags to be zero.
+
 After the five-line header, `NBodyG`, `NBodyInterAll`, `AnomalousTerm` and
 `AnomalousG` skip blank lines and lines whose first non-space character is
 `#`. Keep comments on their own lines. Even a zero-count `AnomalousTerm`
