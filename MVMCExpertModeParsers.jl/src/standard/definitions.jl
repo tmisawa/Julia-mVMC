@@ -37,27 +37,38 @@ function lattice_terms(p)
             push!(hops, (i,1,i,0) => c.transverse, (i,0,i,1) => conj(c.transverse))
         end
     end
-    for cell in 0:p.n-1
+    basis = p.grid.basis
+    for cell in 0:p.ncells-1
         origin = grid_coordinates(p.grid.dims, cell)
+        offset = cell * basis
         if p.model == :spin
-            add_field(cell, 0.0)
-            # The single-ion term comes first, even if D = 0. A bond
-            # wrapping onto the same site then merges into this entry.
-            add_spin(cell, cell, spin_tensor(0.0, 0.0, c.anisotropy))
-            for (d, (_, shift)) in enumerate(p.grid.bonds)
-                add_spin(cell, grid_index(p.grid.dims, origin .+ shift), c.j[d])
+            for site in offset:offset+basis-1
+                add_field(site, 0.0)
+                # Include a zero D term so bonds wrapping onto the same
+                # site merge into it in the same order as StdFace.
+                add_spin(site, site, spin_tensor(0.0, 0.0, c.anisotropy))
             end
-            continue
+        else
+            for site in offset:offset+basis-1
+                add_field(site + p.nlocal, c.mu)
+            end
+            if p.model == :kondo
+                for site in offset:offset+basis-1
+                    add_spin(site + p.nlocal, site, c.j)
+                    add_field(site, 0.0)
+                end
+            end
         end
-        i = cell + p.nlocal
-        add_field(i, c.mu)
-        if p.model == :kondo
-            add_spin(i, cell, c.j)
-            add_field(cell, 0.0)
-        end
-        for (d, (_, shift)) in enumerate(p.grid.bonds)
-            position = origin .+ shift
-            j = grid_index(p.grid.dims, position) + p.nlocal
+        for (d, bond) in enumerate(p.grid.bonds)
+            position = origin .+ bond.shift
+            i = offset + bond.source
+            j = grid_index(p.grid.dims, position) * basis + bond.target
+            if p.model == :spin
+                add_spin(i, j, c.j[d])
+                continue
+            end
+            i += p.nlocal
+            j += p.nlocal
             push!(density, (i, j) => c.v[d])
             # StdFace_trans skips zero hoppings before merging. Coulomb
             # terms, even when zero, establish the ordering of later bonds.
@@ -123,11 +134,12 @@ function write_hamiltonian(emit, p)
 end
 
 function write_correlations(emit, p)
-    # Measure from the origin of each layer. Omit hopping between distinct
+    # Measure from the first unit cell of each layer. Omit hopping between distinct
     # localized spins. Kondo still requests both mixed-layer blocks.
-    origins = 0:p.n:p.nsite-1
+    basis = p.grid.basis
+    origins = [layer * p.n + a for layer in 0:p.layers-1 for a in 0:basis-1]
     emit("OneBodyG", "greenone.def") do io
-        count = 2 * (p.layers * p.nsite - max(0, p.nlocal - 1))
+        count = 2 * basis * (p.layers * p.nsite - max(0, p.nlocal - 1))
         header(io, "NCisAjs", count, "======== Green functions ======"; width=31)
         for i in origins, s in 0:1, j in 0:p.nsite-1
             i != j && max(i, j) < p.nlocal && continue
@@ -135,7 +147,7 @@ function write_correlations(emit, p)
         end
     end
     emit("TwoBodyG", "greentwo.def") do io
-        count = 6 * p.layers * p.nsite
+        count = 6 * length(origins) * p.nsite
         header(io, "NCisAjsCktAltDC", count, "======== Green functions for Sq AND Nq ======")
         for i in origins, s in 0:1, t in 0:1, j in 0:p.nsite-1, u in 0:1
             if s == t
@@ -153,26 +165,32 @@ end
 # by exactly the same vector. StdFace numbers each new first cell in turn.
 function orbital(p, i, j, subdims)
     dims = p.grid.dims
-    origin = grid_coordinates(dims, i)
-    target = grid_coordinates(dims, j)
+    basis = p.grid.basis
+    cell_i, a = divrem(i, basis)
+    cell_j, b = divrem(j, basis)
+    origin = grid_coordinates(dims, cell_i)
+    target = grid_coordinates(dims, cell_j)
     reduced = mod.(origin, subdims)
-    return grid_index(subdims, reduced) * p.n + grid_index(dims, target .- origin .+ reduced)
+    pair = grid_index(subdims, reduced) * p.ncells + grid_index(dims, target .- origin .+ reduced)
+    return (pair * basis + a) * basis + b
 end
 
 function write_density_factors(emit, p)
     # With momentum projection the density factors have full translation symmetry.
+    basis = p.grid.basis
     projected = abs(p.parameters.NMPTrans) > 1
     subdims = projected ? (1, 1, 1) : p.grid.subdims
     # Index 0 is fixed for every factor involving a localized spin.
     fixed = Int(p.nlocal > 0)
-    count = p.model == :spin ? 1 : fixed + prod(subdims)
+    count = p.model == :spin ? 1 : fixed + prod(subdims) * basis
     emit("Gutzwiller", "gutzwilleridx.def") do io
         header(io, "NGutzwillerIdx", count, ""; complex_type=0)
         for i in 0:p.nsite-1
             id = if i < p.nlocal
                 0
             else
-                fixed + grid_index(subdims, grid_coordinates(p.grid.dims, i - p.nlocal))
+                cell, a = divrem(i - p.nlocal, basis)
+                fixed + grid_index(subdims, grid_coordinates(p.grid.dims, cell)) * basis + a
             end
             @printf(io, "%5d  %5d\n", i, id)
         end
@@ -184,8 +202,19 @@ function write_density_factors(emit, p)
         # the origin, identifying R with -R. This affects restart indices.
         key(i, j) = min(orbital(p, i, j, subdims), orbital(p, j, i, subdims))
         ids = Dict{Int,Int}()
-        for i in 1:p.nsite-p.nlocal-1
-            for j in 0:(projected ? 0 : i-1)
+        if projected && p.model != :spin
+            for cell in 0:p.ncells-1
+                inverse = grid_index(p.grid.dims, .-grid_coordinates(p.grid.dims, cell))
+                inverse < cell && continue
+                # When R = -R, the two basis sites are interchangeable.
+                for a in 0:basis-1, b in 0:basis-1
+                    inverse == cell && b > a && continue
+                    cell == 0 && a == b && continue
+                    get!(ids, key(a, cell * basis + b), fixed + length(ids))
+                end
+            end
+        else
+            for i in 1:p.nsite-p.nlocal-1, j in 0:i-1
                 get!(ids, key(i, j), fixed + length(ids))
             end
         end
@@ -205,7 +234,8 @@ function orbital_index(p, i, j)
     # Kondo stores (local,local), (itinerant,local),
     # (local,itinerant), (itinerant,itinerant) for each cell pair.
     id = orbital(p, x, y, p.grid.subdims) * p.layers^2 + lj * p.layers + li
-    displacement = grid_coordinates(p.grid.dims, y) .- grid_coordinates(p.grid.dims, x)
+    coords(site) = grid_coordinates(p.grid.dims, site ÷ p.grid.basis)
+    displacement = coords(y) .- coords(x)
     sign = boundary_sign(p.grid, displacement)
     return id, sign
 end
@@ -213,7 +243,8 @@ end
 function write_variational(emit, p)
     write_density_factors(emit, p)
     n, sub = p.n, p.sub
-    count = n * sub * p.layers^2
+    basis = p.grid.basis
+    count = n * sub * basis * p.layers^2
     emit("Orbital", "orbitalidx.def") do io
         header(io, "NOrbitalIdx", count, ""; complex_type=p.complex_type)
         for i in 0:p.nsite-1, j in 0:p.nsite-1
@@ -232,9 +263,10 @@ function write_variational(emit, p)
         end
         for k in 0:sub-1, i in 0:p.nsite-1
             layer, x = divrem(i, n)
-            position = grid_coordinates(p.grid.dims, x) .+ grid_coordinates(p.grid.subdims, k)
+            cell, a = divrem(x, basis)
+            position = grid_coordinates(p.grid.dims, cell) .+ grid_coordinates(p.grid.subdims, k)
             sign = boundary_sign(p.grid, position)
-            target = layer * n + grid_index(p.grid.dims, position)
+            target = layer * n + grid_index(p.grid.dims, position) * basis + a
             @printf(io, "%5d  %5d  %5d  %5d\n", k, i, target, sign)
         end
     end

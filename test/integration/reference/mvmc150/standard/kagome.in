@@ -1,0 +1,14 @@
+model = Hubbard
+lattice = Kagome
+W = 2
+L = 2
+t = 1
+t' = -0.25
+U = 4
+nelec = 10
+Wsub = 1
+Lsub = 2
+NMPTrans = -2
+phase0 = 180
+NSROptItrStep = 3
+NVMCSample = 100
