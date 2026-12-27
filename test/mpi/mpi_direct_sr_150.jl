@@ -404,6 +404,16 @@ MPI.Init()
 try
     rank = MPI.Comm_rank(MPI.COMM_WORLD)
     @assert MPI.Comm_size(MPI.COMM_WORLD) == 4
+    @testset "Sample order within a split chain" begin
+        M = MVMCOptimizers
+        ctx = M.build_parallel_context(4)
+        visits = [UInt64(5)=>1.0, UInt64(6)=>0.25, UInt64(5)=>4.0, UInt64(5)=>0.0, UInt64(6)=>1.0]
+        for count in (2, 5)
+            local_samples = M.local_visits(rank == 0 ? visits[1:count] : empty(visits), ctx)
+            first_sample, last_sample = M.split_loop(count, rank, 4)
+            @test local_samples == visits[first_sample+1:last_sample]
+        end
+    end
     @testset "Collective initial sample validation" begin
         check_initial_vote(rank)
     end

@@ -3891,6 +3891,20 @@ end
     return nothing
 end
 
+# The prior column must have unit weight. The new visit may be reweighted.
+@inline function _reuse_sr_sample!(sr, prior, sample, w, e, n, all_complex)
+    if all_complex
+        copyto!(sr.sr_opt_o, 1, sr.sr_opt_o_store, 2prior*n + 1, 2n)
+        calculate_oo_store!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o_store,
+                            sr.sr_opt_o, w, e, sample, n)
+    else
+        copyto!(sr.sr_opt_o_real, 1, sr.sr_opt_o_store_real, prior*n + 1, n)
+        calculate_oo_store_real!(sr.sr_opt_ho_real, sr.sr_opt_o_store_real,
+                                 sr.sr_opt_o_real, w, real(e), sample, n)
+    end
+    return nothing
+end
+
 function _finish_sr_samples!(sr, n, sample_start, count, all_complex, params)
     nsrcg = params.nsrcg != 0
     reweight = params.reweight == 1
@@ -4122,18 +4136,7 @@ function vmc_main_cal!(
                    _same_saved_row(ele_proj_cnt, saved.ele_proj_cnt, prior)
                     e = energies[slot]
                     accumulate_energy!(local_acc.energy, 1.0, e)
-                    sr = local_acc.sr_opt
-                    if all_complex
-                        copyto!(sr.sr_opt_o, 1, sr.sr_opt_o_store,
-                                2prior * sr_opt_size + 1, 2sr_opt_size)
-                        calculate_oo_store!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o_store,
-                                            sr.sr_opt_o, 1.0, e, sample, sr_opt_size)
-                    else
-                        copyto!(sr.sr_opt_o_real, 1, sr.sr_opt_o_store_real,
-                                prior * sr_opt_size + 1, sr_opt_size)
-                        calculate_oo_store_real!(sr.sr_opt_ho_real, sr.sr_opt_o_store_real,
-                                                 sr.sr_opt_o_real, 1.0, real(e), sample, sr_opt_size)
-                    end
+                    _reuse_sr_sample!(local_acc.sr_opt, prior, sample, 1.0, e, sr_opt_size, all_complex)
                     continue
                 end
             end

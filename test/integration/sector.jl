@@ -1,5 +1,51 @@
 using Test
 using MVMCOptimizers
+import MVMCExpertModeParsers
+
+@testset "Stored SR columns in projected sectors" begin
+    M = MVMCOptimizers
+    P = MVMCExpertModeParsers
+    for mode in (:real, :cmp)
+        input = joinpath(@__DIR__, "reference", "hubbard_chain_$mode", "inputs")
+        d = P.parse_expert_mode_files(joinpath(input, "namelist.def"))
+        M.read_opt_para_file!(d, joinpath(input, "initial.def"))
+        d.modpara.nex_update_path = 4
+        d.modpara.ncond = 4
+        d.modpara.nelec = 2
+        d.modpara.nmp_trans = 1
+        P.init_qp_weight!(d)
+        counts = M._parameter_count_breakdown(d)
+        nq = length(d.qp_weights.qp_full_weight)
+        complex_mode = M.get_all_complex_flag(d)
+        state = M.VMCOptimizationState(6, 2, counts.n_proj, counts.n_para, nq, 1, complex_mode, false)
+        M.update_slater_elm_fcmp!(d, state)
+        cache = M.GrandCanonicalCache(UInt64, d, state)
+        a, b = UInt64(3 + 64*12), UInt64(5 + 64*10)
+        samples = [a=>1.0, b=>0.25, a=>4.0, b=>1.0, b=>0.0, a=>1.0]
+        sr = state.sr_opt
+        oo = complex_mode ? sr.sr_opt_oo : sr.sr_opt_oo_real
+        ho = complex_mode ? sr.sr_opt_ho : sr.sr_opt_ho_real
+        buffer = complex_mode ? sr.sr_opt_o_store : sr.sr_opt_o_store_real
+        d.modpara.nstore_o = 0
+        M.sampled_sr_moments!(cache, state, samples, zeros(2))
+        expected = (copy(oo), copy(ho), state.energy.etot)
+        d.modpara.nstore_o = 1
+        M.sampled_sr_moments!(cache, state, samples, zeros(2))
+        @test oo ≈ expected[1] rtol=1e-13
+        @test ho ≈ expected[2] rtol=1e-13
+        @test state.energy.etot == expected[3]
+        @test state.energy.wc == 7.25
+        columns = reshape(copy(buffer), :, length(samples))
+        @test columns[1,:] == [1.0, 0.5, 2.0, 1.0, 0.0, 1.0]
+        @test columns[:,1] == columns[:,6]
+        @test columns[:,3] == 2columns[:,1]
+        @test columns[:,4] == 2columns[:,2]
+        @test iszero(columns[:,5])
+        M.sampled_sr_moments!(cache, state, empty(samples), zeros(2))
+        @test isempty(buffer) && iszero(oo) && iszero(ho)
+        @test iszero(state.energy.wc)
+    end
+end
 
 @testset "t-J and doublon-only sectors" begin
     root=joinpath(@__DIR__, "reference")

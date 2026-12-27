@@ -118,40 +118,14 @@ function gc_opt_step!(
     p = d.modpara
     labels = burn === nothing ? zeros(Int, 2p.nsite) : burn[2]
     stored = burn === nothing ? nothing : burn[1]
-    visits = Dict{K,Float64}()
+    visits = p.nstore_o == 0 ? Dict{K,Float64}() : Pair{K,Float64}[]
     mask, dump = gc_sample_chain!(visits, cache, rng, ctx, labels, stored)
     assigned = local_visits(visits, ctx)
-    clear_phys_quantity!(state)
-    orbital, sign =
-        cache.anti ? build_orbital_idx_sgn_matrices(d) :
-        (d.orbital_idx_matrix, d.orbital_sgn)
-    trans, _, phase = build_qp_trans_matrices(d)
     # Reduce the weight sum with the two particle-number moments.
     number = zeros(3)
-    sr = state.sr_opt
-    work = similar(cache.matrix)
-    vt = Vector{ComplexF64}(undef, 2p.nsite)
     gc_stage(ctx) do
         dump === nothing || finish_gc_dump!(dump, ctx)
-        for (config, w) in assigned
-            amplitude = gc_amplitude!(cache, config)
-            energy = gc_local_energy(cache, config, amplitude)
-            gc_accumulate_energy!(state, config, p.nsite, w, number, energy)
-            gc_gradient!(
-                sr.sr_opt_o,
-                cache,
-                config,
-                amplitude[1],
-                orbital,
-                sign,
-                trans,
-                phase,
-                d.qp_weights,
-                work,
-                vt,
-            )
-            calculate_oo!(sr.sr_opt_oo, sr.sr_opt_ho, sr.sr_opt_o, w, energy, sr.sr_opt_size)
-        end
+        sampled_sr_moments!(cache, state, assigned, number)
     end
     number[3] = real(state.energy.wc)
     reduce_sum_to_root!(ctx, number)

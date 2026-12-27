@@ -35,6 +35,17 @@ result = run_para_opt_from_namelist(
 検査します: `NSROptItrStep >= 1` かつ
 `1 <= NSROptItrSmp <= NSROptItrStep`。
 
+## SR の微分値の保存
+
+`NStore = 1` の直接法では、対数微分に標本の重みの平方根を掛けた列を保存し、
+BLAS で重なり行列を計算します。グランドカノニカル、BackFlow、t-J、
+二重占有対のみの更新でも、同じ配置が繰り返し現れたときの標本順と個別の
+重みを保持します。連鎖を分割した場合は各ランクが担当する列だけを保存します。
+
+`NStore = 0` の直接法では列を保存せずに行列を集計します。丸め誤差の影響で、
+カットオフ付近では更新対象の選択が変わる場合があります。SR-CG は常に列を保存し、
+`NSplitSize = 1` が必要です。
+
 ## 検証済み model
 
 strict public integration gate では、最初の 10 SR step を committed C-mVMC

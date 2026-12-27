@@ -350,44 +350,59 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
                              legacy_bf_sr = false) where {K}
     d = cache.data
     p = d.modpara
-    cg = p.nsrcg != 0
-    if cg
-        samples = Pair{K,Float64}[]
-        sizehint!(samples, p.nvmc_sample)
-        _, burn = canonical_sample_chain!(cache, rng, ctx, step, burn, nothing, samples)
+    if p.nsrcg != 0 || p.nstore_o != 0
+        visits = Pair{K,Float64}[]
+        ctx.rank1 == 0 && sizehint!(visits, p.nvmc_sample)
+        _, burn = canonical_sample_chain!(cache, rng, ctx, step, burn, nothing, visits)
     else
         visits, burn = canonical_sample_chain!(cache, rng, ctx, step, burn)
-        samples = local_visits(visits, ctx)
     end
+    samples = local_visits(visits, ctx)
     collective_stage(ctx, "Canonical SR measurement") do
-        canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
+        sampled_sr_moments!(cache, state, samples, zeros(2); legacy_bf_sr)
     end
     return burn
 end
 
-function canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
+function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, number;
+                             legacy_bf_sr = false) where {K}
     d = cache.data
     p = d.modpara
-    cg = p.nsrcg != 0
+    store = p.nsrcg != 0 || p.nstore_o != 0
     clear_phys_quantity!(state)
     sr = state.sr_opt
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, 2p.nsite)
-    number = zeros(2)
-    gradient = zeros(
-        ComplexF64,
-        length(d.bf_params)+MVMCExpertModeParsers.count_orbital_parameters(d),
-    )
     all_complex = get_all_complex_flag(d)
+    previous = Dict{K,Tuple{Int,ComplexF64}}()
+    if store
+        # Only the SR columns owned by this rank are needed. The configuration
+        # workspace can stay small even for a long chain.
+        width = sr.sr_opt_size * (all_complex ? 2 : 1)
+        buffer = all_complex ? sr.sr_opt_o_store : sr.sr_opt_o_store_real
+        resize!(buffer, Base.checked_mul(width, length(samples)))
+    end
     if cache.backflow===nothing
         orbital, sign = cache.anti ? build_orbital_idx_sgn_matrices(d) :
             (d.orbital_idx_matrix, d.orbital_sgn)
         trans, phase = canonical_translations(d)
+    else
+        gradient = zeros(ComplexF64, length(d.bf_params)+MVMCExpertModeParsers.count_orbital_parameters(d))
     end
     for (index, (config, w)) in enumerate(samples)
+        # The occupation mask determines the local energy and derivative.
+        # Reuse only unweighted columns, and still accumulate each visit in
+        # sample order with its own weight.
+        cached = store ? get(previous, config, nothing) : nothing
+        if cached !== nothing
+            prior, energy = cached
+            gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
+            _reuse_sr_sample!(sr, prior, index-1, w, energy, sr.sr_opt_size, all_complex)
+            continue
+        end
         amplitude = gc_amplitude!(cache, config)
         energy = gc_local_energy(cache, config, amplitude)
-        gc_accumulate_energy!(state, config, p.nsite, w, number, energy, true)
+        gc_accumulate_energy!(state, config, p.nsite, w, number, energy, !p.grand_canonical)
         if cache.backflow===nothing
             gc_gradient!(
                 sr.sr_opt_o,
@@ -407,9 +422,10 @@ function canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
                          legacy_sr = legacy_bf_sr)
         end
         _accumulate_sr_sample!(sr, sr.sr_opt_o, w, energy, index - 1, sr.sr_opt_size,
-                               all_complex, cg, false)
+                               all_complex, store, false)
+        store && w == 1 && (previous[config] = (index-1, energy))
     end
-    cg && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
+    store && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
     return nothing
 end
 

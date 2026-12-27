@@ -654,11 +654,16 @@ function grand_canonical_phys!(data, state, rng, ctx, dir, callback, summary_dir
     )
 end
 
-# One chain per comm1. Assign each distinct mask and its entire accumulated
-# weight to one rank, including when the group is larger than the histogram.
+# One chain per comm1. Stored SR splits the ordered sample sequence, while
+# histogram measurements keep each distinct mask and its weight together.
 function local_visits(visits::Dict{K,Float64}, ctx) where {K}
     ctx.size1 == 1 && return visits
-    pairs = MPI.bcast(collect(visits), 0, ctx.comm1)::Vector{Pair{K,Float64}}
+    return local_visits(collect(visits), ctx)
+end
+
+function local_visits(visits::Vector{Pair{K,Float64}}, ctx) where {K}
+    ctx.size1 == 1 && return visits
+    pairs = MPI.bcast(visits, 0, ctx.comm1)::Vector{Pair{K,Float64}}
     lo, hi = split_loop(length(pairs), ctx.rank1, ctx.size1)
     return @view pairs[lo+1:hi]
 end
@@ -831,13 +836,16 @@ function gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, 
         end
         sweep <= warmup && continue
         dump === nothing || gc_dump_record!(dump, cache, labels, mask, "SAMPLE", sweep-warmup-1, updates)
-        # Sum weights before grouping repeated visits to the same configuration.
         w = 1.0
         if p.reweight == 1
             ip = gc_label_value!(cache, labels, count_ones(mask))
             w = gc_reweight((ip, log_proj_val(updates.counts, cache.data)), logold)
         end
-        visits[mask] = get(visits, mask, 0.0) + w
+        if visits isa AbstractVector
+            push!(visits, mask => w)
+        else
+            visits[mask] = get(visits, mask, 0.0) + w
+        end
     end
     dump === nothing || gc_dump_record!(dump, cache, labels, mask, "STORE", -1)
     return mask, logold

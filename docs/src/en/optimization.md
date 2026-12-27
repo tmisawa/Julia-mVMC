@@ -35,6 +35,18 @@ For `NVMCCalMode = 0`, the C mVMC 1.5 contract is enforced at parse and runtime
 entry points: `NSROptItrStep >= 1` and
 `1 <= NSROptItrSmp <= NSROptItrStep`.
 
+## Storing SR derivatives
+
+With `NStore = 1`, direct SR stores a column of logarithmic derivatives
+multiplied by the square root of the sample weight. It forms the overlap
+matrix with BLAS. Grand canonical, BackFlow, t-J and doublon-only runs
+preserve sample order, including repeated occupations and their individual
+weights. In split chains each rank stores its own range of columns.
+
+Use `NStore = 0` to accumulate the direct SR matrix without those columns.
+Roundoff can affect parameter selection near a cutoff. SR-CG always uses
+stored columns and requires `NSplitSize = 1`.
+
 ## Verified models
 
 The strict public integration gate compares the first 10 SR steps against
