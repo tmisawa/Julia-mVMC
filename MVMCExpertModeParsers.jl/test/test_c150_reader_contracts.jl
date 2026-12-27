@@ -182,3 +182,50 @@ end
         @test_throws ErrorException parse_expert_mode_files(list)
     end
 end
+
+@testset "C 1.5 InterAll spin conservation at fixed magnetization" begin
+    mktempdir() do dir
+        # Each bilinear changes spin. The product conserves total Sz.
+        input = joinpath(dir, "stan.in")
+        write(joinpath(dir, "interall.def"), """
+            =====
+            NInterAll 2
+            =====
+            =====
+            =====
+            0 0 0 1 1 1 1 0 1.0 0.0
+            1 0 1 1 0 1 0 0 1.0 0.0
+            """)
+        base = "model=Hubbard\nlattice=chain\nL=4\nnelec=4\nt=1\nNVMCCalMode=1\n"
+        for sz in (-2, 0, 2, -1)
+            write(input, base, "2Sz=$sz\n")
+            list = generate_standard_inputs(input; output_dir=dir)
+            open(io -> println(io, "InterAll interall.def"), list, "a")
+            if sz == -1
+                @test length(parse_expert_mode_files(list).inter_all_terms) == 2
+            else
+                @test_throws ArgumentError parse_expert_mode_files(list)
+            end
+        end
+        write(input, base, "2Sz=0\nNLanczosMode=1\nOutputMode=none\n")
+        list = generate_standard_inputs(input; output_dir=dir)
+        open(io -> println(io, "NLanczosEstimatorMode 1"), joinpath(dir, "modpara.def"), "a")
+        open(io -> println(io, "LsInterAll interall.def"), list, "a")
+        @test_throws ArgumentError parse_expert_mode_files(list)
+    end
+end
+
+@testset "Listed spin, orbital and RBM definitions must exist" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        for name in ("LocSpin", "Orbital", "OrbitalParallel", "OrbitalAntiParallel", "QPTrans")
+            write(list, "$name missing.def\n")
+            @test_throws "Required $name file not found" parse_expert_mode_files(list)
+        end
+        for family in ("Charge", "Spin", "General"), part in ("PhysLayer", "HiddenLayer", "PhysHidden")
+            name = "$(family)RBM_$part"
+            write(list, lowercase(name), " missing.def\n")
+            @test_throws "Required $name file not found" parse_expert_mode_files(list)
+        end
+    end
+end

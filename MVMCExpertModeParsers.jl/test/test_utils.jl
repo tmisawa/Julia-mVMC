@@ -76,8 +76,12 @@ end
     @test safe_parse_complex("invalid", 1.0+1.0im) == 1.0+1.0im
 end
 
-@testset "Path Utilities" begin
-    # Test absolute path resolution
-    @test isfile("README.md") == false  # Basic file check
-    @test isdir(".") == true  # Basic directory check
+@testset "A directory cannot stand in for a listed definition" begin
+    mktempdir() do dir
+        input = mkdir(joinpath(dir, "orbital.def"))
+        list = joinpath(dir, "namelist.def")
+        write(list, "Orbital orbital.def\n")
+        @test !validate_file_exists(input)
+        @test_throws "Required Orbital file not found" parse_expert_mode_files(list)
+    end
 end

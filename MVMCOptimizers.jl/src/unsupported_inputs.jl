@@ -255,6 +255,7 @@ end
 # Real energy kernels discard the imaginary part of an operator coefficient.
 # Density projectors also use real exponents even for complex pairing.
 function validate_real_coefficients(data)
+    MVMCExpertModeParsers.validate_interall_spins(data)
     if has_rbm_terms(data)
         data.i_flg_orbital_general == 0 ||
             throw(ArgumentError("RBM does not support orbital-general (FSZ) mode"))

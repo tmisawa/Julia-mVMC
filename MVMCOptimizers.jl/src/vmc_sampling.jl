@@ -489,7 +489,10 @@ end
 Return true when any RBM section is present.
 """
 function has_rbm_terms(data::ExpertModeData)::Bool
-    return !isempty(data.charge_rbm_phys_layer_terms) ||
+    # The C reader sets FlagRBM when it encounters the definition in the
+    # namelist. A definition without mapping rows still activates its checks.
+    return !isnothing(data.rbm_declared_widths) ||
+           !isempty(data.charge_rbm_phys_layer_terms) ||
            !isempty(data.spin_rbm_phys_layer_terms) ||
            !isempty(data.general_rbm_phys_layer_terms) ||
            !isempty(data.charge_rbm_hidden_layer_terms) ||

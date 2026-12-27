@@ -37,6 +37,9 @@
 
 ### Fixed
 
+- Check spin conservation for each `InterAll` and `LsInterAll` bilinear at
+  fixed magnetization. Report missing spin, orbital and RBM files before
+  sampling and enforce RBM restrictions even for empty mappings.
 - Compute the relative variance in `zvo_out*.dat` at all energy scales.
   The fourth column now follows C mVMC for very small mean energies,
   including an undefined ratio at zero.

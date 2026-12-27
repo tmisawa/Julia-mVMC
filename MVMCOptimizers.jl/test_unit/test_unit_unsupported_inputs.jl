@@ -443,3 +443,41 @@ end
     data.jastrow_terms = [MVMCOptimizers.MVMCExpertModeParsers.JastrowTerm(0, 1, 1.0 + 0.0im, true)]
     @test_throws "Jastrow" MVMCOptimizers.validate_supported_para_opt_data(data)
 end
+
+@testset "C 1.5 Expert declarations in optimization and measurement" begin
+    data = ExpertModeData()
+    data.modpara.nsite = 4
+    data.modpara.nelec = 1
+    data.modpara.two_sz = 0
+    data.modpara.nsp_gauss_leg = 1
+    data.rbm_declared_widths = ntuple(i -> Int(i == 6), 9)
+    checks = (MVMCOptimizers.validate_supported_para_opt_data,
+              MVMCOptimizers.validate_supported_phys_cal_data)
+    # A GeneralRBM_HiddenLayer header with no mapping rows cannot bypass
+    # the restrictions on t-J, doublon-only and general-orbital inputs.
+    for check in checks
+        for path in 4:6
+            data.modpara.nex_update_path = path
+            @test_throws ArgumentError check(data)
+        end
+        data.modpara.nex_update_path = 0
+        data.i_flg_orbital_general = 1
+        @test_throws ArgumentError check(data)
+        data.i_flg_orbital_general = 0
+    end
+    data.rbm_declared_widths = nothing
+    data.inter_all_terms = [InterAllTerm(0, 0, 0, 1, 1, 1, 1, 0, 1.0 + 0im, false)]
+    data.i_flg_orbital_general = 1
+    for check in checks
+        data.modpara.two_sz = 2
+        @test_throws ArgumentError check(data)
+        data.modpara.two_sz = -1
+        @test isnothing(check(data))
+    end
+    # Grand-canonical antiparallel pairing delegates conservation of the
+    # entire product to the dedicated grand-canonical validator.
+    data.i_flg_orbital_general = 0
+    data.modpara.two_sz = 0
+    data.modpara.grand_canonical = true
+    @test isnothing(MVMCOptimizers.validate_real_coefficients(data))
+end

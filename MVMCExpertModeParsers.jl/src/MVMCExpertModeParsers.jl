@@ -69,17 +69,20 @@ export update_qp_weight!
 # definition headers (in particular NQPTrans) have their own spelling rules.
 const _required_keys = Set((
     "SpinJastrow", "InSpinJastrow", "Gutzwiller", "Jastrow",
-    "TransSym", "OptTrans", "OrbitalGeneral", "ModPara", "InUpdateWeight",
+    "TransSym", "QPTrans", "OptTrans", "ModPara", "InUpdateWeight", "LocSpin",
+    "Orbital", "OrbitalAntiParallel", "OrbitalParallel", "OrbitalGeneral",
     "Trans", "InterAll", "OneBodyG", "TwoBodyG", "TwoBodyGEx", "NBodyG",
     "NBodyInterAll", "AnomalousG", "AnomalousTerm", "CoulombIntra", "CoulombInter",
     "Hund", "Exchange", "PairHop", "Lattice", "Twist", "DH2", "DH4",
     "DoublonHolon2Site", "DoublonHolon4Site",
 ))
+# The nine active RBM definitions use the corresponding In* keyword
+# without its prefix. A listed layer must be opened even with zero rows.
+for key in keys(MVMC_KEYWORDS)
+    startswith(key, "In") && occursin("RBM_", key) && push!(_required_keys, key[3:end])
+end
 const _namelist_keys = let
     names = union(keys(MVMC_KEYWORDS), _required_keys, ("BF", "BFRange", "LsTrans", "LsInterAll"))
-    for key in keys(MVMC_KEYWORDS)
-        startswith(key, "In") && occursin("RBM_", key) && push!(names, key[3:end])
-    end
     Dict(lowercase(name) => name for name in names)
 end
 
@@ -230,6 +233,7 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     # Standalone file fragments can be parsed without a ModPara record.
     if any(pair -> first(pair) == "ModPara", file_list)
         p = data.modpara
+        validate_interall_spins(data)
         # Like readdef.c, check the complete OptFlag array, including orbitals
         # and correlation factors. The BackFlow coefficients alone may be fixed.
         if p.vmc_calc_mode == 0 && data.i_flg_orbital_general != 0 &&
