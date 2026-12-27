@@ -104,12 +104,14 @@ projection. For antiparallel pairing, the `legacy` path applies it to a
 single positive identity translation. Other translations and
 `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` select a full rebuild.
 
-The `legacy` path also updates the Pfaffian for hops, exchanges and Green
-function probes. It constructs the changed columns of the up/down block
-and its negative transpose. Only accepted moves update the inverse.
-Julia evaluates the full matrix when the update involves all electrons
-or at least 32 columns, or when the update is numerically unreliable.
-Drift and reweighting use a separate full evaluation of the sampled state.
+For antiparallel BackFlow the occupied skew matrix has an up/down block
+and its negative transpose. Julia computes the Pfaffian from the signed
+determinant of this block using real or complex pivoted LU. The `legacy`
+path assembles proposals from the saved block and the changed columns for
+hops, exchanges and Green function probes. Only accepted moves replace the
+saved block and inverse. A singular proposal has zero amplitude. When all
+electrons change or at least 32 columns change, Julia rebuilds the full
+block. Drift and reweighting also use a separate full evaluation.
 
 Set `MVMC_BF_PF_UPDATE_CHECK=1` to check the `legacy` sampler against
 independent full factorizations. Rank zero writes cumulative hopping and

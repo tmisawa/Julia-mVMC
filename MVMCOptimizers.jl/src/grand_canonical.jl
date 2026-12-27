@@ -99,7 +99,7 @@ end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
                              timer = CTIMER_DISABLED, kfull = 32, bf_checks = nothing,
-                             stats = GCComponentStats()) where {K}
+                             stats = GCComponentStats(), complex_pair = false) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -116,9 +116,12 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     boundary_zero = data.modpara.grand_canonical &&
                     gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
     check = bf_check_workspace(data, bf_checks)
+    trial = bf_path === :legacy ?
+        BFPairTrial(complex_pair || get_all_complex_flag(data) ? ComplexF64 : Float64,
+                    data.modpara.nelec) : nothing
     updates = bf_path in (:fsz, :legacy) ?
         BFUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
-                  data.modpara.nsite, kfull, check, bf_checks) : nothing
+                  data.modpara.nsite, kfull, check, bf_checks; pair = trial) : nothing
     if bf_path === :fsz && timer.profile !== nothing
         timer.profile.kfull = kfull
     end
@@ -136,7 +139,7 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
         zeros(Int, n),
         isempty(data.bf_params) ? nothing :
             BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates,
-                          nbody = bf_nbody_options(data)),
+                          nbody = bf_nbody_options(data), complex_pair),
         data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
             GCGreen(K, data, counts) : nothing,
         stats,
@@ -200,7 +203,13 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     record = data.modpara.grand_canonical && 2sites <= GC_CACHE_BITS && length(weights) > 1
     nodes = nothing
     envelope = 0.0
+    pair = cache.backflow === nothing ? nothing : cache.backflow.pair
     for q in eachindex(weights)
+        if pair !== nothing && n == 2size(pair.f, 1)
+            pf, _ = bf_pair_factor!(pair, cache.slater, cfg.ele_idx, sites, q)
+            amplitude += weights[q]*pf
+            continue
+        end
         offset = (q-1)*(2sites)^2
         for j = 1:n, i = 1:n
             matrix[i, j] = cache.slater[offset+cfg.ele_idx[i]*2sites+cfg.ele_idx[j]+1]

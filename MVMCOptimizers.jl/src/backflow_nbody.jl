@@ -144,6 +144,11 @@ function bf_nbody_snapshot!(check, cache, mask, amplitude)
             all(i -> bf_nbody_near(check.pf[i], u.pf[i]), eachindex(u.pf)) &&
             all(i -> bf_nbody_near(check.inverse[i], u.inverse[i]), eachindex(u.inverse)) ||
             error("Stale BackFlow N-body base matrix")
+        if u.pair !== nothing
+            f = check.backflow.pair.f
+            bf_pair_load!(f, check.slater, cfg.ele_idx, check.data.modpara.nsite, 1)
+            f == u.pair.reference || error("Stale BackFlow N-body base pairing block")
+        end
     end
     return nothing
 end

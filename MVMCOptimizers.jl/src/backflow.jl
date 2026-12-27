@@ -72,6 +72,7 @@ struct BackflowBasis{T<:CTimer,U,A}
     # Nonzero (neighbor, channel, seam phase) entries per spin-orbital.
     rows::Vector{Vector{NTuple{3,Int}}}
     groups::Vector{Vector{UnitRange{Int}}}
+    pair::Union{Nothing,BFPairFactor{Float64},BFPairFactor{ComplexF64}}
     update_rows::Bool
     timer::T
     updates::U
@@ -79,7 +80,7 @@ struct BackflowBasis{T<:CTimer,U,A}
 end
 
 function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updates = nothing,
-                       nbody = nothing)
+                       nbody = nothing, complex_pair = false)
     if data.i_flg_orbital_general == 0
         idx, sgn, v=build_orbital_idx_sgn_matrices(data)
     else
@@ -114,6 +115,9 @@ function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updat
         falses(L),
         rows,
         [sizehint!(UnitRange{Int}[], 4) for _ in rows],
+        data.i_flg_orbital_general == 0 ?
+            BFPairFactor(complex_pair || get_all_complex_flag(data) ? ComplexF64 : Float64,
+                         data.modpara.nelec) : nothing,
         update_rows,
         timer,
         updates,

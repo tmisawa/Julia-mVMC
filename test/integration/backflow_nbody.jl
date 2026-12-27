@@ -98,7 +98,8 @@ end
             u = c.backflow.updates
             @test u.regular
             @test_throws "Stale" M.gc_nbody(c, mask, (amplitude[1]+1, amplitude[2]), d.nbody_g[1], 0)
-            for field in (u.pf, u.inverse, u.labels, u.reference)
+            fields = (u.pf, u.inverse, u.labels, u.reference)
+            for field in (u.pair === nothing ? fields : (fields..., u.pair.reference))
                 old = first(field)
                 field[1] += 1
                 @test_throws "Stale" M.gc_nbody(c, mask, amplitude, d.nbody_g[1], 0)

@@ -90,7 +90,13 @@ end
             current == proposed && continue
             exact, proj = M.gc_amplitude!(full, proposed)
             value, x = M.bf_trial!(u, rows, current, proposed)
-            @test value ≈ exact rtol=2e-10 atol=1e-11
+            if fsz
+                @test value ≈ exact rtol=2e-10 atol=1e-11
+            else
+                # The legacy path now factors the same sorted pairing
+                # block as a clean build, even after rejected moves.
+                @test value == exact
+            end
             @test proj == x
             u.path == :direct && (direct += 1)
             if fsz && !checked_trial && u.path === :optimized

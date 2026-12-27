@@ -110,6 +110,7 @@ mutable struct BFUpdateCheck
     old_labels::Vector{Int}
     old_pf::Vector{ComplexF64}
     old_inverse::Array{ComplexF64,3}
+    old_pair::Matrix{ComplexF64}
     old_slater::Vector{ComplexF64}
     rebuild::BFRebuildStats
 end
@@ -120,11 +121,13 @@ function BFUpdateCheck(data, options)
     nq = length(data.qp_weights.qp_full_weight)
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, m), Int[], zeros(Int, m), counts)
+    k = data.i_flg_orbital_general == 0 ? n÷2 : 0
     return BFUpdateCheck(options, data, data.i_flg_orbital_general == 0, cfg,
         BackflowBasis(data), zeros(ComplexF64, nq*m*m), zeros(ComplexF64, n, n),
         zeros(Int, n), zeros(ComplexF64, n, n), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, nq), falses(nq), zeros(Int, m), zeros(Int, n),
         zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
+        zeros(ComplexF64, k, k),
         zeros(ComplexF64, isempty(options.dump) && !bf_check_rows(options) ? 0 : nq*m*m),
         BFRebuildStats())
 end
@@ -135,6 +138,7 @@ function bf_check_snapshot!(check, u, cache, mask, hop)
     copyto!(check.old_labels, u.labels)
     copyto!(check.old_pf, u.pf)
     copyto!(check.old_inverse, u.inverse)
+    u.pair === nothing || copyto!(check.old_pair, u.pair.reference)
     if hop && !isempty(check.options.dump)
         cfg = gc_config!(check, mask)
         bf_slater!(check, cfg, length(u.labels), cache.data.modpara.nsite)
@@ -145,7 +149,8 @@ end
 
 function bf_check_reject!(check, u, mask)
     u.anchor == mask && u.reference == check.old_reference && u.labels == check.old_labels &&
-        isequal(u.pf, check.old_pf) && isequal(u.inverse, check.old_inverse) ||
+        isequal(u.pf, check.old_pf) && isequal(u.inverse, check.old_inverse) &&
+        (u.pair === nothing || isequal(u.pair.reference, check.old_pair)) ||
         error("BackFlow rejection changed the accepted configuration, Pfaffian or inverse")
     return nothing
 end

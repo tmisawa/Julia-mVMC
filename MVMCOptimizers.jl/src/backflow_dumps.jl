@@ -13,7 +13,9 @@ function bf_dump_cache(::Type{K}, data; bare = false, bf_path = :canonical) wher
     end
     state = (slater_matrix = (slater_elm = zeros(ComplexF64, nq*(2L)^2),),
              electron_config = (counter = Int[],))
-    result = GrandCanonicalCache(K, d, state; bf_path)
+    # A finite-difference probe also perturbs real parameters along the
+    # imaginary axis. Keep the measurement workspace complex in both modes.
+    result = GrandCanonicalCache(K, d, state; bf_path, complex_pair = true)
     if bare
         index, sign, orbitals = build_orbital_idx_sgn_matrices(d)
         trans, phase = canonical_translations(d)
@@ -110,6 +112,14 @@ function bf_dump_ip!(pf, cache, labels)
     weights = gc_weights(cache)
     info = 0
     ip = zero(ComplexF64)
+    pair = cache.backflow === nothing ? nothing : cache.backflow.pair
+    if pair !== nothing && n == 2size(pair.f, 1)
+        for q in eachindex(weights)
+            pf[q], _ = bf_pair_factor!(pair, cache.slater, labels, stride÷2, q)
+            ip += weights[q]*pf[q]
+        end
+        return info, ip
+    end
     for q in eachindex(weights)
         bf_occupied_matrix!(a, cache.slater, labels, stride, q)
         status = _ordinary_zsktf2_c_order!(a, cache.pivots)

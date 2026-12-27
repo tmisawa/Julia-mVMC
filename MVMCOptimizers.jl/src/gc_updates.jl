@@ -93,6 +93,11 @@ end
 function gc_component!(cache, labels, n, q, u=nothing)
     u === nothing && (cache.stats.direct_value += 1)
     n == 0 && return one(ComplexF64), true
+    if cache.backflow !== nothing && cache.anti
+        inverse = u === nothing ? nothing : view(u.inverse, 1:n, 1:n, q)
+        return bf_pair_factor!(cache.backflow.pair, cache.slater, labels, cache.data.modpara.nsite,
+                               q, inverse)
+    end
     A = gc_component_matrix!(cache, labels, n, q)
     if u !== nothing
         copyto!(view(u.original, 1:n, 1:n), A)
