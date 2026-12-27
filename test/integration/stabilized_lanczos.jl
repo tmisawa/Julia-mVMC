@@ -1,6 +1,20 @@
 using MVMCOptimizers, Test
 isdefined(@__MODULE__, :prepare_lanczos2) || include("lanczos2_inputs.jl")
 
+@testset "Stabilized Lanczos samples per chain and pooled blocks" begin
+    layout = MVMCOptimizers.power_sample_layout
+    for independent in (false, true)
+        @test_throws ArgumentError layout(4, 2, independent)
+        @test_throws ArgumentError layout(9, 1, independent)
+        @test layout(8, 1, independent) == (8, 4)
+        @test layout(15, 2, independent) == (30, 15)
+        @test layout(64, 3, independent) == (192, 16)
+    end
+    @test_throws ArgumentError layout(9, 2, false)
+    @test layout(9, 2, true) == (18, 9)
+    @test_throws ArgumentError layout(17, 2, true)
+end
+
 @testset "Stabilized canonical Power-Lanczos" begin
     for name in (
             "hubbard_chain_real",
@@ -100,7 +114,7 @@ end
 end
 
 @testset "Independent first-step Lanczos operator" begin
-    for name in ("hop", "inter", "both")
+    for name in ("hop", "inter", "both", "zero")
         mktempdir() do dir
             ref=joinpath(@__DIR__, "reference", "mvmc150", "stabilized")
             (; list, input, opt_para, mode)=prepare_lanczos2(dir, "hubbard_chain_real")
@@ -120,9 +134,23 @@ end
                 replace(read(list, String), r"(?m)^ *CoulombIntra.*\n"=>""),
                 "InterAll interall.def\n",
             )
-            open(list, "a") do io
-                name=="hop" || println(io, "LsInterAll lsinterall.def")
-                name=="inter" || println(io, "LsTrans trans.def")
+            if name=="zero"
+                # Keep the independent basis nontrivial while H is zero.
+                cp(joinpath(input, "trans.def"), joinpath(input, "lstrans.def"))
+                open(io->println(io, "LsTrans lstrans.def"), list, "a")
+                for file in ("trans.def", "interall.def")
+                    path=joinpath(input, file)
+                    rows=readlines(path)
+                    for i in 6:length(rows)
+                        rows[i]=join(split(rows[i])[1:end-2], " ")*" 0 0"
+                    end
+                    write(path, join(rows, "\n"), "\n")
+                end
+            else
+                open(list, "a") do io
+                    name=="hop" || println(io, "LsInterAll lsinterall.def")
+                    name=="inter" || println(io, "LsTrans trans.def")
+                end
             end
             output_dir=joinpath(dir, "native")
             run_phys_cal_from_namelist(list; mode, opt_para, output_dir)
@@ -131,9 +159,16 @@ end
                 run_mvmc_150(list; opt_para)
                 push!(outputs, joinpath(input, "output"))
             end
-            expected=readlines(joinpath(ref, "independent_$name.dat"))
             for out in outputs
                 lines=readlines(joinpath(out, "zvo_pl_out_001.dat"))
+                if name=="zero"
+                    vals=parse.(Float64, split(lines[3]))
+                    @test all(iszero, vals[1:6])
+                    @test vals[7:8] == [0.5, 256.0]
+                    @test vals[12] == 0
+                    continue
+                end
+                expected=readlines(joinpath(ref, "independent_$name.dat"))
                 @test lines[1:2]==expected[1:2]
                 @test parse.(Float64, split(lines[3])) ≈ parse.(Float64, split(expected[3])) atol=1e-8 rtol=0
             end

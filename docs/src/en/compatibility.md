@@ -54,7 +54,11 @@ projection excludes vacuum and full filling. With spin projection and an
 antisymmetric pair matrix, the electron count must satisfy `N/2-S` even.
 This also applies to the initial state of stabilized Power-Lanczos.
 BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
-Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator. For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
+Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator.
+Use at least eight samples per chain. The pooled sample count must allow
+4–16 equal blocks with at least two samples each. This partition must also
+be possible within each chain unless an independent operator is used.
+For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
 `MVMC_150_BIN` pointing to the external 1.5.0 executable.
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs

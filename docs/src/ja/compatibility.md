@@ -53,7 +53,10 @@ Lanczos を使わない複素数の NBodyInterAll、InUpdateWeight、OutputDir�
 安定化 Power-Lanczos の初期状態にもこの条件が適用されます。
 BackFlow は電子数固定の系で物理量測定、直接法 SR、第1ステップの Power-Lanczos に対応します。
 反平行ペアリングで t-J と二重占有のみの系の更新経路 4〜6 を使用できます。
-電子数固定の安定化 Power-Lanczos は `NLanczosEstimatorMode=1` で実行します。第1ステップはグランドカノニカルと、実数系の別演算子にも対応します。GMP/MPFR による再計算は
+電子数固定の安定化 Power-Lanczos は `NLanczosEstimatorMode=1` で実行します。第1ステップはグランドカノニカルと、実数系の別演算子にも対応します。
+各連鎖に 8 サンプル以上を指定します。総サンプル数は各 2 サンプル以上の等長ブロック 4〜16 個に分けられる値にします。
+独立演算子を使わない場合は、各連鎖のサンプル数も同じ分割条件を満たす必要があります。
+GMP/MPFR による再計算は
 `MVMC_150_BIN` に外部の C 版 1.5.0 を指定して `run_mvmc_150` で実行できます。
 Standard モードの `tool/vmc.jl -s` は `MVMC_150_DRY_BIN`、PATH 上の `vmcdry.out`
 の順で入力生成を試みます。どちらもない場合、Hubbard、スピン、近藤模型の入力を Julia で生成します。
