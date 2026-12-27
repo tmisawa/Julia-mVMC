@@ -1,7 +1,8 @@
 # Fixed-number BackFlow with general or antiparallel orbitals. Keep the accepted state in
 # sorted Fock order. Neither rejected probes nor a materialized Slater table
 # (which may belong to a different configuration) modify the reference.
-mutable struct BFUpdates{K}
+mutable struct BFUpdates{K,P}
+    pair::P
     check::Union{Nothing,BFUpdateCheck}
     force_pf::Bool
     force_inverse::Bool
@@ -30,17 +31,23 @@ mutable struct BFUpdates{K}
     work::Matrix{ComplexF64}
 end
 
-function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing) where {K}
+function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing;
+                   pair=nothing) where {K}
     k = min(n-1, kfull-1)
-    return BFUpdates{K}(
+    # The antiparallel path needs only the selected columns. The general
+    # path also maintains a small skew update and its inverse workspace.
+    m = pair === nothing ? n : 0
+    h = pair === nothing ? k : 0
+    return BFUpdates{K,typeof(pair)}(
+        pair,
         check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_inverse,
         opts !== nothing && opts.permute_labels,
         nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
-        zeros(ComplexF64, n, n), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, n, 2k, nq),
-        zeros(ComplexF64, 2k, 2k, nq), zeros(ComplexF64, 2k, 2k), zeros(Int, 2k),
-        zeros(ComplexF64, n, 2k),
+        zeros(ComplexF64, m, m), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, m, 2h, nq),
+        zeros(ComplexF64, 2h, 2h, nq), zeros(ComplexF64, 2h, 2h), zeros(Int, 2h),
+        zeros(ComplexF64, m, 2h),
     )
 end
 
@@ -85,6 +92,9 @@ function bf_anchor!(u, cache, mask, L)
                 u.regular = false
                 break
             end
+        end
+        if u.pair !== nothing && u.regular
+            bf_pair_load!(u.pair.reference, cache.slater, u.labels, L, 1)
         end
         u.accepted = 0
         u.anchor = mask
@@ -146,9 +156,9 @@ end
         # Only the up/down block is supplied. The lower block is its
         # negative transpose, including for complex orbital parameters.
         if a < L
-            return b < L ? 0.0im : bf_pair(basis, L, a, b, q)
+            return b < L ? 0.0im : bf_pair(basis, L, a, b, q; down_first = true)
         end
-        return b < L ? -bf_pair(basis, L, b, a, q) : 0.0im
+        return b < L ? -bf_pair(basis, L, b, a, q; down_first = true) : 0.0im
     end
     return a == b ? 0.0im : bf_pair(basis, L, a, b, q) - bf_pair(basis, L, b, a, q)
 end
@@ -215,7 +225,8 @@ function bf_low_rank!(u, cache, current, proposed, L)
     bf_trial_columns!(u, cache, L)
     timer = cache.backflow.timer
     ctimer_start!(timer, 61)
-    psi = bf_try_pf!(u, cache, parity)
+    psi = u.pair === nothing ? bf_try_pf!(u, cache, parity) :
+        bf_pair_trial!(u.pair, u, only(gc_weights(cache)))
     ctimer_stop!(timer, 61)
     if !cache.anti && u.check !== nothing
         bf_check_fsz_trial!(u.check, u, current, proposed, psi)
@@ -274,11 +285,15 @@ function bf_commit_component!(u, q)
     return true
 end
 
+function bf_commit!(u)
+    u.pair === nothing || return bf_pair_accept!(u.pair, u)
+    return all(q -> bf_commit_component!(u, q), eachindex(u.pf))
+end
+
 function bf_accept!(u, cache, proposed)
     timer = cache.backflow.timer
     ctimer_start!(timer, 63)
-    if u.path !== :optimized || u.force_inverse ||
-       !all(q -> bf_commit_component!(u, q), eachindex(u.pf))
+    if u.path !== :optimized || u.force_inverse || !bf_commit!(u)
         u.anchor = nothing
         id = u.path === :direct ? 8 : 9
     else

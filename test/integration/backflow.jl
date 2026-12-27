@@ -4,6 +4,11 @@ using MVMCExpertModeParsers
 
 include("backflow_inputs.jl")
 include("backflow_dumps.jl")
+include("backflow_nbody.jl")
+include("backflow_dispatch.jl")
+include("backflow_sr.jl")
+include("backflow_multiqp.jl")
+include("backflow_canonical_green.jl")
 
 @testset "BackFlow affected rows across configuration changes" begin
     M = MVMCOptimizers
@@ -89,7 +94,13 @@ end
             current == proposed && continue
             exact, proj = M.gc_amplitude!(full, proposed)
             value, x = M.bf_trial!(u, rows, current, proposed)
-            @test value ≈ exact rtol=2e-10 atol=1e-11
+            if fsz
+                @test value ≈ exact rtol=2e-10 atol=1e-11
+            else
+                # The legacy path now factors the same sorted pairing
+                # block as a clean build, even after rejected moves.
+                @test value == exact
+            end
             @test proj == x
             u.path == :direct && (direct += 1)
             if fsz && !checked_trial && u.path === :optimized
@@ -615,7 +626,9 @@ end
             @test all(parse(Float64, v) < 1e-8 for (k,v) in fields if startswith(k, "max_"))
             @test parse(Int, fields["row_select_adds"]) >=
                   parse(Int, fields["row_select_low_count_adds"]) >= 0
-            return [parse(Int, fields[k]) for k in ("proposals", "accepts", "rejects")]
+            counts = [parse(Int, fields[k]) for k in ("proposals", "accepts", "rejects")]
+            return (; counts, rows = parse(Int, fields["row_select_adds"]),
+                     partial = parse(Int, fields["row_select_low_count_adds"]))
         end
     end
     withenv("MVMC_BF_PF_UPDATE_CHECK"=>"1", "MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"0") do
@@ -639,7 +652,8 @@ end
                 checks = read_checks(log)
                 rebuilds = read_rebuilds(dump)
                 @test length(checks) == (cal == 1 ? 1 : 3)
-                @test cumsum(rebuilds) == [counts[1:3] for (_,counts) in checks]
+                @test cumsum([r.counts for r in rebuilds]) == [counts[1:3] for (_,counts) in checks]
+                @test all(r -> r.rows > 0, rebuilds)
                 @test all(n -> n > 0, last(last(checks)))
                 @test all(i -> all(checks[i][2] .> checks[i-1][2]), 2:length(checks))
                 if haskey(ENV, "MVMC_150_BIN")

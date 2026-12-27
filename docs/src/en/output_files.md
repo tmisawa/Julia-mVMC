@@ -59,6 +59,25 @@ direction of the first BackFlow parameter in this calculation. The parameter
 itself stays real. Setting `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` uses zero for
 that direction, which can change the threshold and the number of updates.
 
+For antiparallel BackFlow, SR retains the particle labels of each visit.
+Changing the order can change the last digits of the local energy and the
+logarithmic derivatives, enough to break a tie in `imax`. A singular
+projection component uses Pfaffian minors when the total amplitude is nonzero.
+
+In the legacy identity path, the reverse contribution to the BackFlow
+derivative uses the shell numbers at the corresponding forward bond positions.
+Keep the center and each shell in the same positions at every site in
+`BFRange`. Changing that order at just a few sites can change the SR update
+even if the set of bonds is unchanged.
+
+With general orbitals (FSZ), SR uses a separate LU inverse for each
+projection. The one- and two-body Green functions keep the sampled labels,
+including for spin changes. The solver cross-checks a column update against
+a full Pfaffian when at least a third of the particles are affected, when
+projection terms nearly cancel, or when the inverse contraction loses skew
+symmetry. It uses the rebuilt value if the comparison fails. This can change
+the last digits from the unguarded update in mVMC 1.5.0.
+
 ## PhysCal Green output
 
 | File | Input |
@@ -104,12 +123,14 @@ projection. For antiparallel pairing, the `legacy` path applies it to a
 single positive identity translation. Other translations and
 `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` select a full rebuild.
 
-The `legacy` path also updates the Pfaffian for hops, exchanges and Green
-function probes. It constructs the changed columns of the up/down block
-and its negative transpose. Only accepted moves update the inverse.
-Julia evaluates the full matrix when the update involves all electrons
-or at least 32 columns, or when the update is numerically unreliable.
-Drift and reweighting use a separate full evaluation of the sampled state.
+For antiparallel BackFlow the occupied skew matrix has an up/down block
+and its negative transpose. Julia computes the Pfaffian from the signed
+determinant of this block using real or complex pivoted LU. The `legacy`
+path assembles proposals from the saved block and the changed columns for
+hops, exchanges and Green function probes. Only accepted moves replace the
+saved block and inverse. A singular proposal has zero amplitude. When all
+electrons change or at least 32 columns change, Julia rebuilds the full
+block. Drift and reweighting also use a separate full evaluation.
 
 Set `MVMC_BF_PF_UPDATE_CHECK=1` to check the `legacy` sampler against
 independent full factorizations. Rank zero writes cumulative hopping and
@@ -124,9 +145,33 @@ SR step to `<prefix>.rank<world rank>`. The report includes the local
 projection range, accept and reject counts and maximum Slater, Pfaffian
 and inverse differences. Split chains share the leader's statistics.
 Ranks without local projections write zero for the Pfaffian and inverse
-differences. Julia counts selected rows from changed pairs of occupied
-endpoints in column updates, so the two `row_select` counts can differ
-from C. Either check can run independently.
+differences. The two `row_select` counters cover hopping, exchange and
+rollback. They count additional occupied rows whose entries change at
+any endpoint, including empty ones. The first moved electron is already
+on the list and does not count. The second counter restricts this to rows
+with fewer than `Ne` changed entries. Either check can run independently.
+
+With antiparallel orbitals on the full rebuild path,
+`MVMC_BF_MULTI_QP_STATE_CHECK=1` checks particle labels, occupations and
+cached trial amplitudes against a fresh factorization. The split leader
+reports counts on stderr for each bin or SR step, counting one copy per
+rank as in C. Julia checks the shared chain once. The run stops on a
+discrepancy or if no proposal is accepted or none is rejected.
+`MVMC_BF_MULTI_QP_INJECT_REBUILD_FAILURE=1` also enables the check and
+discards the first valid hopping trial before retrying it without drawing
+another random number. An unused injection fails the check.
+
+Two additional test controls affect the canonical antiparallel path.
+`MVMC_BF_CANONICAL_GREEN_INJECT_FAILURE` takes `real1`, `real2`,
+`complex1` or `complex2`. It fails a Green function that requires a
+rebuild of the indicated arithmetic and order. A contraction may reduce
+a two-body term to one hop. The observable loop uses complex arithmetic
+even for real parameters. Setting `MVMC_BF_CANONICAL_PF_INJECT_ZERO` to
+any value, including `0`, zeros the first component of each nonempty
+projection range for trial moves and the first component of the full
+range for Green functions. Provisional accepts must still pass the full
+recalculation with the same random draw. **Unset both variables before
+production runs.** Zero injection changes both sampling and observables.
 
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
@@ -210,6 +255,64 @@ also checks restoration of the caller's Slater matrix. Setting
 fixture (four particles and `Nrange = 3`) for the diagnostic. The
 `configuration` row always describes the fixture. The
 `fixed_configuration` flag records whether it was used.
+
+## BackFlow N-body samples
+
+Set `MVMC_BF_NBODY_COMPONENT_DUMP` to a path to check the antiparallel
+Slater matrix and Pfaffians on the first sample of each bin or optimization
+step. The output rank replaces the previous file. The check compares a
+pivoted LU factorization of the up/down block with a partial skew
+factorization of the full matrix. It also tests a zero matrix and invalid
+workspaces. The three `pf_invalid_*_status` fields should be 3.
+`pf_max_abs_diff` is an absolute difference and depends on the scale of the
+Pfaffians.
+
+Two additional diagnostics exercise contractions, blocked moves, and
+one- through four-particle moves on the first sample. Set the appropriate
+variable to an output file. The output rank replaces the file at each
+optimization step or bin. The checks compare Green functions against
+independent particle moves and full Pfaffian rebuilds. They also check
+that overlapping workspaces are rejected. With `MVMC_BF_NBODY_STATE_CHECK=1`
+they deliberately perturb the base Slater matrix, Pfaffian and inverse
+in a private workspace.
+
+- `MVMC_BF_NBODY_DISPATCH_DUMP` requires antiparallel BackFlow with
+  exactly two occupied or exactly two empty sites per spin, at least two
+  of each, a normal projection parameter and a nonzero four-particle probe.
+- `MVMC_BF_FSZ_NBODY_DISPATCH_DUMP` requires general orbitals with at least
+  four occupied and four empty spin-orbitals. The probes must exercise all
+  spin-change categories and produce a nonzero imaginary component.
+
+These are small-system tests. The general-orbital check enumerates all
+ordered pairs of different destinations and all ordered triples for a
+fixed source triple. A failed requirement or a comparison error above
+`1e-11` stops the run after the report is written.
+
+Set `MVMC_BF_NBODY_ORACLE_DUMP` to a file path for a complex BackFlow
+PhysCal run with at least one `NBodyG` or `NBodyInterAll` term. An empty
+value or `0` disables the trace. Each bin replaces the previous one. Under
+MPI each rank writes a separate `.rank0000`, `.rank0001`, … file, including
+an empty file for a rank without samples.
+
+Rows follow the original sample order, including repeated occupations.
+For each sample the `g` rows precede the `h` rows. Sample and term numbers
+start at zero. Each row records the original and reduced order, the
+occupations, independently rebuilt amplitudes, the measured Green function
+and the coefficient. For a blocked move, `target_valid` is zero and
+`target_occ` shows the partial occupation when the move failed. For a
+valid move, the Green function should equal the fermionic sign times
+`conj(target_psi / base_psi)`.
+
+`MVMC_BF_NBODY_STATE_CHECK=1` checks the accepted configuration and
+amplitude against a fresh rebuild before each N-body evaluation. When
+updates use a cached inverse, it also verifies the Pfaffians and inverses.
+It checks again for changes to the accepted state after the evaluation.
+Use `0` to disable the check.
+
+For failure tests only, pair `MVMC_BF_NBODY_INJECT_STAGE` with
+`MVMC_BF_NBODY_INJECT_TERM`, a zero-based decimal index in either list.
+The `workspace` stage always fails for that term. The `candidate` and
+`pfaffian` stages apply only when at least one hop survives contraction.
 
 ## Power-Lanczos diagnostics
 

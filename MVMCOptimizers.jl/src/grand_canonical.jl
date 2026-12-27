@@ -99,7 +99,7 @@ end
 
 function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
                              timer = CTIMER_DISABLED, kfull = 32, bf_checks = nothing,
-                             stats = GCComponentStats()) where {K}
+                             stats = GCComponentStats(), complex_pair = false) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -116,9 +116,12 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     boundary_zero = data.modpara.grand_canonical &&
                     gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
     check = bf_check_workspace(data, bf_checks)
+    trial = bf_path === :legacy ?
+        BFPairTrial(complex_pair || get_all_complex_flag(data) ? ComplexF64 : Float64,
+                    data.modpara.nelec) : nothing
     updates = bf_path in (:fsz, :legacy) ?
         BFUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
-                  data.modpara.nsite, kfull, check, bf_checks) : nothing
+                  data.modpara.nsite, kfull, check, bf_checks; pair = trial) : nothing
     if bf_path === :fsz && timer.profile !== nothing
         timer.profile.kfull = kfull
     end
@@ -135,7 +138,8 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
         isempty(data.bf_params) ? nothing :
-            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates),
+            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates,
+                          nbody = bf_nbody_options(data), complex_pair),
         data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
             GCGreen(K, data, counts) : nothing,
         stats,
@@ -199,7 +203,13 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     record = data.modpara.grand_canonical && 2sites <= GC_CACHE_BITS && length(weights) > 1
     nodes = nothing
     envelope = 0.0
+    pair = cache.backflow === nothing ? nothing : cache.backflow.pair
     for q in eachindex(weights)
+        if pair !== nothing && n == 2size(pair.f, 1)
+            pf, _ = bf_pair_factor!(pair, cache.slater, cfg.ele_idx, sites, q)
+            amplitude += weights[q]*pf
+            continue
+        end
         offset = (q-1)*(2sites)^2
         for j = 1:n, i = 1:n
             matrix[i, j] = cache.slater[offset+cfg.ele_idx[i]*2sites+cfg.ele_idx[j]+1]
@@ -521,11 +531,19 @@ function fock_apply(mask, ops)
     return next, parity ? -1.0 : 1.0
 end
 
-function gc_green(cache, mask, amplitude, ops)
+function gc_green(cache, mask, amplitude, ops, kind=:none, index=-1)
     next, sign=fock_apply(mask, ops)
     next == mask && return complex(sign)
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
-    psi, proj = if updates !== nothing
+    check = kind === :none || cache.backflow === nothing ? nothing : cache.backflow.green_check
+    if check !== nothing
+        # Contractions of a two-body term can leave a single hop.
+        order = count_ones(xor(mask, next))÷2
+        bf_green_failure(check, kind, order, index, length(ops)÷2)
+    end
+    psi, proj = if check !== nothing && check.zero_first
+        bf_zero_first!(cache, next)
+    elseif updates !== nothing
         bf_trial!(updates, cache, mask, next)
     elseif cache.green !== nothing
         gc_green_candidate!(cache.green, cache, mask, next, amplitude[1])
@@ -542,52 +560,61 @@ gc_anomalous(n, term) = begin
     term.create ? (a, -b) : (-a, b)
 end
 
-function gc_nbody(cache, mask, amplitude, term)
+function gc_nbody(cache, mask, amplitude, term, index = -1, kind = :NBodyG)
     n = cache.data.modpara.nsite
     ops = Int[]
     for pair in term.factors
         append!(ops, gc_pair(n, pair...))
     end
+    if cache.backflow !== nothing && cache.backflow.nbody !== nothing
+        return bf_checked_nbody!(cache, mask, amplitude, ops, index, kind)
+    end
     return gc_green(cache, mask, amplitude, ops)
 end
 
 function gc_local_energy(cache, mask, amplitude)
+    green(ops, k) = gc_green(cache, mask, amplitude, ops, :energy, k)
+    nbody(t, k) = gc_nbody(cache, mask, amplitude, t, k, :NBodyInterAll)
+    return gc_hamiltonian(cache, mask, green, nbody)
+end
+
+# Keep the Hamiltonian term order the same for sorted Fock amplitudes
+# and for measurements with explicitly labelled particles.
+function gc_hamiltonian(cache, mask, green, nbody)
     d = cache.data
     n = d.modpara.nsite
     energy = _lanczos_hamiltonian0(d, gc_config!(cache, mask))
-    for t in d.transfer_terms
-        energy -=
-            t.value*gc_green(
-                cache,
-                mask,
-                amplitude,
-                gc_pair(n, t.site1, t.spin1, t.site2, t.spin2),
-            )
+    for (k, t) in enumerate(d.transfer_terms)
+        energy -= t.value*green(gc_pair(n, t.site1, t.spin1, t.site2, t.spin2), k-1)
     end
+    index = 0
     for t in d.pair_hop_terms
         i, j = t.site1+1, t.site2+1
-        energy += t.value*gc_green(cache, mask, amplitude, (i, -j, i+n, -j-n))
+        energy += t.value*green((i, -j, i+n, -j-n), index)
+        index += 1
     end
     for t in d.exchange_terms
         i, j = t.site1+1, t.site2+1
         energy +=
             t.value*(
-                gc_green(cache, mask, amplitude, (i, -j, j+n, -i-n)) +
-                gc_green(cache, mask, amplitude, (i+n, -j-n, j, -i))
+                green((i, -j, j+n, -i-n), index) +
+                green((i+n, -j-n, j, -i), index)
             )
+        index += 1
     end
     for t in d.inter_all_terms
         ops = (
             gc_pair(n, t.site0, t.spin0, t.site1, t.spin1)...,
             gc_pair(n, t.site2, t.spin2, t.site3, t.spin3)...,
         )
-        energy += t.value*gc_green(cache, mask, amplitude, ops)
+        energy += t.value*green(ops, index)
+        index += 1
     end
-    for t in d.nbody_inter_all
-        energy += t.value*gc_nbody(cache, mask, amplitude, t)
+    for (k, t) in enumerate(d.nbody_inter_all)
+        energy += t.value*nbody(t, k-1)
     end
     for t in d.anomalous_terms
-        energy += t.value*gc_green(cache, mask, amplitude, gc_anomalous(n, t))
+        energy += t.value*green(gc_anomalous(n, t), -1)
     end
     return energy
 end
@@ -600,7 +627,7 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
     gc_accumulate_energy!(state, mask, n, w, number, energy, !d.modpara.grand_canonical)
     phys = state.phys_quantities
     for (k, pair) in enumerate(phys.cis_ajs_idx)
-        g = gc_green(cache, mask, amplitude, gc_pair(n, pair...))
+        g = gc_green(cache, mask, amplitude, gc_pair(n, pair...), :observable, k-1)
         phys.local_cis_ajs[k] = g
         phys.phys_cis_ajs[k] += w*g
     end
@@ -610,11 +637,11 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
             gc_pair(n, t.site1, t.spin1==:down, t.site2, t.spin2==:down)...,
             gc_pair(n, t.site3, t.spin3==:down, t.site4, t.spin4==:down)...,
         )
-        phys.phys_cis_ajs_ckt_alt_dc[k] += w*gc_green(cache, mask, amplitude, ops)
+        phys.phys_cis_ajs_ckt_alt_dc[k] += w*gc_green(cache, mask, amplitude, ops, :observable, k-1)
     end
     accumulate_twist!(phys.phys_twist, d.twist, mask, w)
     for (k, t) in enumerate(d.nbody_g)
-        phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, t)
+        phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, t, k-1)
     end
     for (k, t) in enumerate(d.anomalous_g)
         anomalous[k] += w*gc_green(cache, mask, amplitude, gc_anomalous(n, t))

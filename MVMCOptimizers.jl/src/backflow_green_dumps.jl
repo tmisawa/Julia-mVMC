@@ -26,7 +26,8 @@ function bf_green_reference!(cache, base)
     end
     anchor = u === nothing ? nothing :
         (reference = copy(u.reference), labels = copy(u.labels), pf = copy(u.pf),
-         inverse = copy(u.inverse), regular = u.regular, accepted = u.accepted)
+         inverse = copy(u.inverse), regular = u.regular, accepted = u.accepted,
+         pair = u.pair === nothing ? nothing : copy(u.pair.reference))
     cfg = gc_config!(cache, mask)
     counts = similar(cfg.ele_proj_cnt)
     make_proj_cnt!(counts, cfg.ele_num, cache.data)
@@ -40,7 +41,8 @@ function bf_green_unchanged(cache, mask, ref)
     a = ref.anchor
     return u.anchor == mask && u.regular == a.regular && u.accepted == a.accepted &&
            u.reference == a.reference && u.labels == a.labels &&
-           isequal(u.pf, a.pf) && isequal(u.inverse, a.inverse)
+           isequal(u.pf, a.pf) && isequal(u.inverse, a.inverse) &&
+           (u.pair === nothing || isequal(u.pair.reference, a.pair))
 end
 
 function bf_green_compare!(stats, audit, labels, base, ref, ops, at)
@@ -49,7 +51,7 @@ function bf_green_compare!(stats, audit, labels, base, ref, ops, at)
         return
     end
     probe = audit.probe
-    fast = gc_green(probe, base.mask, ref.amplitude, ops)
+    fast = gc_green(probe, base.mask, ref.amplitude, ops, :diagnostic, at[1])
     stats.checked += 1
     stats.changed += !bf_green_unchanged(probe, base.mask, ref)
     mask = base.mask

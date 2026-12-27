@@ -85,3 +85,76 @@ end
     end
     @test counts.warnings == 3
 end
+
+@testset "Antiparallel BackFlow pairing block" begin
+    M = MVMCOptimizers
+    rng = MersenneTwister(10392)
+    for T in (Float64, ComplexF64), m in (1, 2, 3, 4, 7, 16, 31, 64)
+        L = m + 3
+        labels = [randperm(rng, L)[1:m] .- 1; randperm(rng, L)[1:m] .+ (L-1)]
+        up, down = labels[1:m] .+ 1, labels[m+1:end] .+ 1
+        A = randn(rng, T, m, m) / sqrt(m)
+        S = zeros(T, 2L, 2L)
+        S[up, down] .= A
+        S[down, up] .= -transpose(A)
+        slater = [zeros(T, (2L)^2); vec(copy(transpose(S)))]
+        b = M.BFPairFactor(T, m)
+        B = fill(complex(NaN, NaN), 2m, 2m)
+        pf, regular = M.bf_pair_factor!(b, slater, labels, L, 2, B)
+        @test regular
+        @test pf ≈ (-1)^(m*(m-1)÷2) * det(A) rtol=1e-12
+        @test pf == first(M.bf_pair_factor!(b, slater, labels, L, 2))
+        @test B == -transpose(B)
+        @test norm(S[labels.+1, labels.+1] * B + I, Inf) < 1e-10
+        @test all(iszero, B[1:m,1:m])
+        @test all(iszero, B[m+1:end,m+1:end])
+        # A singular trial is a valid zero Pfaffian. It does not replace
+        # the accepted inverse with the inverse of a singular matrix.
+        old = copy(B)
+        @test M.bf_pair_factor!(b, slater, labels, L, 1, B) == (0im, false)
+        @test old == B
+        @test_throws DimensionMismatch M.bf_pair_factor!(b, slater, labels, L, 3)
+        @test_throws ArgumentError M.bf_pair_factor!(b, slater, reverse(labels), L, 2)
+    end
+end
+
+@testset "Staged antiparallel columns in sorted order" begin
+    M = MVMCOptimizers
+    rng = MersenneTwister(51377)
+    for T in (Float64, ComplexF64), m in (2, 3, 6, 16, 33, 64)
+        pair = M.BFPairTrial(T, m)
+        u = M.BFUpdates(UInt64, 2m, 1, m, 32; pair)
+        original = randn(rng, T, m, m) / sqrt(m)
+        copyto!(pair.reference, original)
+        # One up and one down endpoint changed. Both the common entry and
+        # the unaffected submatrix move when the old labels are sorted.
+        new = copy(original)
+        new[1,:] .= randn(rng, T, m)
+        new[:,end] .= randn(rng, T, m)
+        u.order .= [randperm(rng, m); randperm(rng, m) .+ m]
+        u.trial .= u.order .- 1
+        u.positions[u.trial[1]+1] = 1
+        u.positions[u.trial[end]+1] = 2
+        u.columns[m+1:end,1,1] .= new[1,:]
+        u.columns[1:m,2,1] .= -new[:,end]
+        sorted = new[invperm(u.order[1:m]), invperm(u.order[m+1:end] .- m)]
+        weight = 0.2 + 0.1im
+        psi = M.bf_pair_trial!(pair, u, weight)
+        @test psi ≈ weight * (-1)^(m÷2) * det(sorted) rtol=1e-11
+        @test pair.reference == original
+        @test pair.proposal == sorted
+        @test M.bf_commit!(u)
+        @test pair.reference == sorted
+        @test norm(sorted * u.inverse[m+1:end,1:m,1] + I, Inf) < 1e-10
+        saved = copy(u.inverse)
+        fill!(u.columns, 0)
+        @test M.bf_pair_trial!(pair, u, weight) === nothing
+        @test u.inverse == saved
+        @test pair.reference == sorted
+        anchor = (; old_reference=copy(u.reference), old_labels=copy(u.labels),
+                    old_pf=copy(u.pf), old_inverse=saved, old_pair=copy(sorted))
+        @test isnothing(M.bf_check_reject!(anchor, u, u.anchor))
+        pair.reference[1,1] += 1
+        @test_throws ErrorException M.bf_check_reject!(anchor, u, u.anchor)
+    end
+end
