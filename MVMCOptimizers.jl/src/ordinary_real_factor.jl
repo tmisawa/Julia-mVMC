@@ -1,9 +1,11 @@
-# Ordinary real upper/normal DSKTF2, translated from Michael Wimmer's
+# Ordinary real upper/normal and upper/partial DSKTF2, translated from Michael Wimmer's
 # PFAPACK (LAPACK-style modified BSD-3); redistribution follows the
 # original LAPACK copyright notices and full license reproduced with the
 # source-adjacent ordinary_real_factor.LICENSE. See dsktf2.f:208-260 and
 # dskr2.f:162-178. This private port does not modify PfaPack methods.
-function _ordinary_dsktf2_c_order!(A::AbstractMatrix{Float64}, ipiv::Vector{<:Integer})
+function _ordinary_dsktf2_c_order!(
+    A::AbstractMatrix{Float64}, ipiv::Vector{<:Integer}, ::Val{partial}=Val(false),
+) where {partial}
     Base.require_one_based_indexing(A, ipiv)
     n = size(A, 1)
     size(A, 2) == n || throw(ArgumentError("Matrix must be square"))
@@ -15,7 +17,8 @@ function _ordinary_dsktf2_c_order!(A::AbstractMatrix{Float64}, ipiv::Vector{<:In
         ipiv[i] = i
     end
     info = 0
-    @inbounds for k in n:-1:2
+    step = partial ? 2 : 1
+    @inbounds for k in n:-step:2
         kp, colmax = _ordinary_pivot(A, k)
         kk = k - 1
         if colmax == 0.0

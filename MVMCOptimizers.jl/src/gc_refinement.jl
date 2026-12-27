@@ -208,17 +208,18 @@ function gc_refined_step!(r, current, proposal, u)
     return true
 end
 
-function gc_final_walk(mask, cache, rng, n, weight, wave, r)
-    w = weight(mask)
+function gc_final_walk(mask, cache, rng, n, logweight, wave, r)
+    w = logweight(mask)
     for _ in 1:n
         proposed = power_neighbor(mask, cache, rng)
         u = Float64(power_word!(rng)>>11)*0x1p-53
-        v = weight(proposed)
-        ordinary = u*w < v
-        uncertain = !isfinite(v) || v <= eps(Float64)^2*w ||
+        v = logweight(proposed)
+        difference = (v-w) - log(u)
+        ordinary = difference > 0
+        uncertain = !isfinite(v) || !isfinite(w) || v-w <= 2log(eps(Float64)) ||
             haskey(r.energies, mask) || haskey(r.energies, proposed) ||
-            abs(u*w-v) <= 16eps(Float64)*max(u*w, v) ||
-            (ordinary && !isfinite(wave(proposed, 1)/wave(proposed, 0)))
+            abs(difference) <= 16eps(Float64) ||
+            (ordinary && !isfinite(power_ratio(wave(proposed, 1), wave(proposed, 0))))
         if uncertain ? gc_refined_step!(r, mask, proposed, u) : ordinary
             mask, w = proposed, v
         end

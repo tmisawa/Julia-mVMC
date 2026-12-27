@@ -117,19 +117,25 @@ function nbody_pfaffians!(pf::Vector{T}, mat, slater, piv, idx, old, data, state
     return pf
 end
 
-function _full_pfaffians!(pf::Vector{T}, mat, slater, piv, idx, sites, full_indices=false) where {T}
+function _fill_full_slater!(mat, slater, idx, sites, q, full_indices=false)
     ne = full_indices ? length(idx) : length(idx) ÷ 2
+    n = length(idx)
+    offset = (q - 1) * (2sites)^2
+    for i = 1:n
+        ri = idx[i] + (i > ne ? sites : 0)
+        for j = 1:n
+            rj = idx[j] + (j > ne ? sites : 0)
+            mat[j, i] = -slater[offset+ri*2sites+rj+1]
+        end
+    end
+    return mat
+end
+
+function _full_pfaffians!(pf::Vector{T}, mat, slater, piv, idx, sites, full_indices=false) where {T}
     n = length(idx)
     factor! = T === Float64 ? _ordinary_dsktf2_c_order! : _ordinary_zsktf2_c_order!
     for q in eachindex(pf)
-        offset = (q - 1) * (2sites)^2
-        for i = 1:n
-            ri = idx[i] + (i > ne ? sites : 0)
-            for j = 1:n
-                rj = idx[j] + (j > ne ? sites : 0)
-                mat[j, i] = -slater[offset+ri*2sites+rj+1]
-            end
-        end
+        _fill_full_slater!(mat, slater, idx, sites, q, full_indices)
         # A singular projection component contributes zero to the sum.
         pf[q] = _full_skew_usable(factor!(mat, piv), mat) ? utu2pfa(n, mat, n, piv) : zero(T)
     end

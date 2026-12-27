@@ -67,15 +67,20 @@ function gc_inverse!(B::StridedMatrix{ComplexF64}, work::Matrix{ComplexF64})
     return info[] == 0
 end
 
-# A small pivot rules out a reliable inverse but does not zero the
-# Pfaffian. A singular component may become regular on the next move.
-function gc_component!(cache, labels, n, q, u=nothing)
-    n == 0 && return one(ComplexF64), true
+function gc_component_matrix!(cache, labels, n, q)
     A = view(cache.matrix, 1:n, 1:n)
     for j in 1:n, i in 1:n
         A[i,j] = -gc_slater(cache, q, labels[i], labels[j])
     end
     all(isfinite, A) || error("Nonfinite grand canonical Slater element")
+    return A
+end
+
+# A small pivot rules out a reliable inverse but does not zero the
+# Pfaffian. A singular component may become regular on the next move.
+function gc_component!(cache, labels, n, q, u=nothing)
+    n == 0 && return one(ComplexF64), true
+    A = gc_component_matrix!(cache, labels, n, q)
     if u !== nothing
         copyto!(view(u.original, 1:n, 1:n), A)
     end

@@ -90,6 +90,7 @@ end
     include("../test_unit/test_unit_physcal_factored_green.jl")
     include("../test_unit/test_unit_lanczos_pfaffians.jl")
     include("../test_unit/test_unit_lanczos_gevp.jl")
+    include("../test_unit/test_unit_lanczos_scale.jl")
     include("../test_unit/test_unit_fsz_native_contract.jl")
     include("../test_unit/test_unit_full_skew.jl")
     include("../test_unit/test_unit_ordinary_pivot.jl")

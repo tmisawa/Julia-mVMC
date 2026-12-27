@@ -35,10 +35,13 @@ end
 
 function LanczosPowerCache(data)
     n = data.modpara.nsite
-    return _power_cache(n <= 32 ? UInt64 : n <= 64 ? UInt128 : BigInt, data)
+    K = n <= 32 ? UInt64 : n <= 64 ? UInt128 : BigInt
+    cfg, moves = _power_setup(K, data)
+    return LanczosPowerCache(ntuple(_ -> Dict{K,ComplexF64}(), 4), cfg,
+                             copy(cfg.ele_proj_cnt), moves)
 end
 
-function _power_cache(::Type{K}, data) where {K}
+function _power_setup(::Type{K}, data) where {K}
     n = data.modpara.nsite
     moves = Tuple{K,K,K,ComplexF64}[]
     bit(i) = one(K) << i
@@ -61,7 +64,7 @@ function _power_cache(::Type{K}, data) where {K}
         zeros(Int, 2n),
         counts,
     )
-    return LanczosPowerCache(ntuple(_ -> Dict{K,ComplexF64}(), 4), cfg, copy(counts), moves)
+    return cfg, moves
 end
 
 function _power_config!(cache, mask, n)

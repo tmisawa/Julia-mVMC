@@ -1,7 +1,7 @@
 # Basis (ψ, H′ψ) and its image (Hψ, HH′ψ). Keep the written CACA
 # order, including contractions when two factors share an orbital.
 struct IndependentPower{K}
-    base::LanczosPowerCache{K}
+    base::FixedPowerCache{K}
     physical::Vector{Tuple{NTuple{4,Int},Float64}}
     basis::Vector{Tuple{NTuple{4,Int},Float64}}
     counts::Dict{K,Int}
@@ -57,22 +57,25 @@ function independent_cache(data, complex_mode)
             onebody ? -t.value : t.value,
         )
     end
-    base=LanczosPowerCache(data)
-    return IndependentPower(base, physical, basis, Dict{keytype(base.powers[1]),Int}())
+    base=fixed_power_cache(data)
+    return IndependentPower(base, physical, basis, Dict{keytype(base.tables[1]),Int}())
 end
 
-function independent_value!(cache, x, k, data, state)::ComplexF64
-    k==0 && return _power!(cache.base, x, 0, data, state, false)
-    table=cache.base.powers[k+1]
+function independent_value!(cache, x, k, data, state)::KrylovAmplitude
+    k==0 && return fixed_scaled_power!(cache.base, x, 0, data, state, false)
+    table=cache.base.tables[k+1]
     haskey(table, x) && return table[x]
-    count=0
-    result=zero(ComplexF64)
+    row=cache.base.rows[k]
+    empty!(row.moves)
     for (ops, t) in (k==1 ? cache.basis : cache.physical)
         y, sgn=fock_apply(x, ops)
         iszero(sgn) && continue
-        count+=1
-        result+=(sgn*t)*independent_value!(cache, y, max(0, k-2), data, state)
+        push!(row.moves, (y, sgn*t))
     end
-    k==3 && (cache.counts[x]=2count)
+    # Count the raw physical transitions for both images before merging.
+    k==3 && (cache.counts[x]=2 * length(row.moves))
+    result=power_apply!(row) do y
+        independent_value!(cache, y, max(0, k-2), data, state)
+    end
     return table[x]=result
 end
