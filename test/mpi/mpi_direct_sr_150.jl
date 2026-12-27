@@ -246,6 +246,29 @@ function compare_split_fsz_lanczos(rank, split_size, samples, energies)
         rows = readlines(path * ".rank" * lpad(string(rank), 4, '0'))
         lo, hi = MVMCOptimizers.split_loop(samples, rank % split_size, split_size)
         @test [parse(Int, split(row)[2]) for row in rows] == collect(lo:(hi-1))
+        if split_size == 2 && samples == 101
+            # Parent rank 3 owns the last sample of the second chain.
+            # The first chain has the same sample indices and keeps them all.
+            function selected(out)
+                run_phys_cal_from_namelist(joinpath(input, "namelist.def");
+                    mode=:fsz, opt_para=joinpath(input, "initial.def"),
+                    output_dir=joinpath(dir, out))
+            end
+            withenv("MVMC_LANCZOS_TEST_NONFINITE_SAMPLE"=>"100",
+                    "MVMC_LANCZOS_TEST_NONFINITE_PARENT_RANK"=>"3",
+                    "MVMC_LANCZOS_ORACLE_DUMP"=>path) do
+                @test selected("filtered").status == 0
+                kept = readlines(path * ".rank" * lpad(string(rank), 4, '0'))
+                @test kept == (rank == 3 ? rows[1:end-1] : rows)
+                if rank == 0
+                    file = joinpath(dir, "filtered", "zvo_ls_support_001.dat")
+                    @test parse(Float64, first(split(last(readlines(file))))) == 201
+                end
+            end
+            withenv("MVMC_LANCZOS_TEST_NONFINITE_PARENT_RANK"=>(rank == 3 ? "4" : nothing)) do
+                @test_throws (rank == 3 ? "parent communicator rank" : "another rank") selected("bad")
+            end
+        end
         rank == 0 || return
         for (bin, expected) in enumerate(energies)
             suffix = lpad(string(bin), 3, '0') * ".dat"
@@ -534,14 +557,44 @@ try
         check_backflow_rebuild(rank)
         M = MVMCOptimizers
         ctx = M.build_parallel_context(2)
+        # Pfaffian faults select a world rank and only its chain retries
+        # sampling. Inverse faults select a local rank in each chain.
+        withenv("MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS"=>"2",
+                "MVMC_BF_FSZ_PF_UPDATE_INJECT_RANK"=>"3",
+                "MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE"=>"4",
+                "MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK"=>"1") do
+            opts = M.bf_fsz_check_options(ctx)
+            @test opts.force_pf == (rank == 3)
+            @test opts.force_sample_pf == (rank >= 2)
+            @test opts.force_inverse
+        end
+        withenv("MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE"=>"1",
+                "MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK"=>"2") do
+            @test M.bf_fsz_check_options(ctx) === nothing
+        end
+        withenv("MVMC_BF_FSZ_INV_GEMM_CHECK" => (rank == 0 ? "1" : "0"),
+                "MVMC_BF_FSZ_INV_DETAIL_PROFILE" => (rank == 0 ? "1" : "0")) do
+            timer = M.profile_bf_timer(M.CTimer(true), (; bf_params=[1.0]), ctx)
+            inv = timer.profile.inverse
+            inv.calls = rank + 1
+            inv.difference = 1e-14 * (rank + 1)
+            inv.seconds[4] = rank + 1
+            M.reduce_bf_profile!(timer.profile, ctx)
+            @test inv.calls == 10 && inv.difference == 4e-14
+            @test inv.seconds[4] == rank + 1 && inv.max_seconds[4] == 4.0
+        end
         withenv("MVMC_BF_PROFILE" => (rank == 0 ? "1" : "0")) do
             timer = M.profile_bf_timer(M.CTimer(true), (; bf_params=[1.0]), ctx)
             p = timer.profile
             @test p !== nothing
             p.counters[940] += rank + 1
+            p.materialized[3] = rank + 1
+            p.inverse.checks .= (rank + 1, 4 - rank, rank * 2)
             M.bf_record_sizes!(p.sample, rank, rank + 1, 4)
             M.reduce_bf_profile!(p, ctx)
             @test p.counters[940] == 10
+            @test p.materialized[3] == 10
+            @test p.inverse.checks == [4.0, 4.0, 6.0]
             @test p.sample.changed[1:4] == ones(Int, 4)
             @test p.sample.affected[2:5] == ones(Int, 4)
             @test p.sample.ratios == [0, 0, 0, 1, 1, 1, 0, 1]

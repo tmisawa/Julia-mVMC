@@ -106,7 +106,8 @@ end
         function setup(path, threshold=32)
             slater_matrix = (; slater_elm=zeros(ComplexF64, 2*(2L)^2))
             state = (; slater_matrix, electron_config=(;counter=zeros(Int, 6)))
-            bf_checks = path === :fsz ? M.BFCheckOptions(check_green=true) : nothing
+            bf_checks = path === :fsz ? M.BFCheckOptions(check_green=true, multi_move=true,
+                c2_state=true, c2_buffer=true) : nothing
             return M.GrandCanonicalCache(UInt64, d, state; bf_path=path, kfull=threshold, bf_checks)
         end
         direct = setup(:canonical)

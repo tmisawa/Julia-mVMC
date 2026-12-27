@@ -5,9 +5,11 @@ mutable struct BFUpdates{K,P}
     pair::P
     check::Union{Nothing,BFUpdateCheck}
     force_pf::Bool
+    force_sample_pf::Bool
     force_inverse::Bool
     permute_labels::Bool
     anchor::Union{Nothing,K}
+    retry_inverse::Union{Nothing,K}
     regular::Bool
     path::Symbol
     accepted::Int
@@ -40,9 +42,10 @@ function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing;
     h = pair === nothing ? k : 0
     return BFUpdates{K,typeof(pair)}(
         pair,
-        check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_inverse,
+        check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_sample_pf,
+        opts !== nothing && opts.force_inverse,
         opts !== nothing && opts.permute_labels,
-        nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
+        nothing, nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, m, m), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, m, 2h, nq),
@@ -61,7 +64,7 @@ end
 # A generic LU inverse has a small symmetric part. Remove it before the
 # skew update, where large intermediates could amplify it. Reject skew
 # errors above the C solver's 1e-9 relative limit before projecting.
-function bf_skew!(A)
+function bf_skew!(A, profile=nothing)
     norm2 = 1.0
     skew2 = 0.0
     for j in axes(A,2)
@@ -75,6 +78,9 @@ function bf_skew!(A)
             A[j,i] = -A[i,j]
         end
     end
+    if profile !== nothing && profile.counters && isfinite(norm2) && isfinite(skew2)
+        profile.checks[2] = max(profile.checks[2], sqrt(skew2/norm2))
+    end
     return isfinite(norm2) && skew2 <= 1e-18*norm2
 end
 
@@ -83,6 +89,10 @@ function bf_anchor!(u, cache, mask, L)
         n = length(u.labels)
         cfg = gc_config!(cache, mask)
         bf_slater!(cache, cfg, n, L)
+        if u.retry_inverse !== nothing
+            u.retry_inverse == mask && bf_materialize!(cache.backflow.timer.profile, 6)
+            u.retry_inverse = nothing
+        end
         copyto!(u.labels, 1, cfg.ele_idx, 1, n)
         copyto!(u.reference, cfg.ele_num)
         u.regular = true
@@ -133,9 +143,9 @@ function bf_trial_order!(u, basis, cfg, L)
 end
 
 # Keep W = [BV-E BE] and M for the inverse update on acceptance.
-function bf_pf_ratio!(u, q)
+function bf_pf_ratio!(u, q, inverse=u.inverse)
     k = length(u.affected)
-    B = view(u.inverse, :, :, q)
+    B = view(inverse, :, :, q)
     V = view(u.columns, :, 1:k, q)
     W = view(u.update, :, 1:2k, q)
     X = view(W, :, 1:k)
@@ -190,12 +200,12 @@ function bf_trial_columns!(u, cache, L)
     return nothing
 end
 
-function bf_try_pf!(u, cache, parity)
+function bf_try_pf!(u, cache, parity, old_pf=u.pf, inverse=u.inverse)
     envelope = 0.0
     psi = zero(ComplexF64)
     weights = gc_weights(cache)
     for q in eachindex(weights)
-        pf = parity * bf_pf_ratio!(u, q) * u.pf[q]
+        pf = parity * bf_pf_ratio!(u, q, inverse) * old_pf[q]
         isfinite(pf) && !iszero(pf) || return nothing
         u.candidate[q] = pf
         term = weights[q] * pf
@@ -208,10 +218,26 @@ function bf_try_pf!(u, cache, parity)
     return psi
 end
 
-function bf_low_rank!(u, cache, current, proposed, L)
+function bf_staged_pf!(u, cache, parity, L)
+    bf_trial_columns!(u, cache, L)
+    timer = cache.backflow.timer
+    ctimer_start!(timer, 61)
+    psi = if u.pair !== nothing
+        bf_pair_trial!(u.pair, u, only(gc_weights(cache)))
+    elseif u.check !== nothing && u.check.options.explicit_pf
+        bf_explicit_pf!(u, cache, parity)
+    else
+        bf_try_pf!(u, cache, parity)
+    end
+    ctimer_stop!(timer, 61)
+    return psi
+end
+
+function bf_low_rank!(u, cache, current, proposed, L, force_pf, two_move=false)
     u.path = :direct
     n = length(u.labels)
-    if u.kfull == 1 || count_ones(proposed) != n || gc_projected_zero(cache, proposed, n)
+    multi = two_move && u.check.options.multi_move && !u.check.probed_multi
+    if (u.kfull == 1 && !multi) || count_ones(proposed) != n || gc_projected_zero(cache, proposed, n)
         return nothing
     end
     if !bf_anchor!(u, cache, current, L)
@@ -220,19 +246,27 @@ function bf_low_rank!(u, cache, current, proposed, L)
     end
     cfg = gc_config!(cache, proposed)
     parity = bf_trial_order!(u, cache.backflow, cfg, L)
+    multi && bf_check_multi_move!(u.check, u, current, proposed, L)
     k = length(u.affected)
     0 < k < min(n, u.kfull) || return nothing
-    bf_trial_columns!(u, cache, L)
-    timer = cache.backflow.timer
-    ctimer_start!(timer, 61)
-    psi = u.pair === nothing ? bf_try_pf!(u, cache, parity) :
-        bf_pair_trial!(u.pair, u, only(gc_weights(cache)))
-    ctimer_stop!(timer, 61)
-    if !cache.anti && u.check !== nothing
-        bf_check_fsz_trial!(u.check, u, current, proposed, psi)
+    if u.pair === nothing && u.check !== nothing
+        opts = u.check.options
+        (opts.pf_arguments || opts.column_arguments) && bf_check_pf_arguments!(u.check, u)
     end
-    if psi === nothing || u.force_pf
-        u.path = :fallback
+    psi = if two_move && u.check.options.c2_buffer
+        bf_check_column_buffer!(u.check, cache) do
+            bf_staged_pf!(u, cache, parity, L)
+        end
+    else
+        bf_staged_pf!(u, cache, parity, L)
+    end
+    if !cache.anti && u.check !== nothing
+        bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf, cache.backflow.timer.profile)
+    end
+    if psi === nothing || force_pf
+        # A forced Pfaffian retry leaves a valid set of columns and small
+        # factors. The accepted inverse can still use its own checked update.
+        u.path = psi !== nothing && !cache.anti ? :pf_retry : :fallback
         return nothing
     end
     make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, cache.data)
@@ -242,59 +276,108 @@ function bf_low_rank!(u, cache, current, proposed, L)
     return psi, proj
 end
 
-function bf_trial!(u, cache, current, proposed)
+function bf_trial!(u, cache, current, proposed; sampling=false)
     L = cache.data.modpara.nsite
-    value = bf_low_rank!(u, cache, current, proposed, L)
+    force_pf = sampling ? u.force_sample_pf : u.force_pf
+    two_move = !sampling && !cache.anti && u.check !== nothing &&
+               count_ones(xor(current, proposed)) == 4
+    state_check = two_move && u.check.options.c2_state
+    state_check && bf_check_snapshot!(u.check, u, cache, current, false)
+    value = bf_low_rank!(u, cache, current, proposed, L, force_pf, two_move)
     profile = cache.backflow.timer.profile
-    if profile !== nothing && !cache.anti
+    if bf_profile_enabled(profile) && !cache.anti
         stats = profile.sampling ? profile.sample : profile.green
         bf_profile_fsz!(stats, cache.backflow, current, proposed, L)
         id = u.path === :optimized ? 1 : u.path === :direct ? 2 : 3
         profile.paths[profile.sampling ? id : id+3] += 1
+        # A hit in the full-amplitude cache needs no candidate matrix.
+        if value === nothing && !haskey(cache.amplitudes, proposed) &&
+           !gc_projected_zero(cache, proposed, count_ones(proposed))
+            bf_materialize!(profile, profile.sampling ? id+2 : id-1)
+        end
     end
-    return value === nothing ? gc_amplitude!(cache, proposed) : value
+    result = value === nothing ? gc_amplitude!(cache, proposed) : value
+    state_check && bf_check_reject!(u.check, u, current)
+    return result
 end
 
 # Woodbury in the old label order. Verify the new columns before storing
 # the inverse in sorted order. A failed check invalidates the whole anchor.
-function bf_commit_component!(u, q)
+function bf_commit_component!(u, q, B=view(u.inverse, :, :, q), profile=nothing)
     k = length(u.affected)
     n = length(u.labels)
-    B = view(u.inverse, :, :, q)
     W = view(u.update, :, 1:2k, q)
     M = view(u.small, 1:2k, 1:2k, q)
     tmp = view(u.work, :, 1:2k)
-    gc_inverse!(M, u.factor) || return false
+    V = view(u.columns, :, 1:k, q)
+    check = profile !== nothing && profile.gemm
+    check && bf_check_staged_products!(profile, B, V, W, M, u.affected)
+    start = bf_inv_start(profile)
+    ok = gc_inverse!(M, u.factor)
+    start = bf_inv_stop!(profile, 4, start)
+    ok || return false
     mul!(tmp, W, M)
     C = copyto!(u.original, B)
     mul!(C, tmp, transpose(W), 1.0, 1.0)
-    bf_skew!(C) || return false
-    V = view(u.columns, :, 1:k, q)
+    if check
+        bf_check_gemm!(profile, tmp, W, M)
+        bf_check_gemm!(profile, C, tmp, transpose(W), B)
+    end
+    start = bf_inv_stop!(profile, 5, start)
+    collect_checks = profile !== nothing && profile.counters
+    check_start = collect_checks ? time_ns() : UInt64(0)
+    ok = bf_skew!(C, profile)
+    start = bf_inv_stop!(profile, 6, start)
+    if !ok
+        collect_checks && (profile.checks[1] += (time_ns()-check_start)*1e-9)
+        return false
+    end
     residual = view(tmp, :, 1:k)
     mul!(residual, C, V)
+    check && bf_check_gemm!(profile, residual, C, V)
     for j in 1:k
         residual[u.affected[j],j] -= 1
     end
     # Cap the absolute residual on changed rows as in pfupdate_fsz.c.
     # Use a tighter roundoff budget for short columns to limit drift
     # across successive accepted moves before a full refresh.
-    maximum(abs, residual) <= min(1e-9, 4096eps(Float64)*n) || return false
+    defect = maximum(abs, residual)
+    if collect_checks
+        profile.checks[1] += (time_ns()-check_start)*1e-9
+        isfinite(defect) && (profile.checks[3] = max(profile.checks[3], defect))
+    end
+    ok = defect <= min(1e-9, 4096eps(Float64)*n)
+    start = bf_inv_stop!(profile, 7, start)
+    ok || return false
     for j in 1:n, i in 1:n
         B[u.order[i],u.order[j]] = C[i,j]
     end
+    bf_inv_stop!(profile, 9, start)
     return true
 end
 
-function bf_commit!(u)
+function bf_commit!(u, profile=nothing)
     u.pair === nothing || return bf_pair_accept!(u.pair, u)
-    return all(q -> bf_commit_component!(u, q), eachindex(u.pf))
+    profile !== nothing && profile.gemm && (profile.calls += 1)
+    if u.check !== nothing
+        opts = u.check.options
+        opts.inverse_arguments && bf_check_inv_arguments!(u.check, u)
+        opts.explicit_inverse && return all(q -> bf_explicit_inverse!(u, q, profile), eachindex(u.pf))
+    end
+    return all(q -> bf_commit_component!(u, q, view(u.inverse, :, :, q), profile), eachindex(u.pf))
 end
 
 function bf_accept!(u, cache, proposed)
     timer = cache.backflow.timer
     ctimer_start!(timer, 63)
-    if u.path !== :optimized || u.force_inverse || !bf_commit!(u)
+    profile = timer.profile === nothing ? nothing : timer.profile.inverse
+    staged = u.path === :optimized || u.path === :pf_retry
+    if !staged || u.force_inverse || !bf_commit!(u, profile)
         u.anchor = nothing
+        # A failed inverse is rebuilt lazily at the next use of this mask.
+        if staged && !cache.anti && bf_profile_enabled(timer.profile)
+            u.retry_inverse = proposed
+        end
         id = u.path === :direct ? 8 : 9
     else
         id = 7
@@ -304,11 +387,11 @@ function bf_accept!(u, cache, proposed)
         u.accepted += 1
         u.anchor = proposed
         if !cache.anti && u.check !== nothing && u.check.options.check_inverse
-            bf_check_fsz_inverse!(u.check, u, proposed)
+            bf_check_fsz_inverse!(u.check, u, proposed, timer.profile)
         end
     end
     ctimer_stop!(timer, 63)
-    timer.profile === nothing || cache.anti || (timer.profile.paths[id] += 1)
+    bf_profile_enabled(timer.profile) && !cache.anti && (timer.profile.paths[id] += 1)
     u.path = :none
     return nothing
 end

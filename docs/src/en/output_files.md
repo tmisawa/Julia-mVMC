@@ -187,6 +187,44 @@ of order twice their count. Only accepted moves update the stored inverse.
 A singular component or an unreliable update triggers a full evaluation
 (`fallback`). A full evaluation can reuse an exact cached amplitude.
 
+The `full materialize` rows count actual full matrices built for Green
+functions and sampling. Cache hits need no new matrix. An inverse rebuilt
+after a failed update is counted when the sampler next uses that configuration.
+The `oracle` counts include independent checks. The `sample Slater commits`
+row counts accepted configurations by inverse update path. The `inverse checks`
+row reports the largest time spent checking inverses on any rank, the maximum
+relative antisymmetry error and the maximum residual on changed columns.
+
+Two inverse diagnostics can be used independently of `MVMC_BF_PROFILE`.
+Set `MVMC_BF_FSZ_INV_GEMM_CHECK=1` to verify the products in accepted
+updates by scalar summation. The run stops if the scaled difference
+exceeds `1e-11`. The timer reports the number of checks and maximum error
+over the job.
+
+Set `MVMC_BF_FSZ_INV_DETAIL_PROFILE=1` to break down timer 63 by stage.
+Each line gives the time on rank zero, the largest time on any rank,
+and the fraction of timer 63 on rank zero. Julia reuses the proposal's
+matrix products, and the sampling leader commits one shared update.
+The `w`, `small-transpose`, `u` and `mpi-agreement` entries therefore
+take zero time in this stage. Enable `MVMC_C_TIMER=1` for API reports.
+
+Set `MVMC_BF_FSZ_C2_DETAIL_PROFILE=1` for the two-body Green function
+section. It describes **rank zero**. Each source (measurement, pair
+hopping, exchange or InterAll) has counts for the 15 equality patterns
+of its four spin-orbital indices. Class 15 has four distinct indices.
+Its calls are split into occupancy zeros, sector zeros and evaluated
+moves. The latter also have path counts and histograms of the changed
+and affected endpoints. `affected_gate` compares the affected count with
+`k_full`. A zero in the `pass` column reports a threshold crossing and
+does not stop the calculation.
+
+Add `MVMC_BF_FSZ_C2_REUSE_CENSUS=1` to count identical **ordered** pairs
+of hops. The measurement and Hamiltonian each start a fresh set on every
+visit. The reuse ratio is the number of evaluated moves divided by the
+sum of these set sizes, or zero when no move was evaluated. Julia keeps
+repeated visits in sampling order while profiling, so the run can use
+more memory and the last digits of summed results may differ.
+
 Set `MVMC_BF_FSZ_PF_UPDATE_KFULL` to a number from 1 to 32 on rank zero.
 The default is 32. When the number of changed columns reaches this threshold
 or the electron count, Julia uses the full evaluation (`direct-full`).
@@ -208,6 +246,41 @@ checks add full evaluations and stop on a mismatch.
 | `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | Discard the inverse on acceptance and rebuild it on the next use. |
 | `MVMC_BF_FSZ_PERMUTE_PARTICLE_LABELS` | Swap the first particle label with the first opposite-spin label when starting a new chain. |
 | `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | Reject every trial and verify that the accepted state stays intact. |
+| `MVMC_BF_FSZ_PF_UPDATE_ARGUMENT_CHECK` | Probe affected labels, short scratch arrays and overlapping Pfaffian buffers. |
+| `MVMC_BF_FSZ_INV_UPDATE_ARGUMENT_CHECK` | Probe the accepted inverse workspace, including overlaps with the previous inverse. |
+| `MVMC_BF_FSZ_MATRIX_FREE_ARGUMENT_CHECK` | Check candidate column dimensions and enable the full matrix-free comparison. |
+| `MVMC_BF_FSZ_PF_UPDATE_EXPLICIT_STATE_CHECK` | Recompute using an explicit snapshot while the stored Pfaffian and inverse are poisoned with NaN. |
+| `MVMC_BF_FSZ_INV_UPDATE_EXPLICIT_STATE_CHECK` | Replay the accepted inverse update with a separate input and compare the result. |
+| `MVMC_BF_FSZ_MULTI_MOVE_ROW_CHECK` | Check both orders of a two-particle move against the full occupied Slater block, including affected neighbors. |
+| `MVMC_BF_FSZ_C2_STATE_CHECK` | Verify that a two-body probe preserves the accepted labels, occupations, Pfaffians and inverses. |
+| `MVMC_BF_FSZ_C2_BUFFER_CHECK` | Check with a sentinel that column updates leave the full Slater workspace untouched. |
+| `MVMC_BF_FSZ_C2_FORCE_SECTOR_ZERO` | Force a sector zero for two disjoint hops, including N-body products that reduce to two hops. |
+
+**Use `MVMC_BF_FSZ_C2_FORCE_SECTOR_ZERO` only for testing.** It changes the
+Hamiltonian and Green measurements for genuine two-particle moves. A
+product that reduces to a single hop or to density factors keeps its
+ordinary value.
+
+The argument checks use the number of changed columns in the current
+trial to test the lower bound on workspace size. The C 1.5.0 Pfaffian
+self-test subtracts one element from the maximum allocation. A smaller
+trial can still fit and trigger a spurious argument-check failure there.
+These checks are optional and leave the sampling decisions unchanged.
+
+Set `MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS` to 1 (exact zero), 2 (LAPACK
+failure) or 3 (nonfinite result) to test full recomputation following an
+optimized update. `MVMC_BF_FSZ_PF_UPDATE_INJECT_RANK` selects a world rank.
+Julia retries the shared sampling proposal for its entire split group and
+applies the Green-function test only on the selected rank. After a forced
+Pfaffian retry, an accepted move can still use the staged columns for a
+checked inverse update.
+
+`MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE` accepts 1 through 5 for the LU,
+inversion, finiteness, antisymmetry and residual stages respectively.
+`MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK` selects a rank **within each split
+group** and also scopes forced inverse fallback. A failure on one rank
+invalidates the shared inverse. Both rank selectors are zero-based. An
+unset or negative selector applies to every rank.
 
 The label check requires both spin species. It preserves the starting occupations
 but can change which particles a fixed random seed selects later. A chain resumed

@@ -9,6 +9,12 @@ include("backflow_dispatch.jl")
 include("backflow_sr.jl")
 include("backflow_multiqp.jl")
 include("backflow_canonical_green.jl")
+include("backflow_fsz_recovery.jl")
+include("backflow_fsz_checks.jl")
+include("backflow_inverse_profile.jl")
+include("backflow_two_body_checks.jl")
+include("backflow_two_body_profile.jl")
+include("lanczos_rejections.jl")
 
 @testset "BackFlow affected rows across configuration changes" begin
     M = MVMCOptimizers

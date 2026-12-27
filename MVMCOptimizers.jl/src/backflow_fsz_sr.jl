@@ -109,23 +109,36 @@ function bf_fsz_sr_pf!(u, q)
     return isfinite(pf) && !iszero(pf) ? (pf, defect*scale) : nothing
 end
 
-function bf_fsz_sr_update!(work, u, cache, mask, next, L, base, ratio)
-    k = length(u.affected)
-    n = length(u.labels)
-    k < min(u.kfull, n) || return bf_projected_hop!(u, cache), :direct
+function bf_fsz_sr_staged!(u, cache, L)
     bf_trial_columns!(u, cache, L)
     ip = zero(ComplexF64)
     envelope = defect = 0.0
     for (q, w) in enumerate(gc_weights(cache))
         result = bf_fsz_sr_pf!(u, q)
-        result === nothing && return bf_projected_hop!(u, cache), :fallback
+        result === nothing && return nothing
         pf, error_estimate = result
         defect = max(defect, error_estimate)
         u.candidate[q] = pf
         ip += w*pf
         envelope += abs(w*pf)
     end
-    isfinite(ip) || return bf_projected_hop!(u, cache), :fallback
+    isfinite(ip) || return nothing
+    return ip, envelope, defect
+end
+
+function bf_fsz_sr_update!(work, u, cache, mask, next, L, base, ratio, two_move=false)
+    k = length(u.affected)
+    n = length(u.labels)
+    k < min(u.kfull, n) || return bf_projected_hop!(u, cache), :direct
+    staged = if two_move && u.check.options.c2_buffer
+        bf_check_column_buffer!(u.check, cache) do
+            bf_fsz_sr_staged!(u, cache, L)
+        end
+    else
+        bf_fsz_sr_staged!(u, cache, L)
+    end
+    staged === nothing && return bf_projected_hop!(u, cache), :fallback
+    ip, envelope, defect = staged
     # A k-column contraction costs O(k*n^2). At k >= n/3 a full
     # factorization is comparable in cost. Also verify a significant
     # skew defect or cancellation across projections. Preserve the
@@ -138,10 +151,14 @@ function bf_fsz_sr_update!(work, u, cache, mask, next, L, base, ratio)
            abs(ratio)*abs(ip-direct) > 1e-11*max(abs(ratio*direct), abs(base))
             return direct, :fallback
         end
+        bf_materialize!(cache.backflow.timer.profile, 3)
     end
     if u.check !== nothing
         check = u.check
         opts = check.options
+        if bf_check_rows(opts) || (opts.check_pf && !u.force_pf)
+            bf_materialize!(cache.backflow.timer.profile, 3)
+        end
         bf_check_rows(opts) && bf_check_fsz_columns!(check, u, mask, next)
         if opts.check_green || opts.check_columns || (opts.check_pf && !u.force_pf)
             if !bf_check_rows(opts)
@@ -166,6 +183,10 @@ function bf_fsz_sr_green!(work, cache, mask, ip, ops)
     L = cache.data.modpara.nsite
     b = cache.backflow
     u = b.updates
+    two_move = u.check !== nothing && count_ones(xor(mask, next)) == 4
+    two_move && u.check.options.c2_zero && return zero(ComplexF64)
+    state_check = two_move && u.check.options.c2_state
+    state_check && bf_save_reference!(u.check, u)
     copyto!(u.trial, u.labels)
     factor = 1.0
     if length(ops) == 4 && count_ones(xor(mask, next)) == 2
@@ -186,11 +207,17 @@ function bf_fsz_sr_green!(work, cache, mask, ip, ops)
             push!(u.affected, r)
         end
     end
-    value, path = bf_fsz_sr_update!(work, u, cache, mask, next, L, ip, ratio)
+    if two_move && u.check.options.multi_move && !u.check.probed_multi
+        bf_check_multi_move!(u.check, u, mask, next, L)
+    end
+    value, path = bf_fsz_sr_update!(work, u, cache, mask, next, L, ip, ratio, two_move)
+    state_check && bf_check_reject!(u.check, u, nothing)
+    u.path = path
     profile = b.timer.profile
-    if profile !== nothing
+    if bf_profile_enabled(profile)
         bf_profile_fsz!(profile.green, b, mask, next, L)
         profile.paths[path === :optimized ? 4 : path === :direct ? 5 : 6] += 1
+        path === :optimized || bf_materialize!(profile, path === :direct ? 1 : 2)
     end
     return factor*conj(_ordinary_complex_divide(ratio*value, ip))
 end

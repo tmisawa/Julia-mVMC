@@ -55,6 +55,37 @@ can increase the work reported by the profiler.
 Both checks stop the calculation if the state changes. Unset the variable
 or give it an empty value or `0` to disable the corresponding check.
 
+## Rejected first-step samples
+
+FSZ and BackFlow exclude failed candidate rebuilds and nonfinite local
+Lanczos vectors from both the moments and the Green functions. Each bin
+counts checked and rejected samples across the parent communicator. A
+rejection rate of exactly 1% produces a warning. A higher rate or zero
+checked samples stops the calculation before writing the bin's averages.
+An enabled oracle dump retains the surviving local rows.
+
+Lanczos support statistics ignore zero-weight samples. A negative or
+nonfinite weight, or a nonfinite weighted moment in a retained row, stops
+all ranks before averaging. An oracle dump ends before that row. If the
+individual moments are finite but a block sum, effective sample count or
+standard error overflows, the support file reports `result=invalid`.
+Strict mode stops. Experimental mode warns and marks the output as a
+diagnostic.
+
+The following test controls reproduce C 1.5.0 diagnostics. Leave them
+unset for production calculations.
+
+- `MVMC_LANCZOS_TEST_NONFINITE_SAMPLE` selects a zero-based sample in
+  each bin. `MVMC_LANCZOS_TEST_NONFINITE_PARENT_RANK` optionally restricts
+  the test to one zero-based parent rank. Only the rank owning that
+  sample can drop it. A value of `0` selects the first sample or rank.
+- `MVMC_LANCZOS_TEST_REBUILD_FAILURES` rejects the first specified number
+  of eligible outer-hop rebuilds per process across all bins. The test
+  follows the C rebuild decision even when Julia evaluates the power
+  directly in the occupation basis.
+- `MVMC_LANCZOS_TEST_PROJECTION_BRANCH_AUDIT=1` checks small bare
+  Pfaffian ratios that the projection amplifies above `1e-12`.
+
 ## MPI PhysCal
 
 Normal Green measurements and spin-conserving Lanczos support MPI splitting

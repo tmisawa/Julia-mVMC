@@ -17,7 +17,17 @@ Base.@kwdef struct BFCheckOptions
     check_columns::Bool = false
     check_green::Bool = false
     check_reject::Bool = false
+    pf_arguments::Bool = false
+    inverse_arguments::Bool = false
+    column_arguments::Bool = false
+    explicit_pf::Bool = false
+    explicit_inverse::Bool = false
+    multi_move::Bool = false
+    c2_state::Bool = false
+    c2_buffer::Bool = false
+    c2_zero::Bool = false
     force_pf::Bool = false
+    force_sample_pf::Bool = force_pf
     force_inverse::Bool = false
     permute_labels::Bool = false
     dump::String = ""
@@ -27,18 +37,50 @@ end
 
 bf_debug_switch(name) = occursin(r"^\s*[+-]?0*[1-9]", get(ENV, name, ""))
 
+function bf_fsz_setting(name, default)
+    raw = get(ENV, "MVMC_BF_FSZ_" * name, nothing)
+    raw === nothing && return default
+    return Int(ccall(:atoi, Cint, (Cstring,), raw))
+end
+
+function bf_fsz_fallbacks(ctx, force_pf, force_inverse)
+    # C selects a world rank for the Pfaffian test, but a split rank
+    # for the inverse test. Green measurements belong to the local rank.
+    world = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
+    pf_rank = bf_fsz_setting("PF_UPDATE_INJECT_RANK", -1)
+    status = bf_fsz_setting("PF_UPDATE_INJECT_STATUS", 0)
+    local_pf = force_pf || (1 <= status <= 3 && (pf_rank < 0 || pf_rank == world))
+    inv_rank = bf_fsz_setting("INV_UPDATE_INJECT_RANK", -1)
+    stage = bf_fsz_setting("INV_UPDATE_INJECT_STAGE", 0)
+    local_inv = (force_inverse || 1 <= stage <= 5) && (inv_rank < 0 || inv_rank == ctx.rank1)
+    # The leader samples one chain for all its projection slices. Rebuild
+    # the shared trial if any slice needs recovery, including an empty slice.
+    flags = allreduce_sum!(ctx, [Int(local_pf), Int(local_inv)]; which=:comm1)
+    return local_pf, flags[1] != 0, flags[2] != 0
+end
+
 function bf_fsz_check_options(ctx)
     names = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK",
              "MATRIX_FREE_CHECK", "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK",
              "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK",
-             "PERMUTE_PARTICLE_LABELS")
+             "PERMUTE_PARTICLE_LABELS", "PF_UPDATE_ARGUMENT_CHECK",
+             "INV_UPDATE_ARGUMENT_CHECK", "MATRIX_FREE_ARGUMENT_CHECK",
+             "PF_UPDATE_EXPLICIT_STATE_CHECK", "INV_UPDATE_EXPLICIT_STATE_CHECK",
+             "MULTI_MOVE_ROW_CHECK", "C2_STATE_CHECK", "C2_BUFFER_CHECK",
+             "C2_FORCE_SECTOR_ZERO")
     flags = Int[bf_debug_switch("MVMC_BF_FSZ_" * name) for name in names]
     bcast!(ctx, flags)
-    all(iszero, flags) && return nothing
+    local_pf, sample_pf, inverse = bf_fsz_fallbacks(ctx, Bool(flags[7]), Bool(flags[8]))
+    all(iszero, flags) && !sample_pf && !inverse && return nothing
     return BFCheckOptions(check_pf=Bool(flags[1]), check_inverse=Bool(flags[2]),
-        check_affected=Bool(flags[3]), check_columns=Bool(flags[4]),
+        check_affected=Bool(flags[3]), check_columns=Bool(flags[4] | flags[12]),
         check_green=Bool(flags[5]), check_reject=Bool(flags[6]),
-        force_pf=Bool(flags[7]), force_inverse=Bool(flags[8]), permute_labels=Bool(flags[9]))
+        force_pf=local_pf, force_sample_pf=sample_pf, force_inverse=inverse,
+        permute_labels=Bool(flags[9]), pf_arguments=Bool(flags[10]),
+        inverse_arguments=Bool(flags[11]), column_arguments=Bool(flags[12]),
+        explicit_pf=Bool(flags[13]), explicit_inverse=Bool(flags[14]),
+        multi_move=Bool(flags[15]), c2_state=Bool(flags[16]),
+        c2_buffer=Bool(flags[17]), c2_zero=Bool(flags[18]))
 end
 
 # The FSZ sampler selects particles by label. Reassign both the particle
@@ -74,6 +116,9 @@ bf_check_rows(opts) = opts.check_affected || opts.check_columns || opts.check_gr
 function bf_check_workspace(data, opts)
     opts === nothing && return nothing
     opts.check_pf || opts.check_inverse || opts.check_reject ||
+        opts.pf_arguments || opts.inverse_arguments || opts.column_arguments ||
+        opts.explicit_pf || opts.explicit_inverse ||
+        opts.multi_move || opts.c2_state || opts.c2_buffer || opts.c2_zero ||
         bf_check_rows(opts) || !isempty(opts.dump) || return nothing
     return BFUpdateCheck(data, opts)
 end
@@ -116,6 +161,9 @@ mutable struct BFUpdateCheck
     old_slater::Vector{ComplexF64}
     selection::Union{Nothing,BFRowSelection}
     rebuild::BFRebuildStats
+    probed_pf::Bool
+    probed_inverse::Bool
+    probed_multi::Bool
 end
 
 function BFUpdateCheck(data, options)
@@ -131,17 +179,23 @@ function BFUpdateCheck(data, options)
         zeros(ComplexF64, nq), falses(nq), zeros(Int, m), zeros(Int, n),
         zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, k, k),
-        zeros(ComplexF64, isempty(options.dump) && !bf_check_rows(options) ? 0 : nq*m*m),
-        isempty(options.dump) || k == 0 ? nothing : BFRowSelection(m÷2), BFRebuildStats())
+        zeros(ComplexF64, isempty(options.dump) && !bf_check_rows(options) && !options.c2_buffer ? 0 : nq*m*m),
+        isempty(options.dump) || k == 0 ? nothing : BFRowSelection(m÷2), BFRebuildStats(),
+        false, false, false)
 end
 
-function bf_check_snapshot!(check, u, cache, mask, hop)
-    bf_anchor!(u, cache, mask, cache.data.modpara.nsite)
+function bf_save_reference!(check, u)
     copyto!(check.old_reference, u.reference)
     copyto!(check.old_labels, u.labels)
     copyto!(check.old_pf, u.pf)
     copyto!(check.old_inverse, u.inverse)
     u.pair === nothing || copyto!(check.old_pair, u.pair.reference)
+    return nothing
+end
+
+function bf_check_snapshot!(check, u, cache, mask, hop)
+    bf_anchor!(u, cache, mask, cache.data.modpara.nsite)
+    bf_save_reference!(check, u)
     if hop && !isempty(check.options.dump)
         cfg = gc_config!(check, mask)
         bf_slater!(check, cfg, length(u.labels), cache.data.modpara.nsite)
@@ -343,11 +397,15 @@ function bf_check_fsz_pfs(pf, ref)
     return nothing
 end
 
-function bf_check_fsz_trial!(check, u, current, proposed, psi)
+function bf_check_fsz_trial!(check, u, current, proposed, psi, force_pf=u.force_pf, profile=nothing)
     opts = check.options
+    if bf_profile_enabled(profile) && (bf_check_rows(opts) ||
+            (psi !== nothing && opts.check_pf && !force_pf))
+        bf_materialize!(profile, profile.sampling ? 7 : 3)
+    end
     bf_check_rows(opts) && bf_check_fsz_columns!(check, u, current, proposed)
     psi === nothing && return
-    (opts.check_pf && !u.force_pf) || opts.check_columns || return
+    (opts.check_pf && !force_pf) || opts.check_columns || return
     if bf_check_rows(opts)
         # The column oracle has already materialized the candidate.
         bf_check_factor!(check)
@@ -355,7 +413,7 @@ function bf_check_fsz_trial!(check, u, current, proposed, psi)
         bf_check_rebuild!(check, proposed)
     end
     bf_check_fsz_pfs(u.candidate, check.pf)
-    if opts.check_pf && !u.force_pf
+    if opts.check_pf && !force_pf
         full = zero(ComplexF64)
         for q in eachindex(check.pf)
             full += gc_weights(check)[q]*check.pf[q]
@@ -366,10 +424,11 @@ function bf_check_fsz_trial!(check, u, current, proposed, psi)
     return nothing
 end
 
-function bf_check_fsz_inverse!(check, u, proposed)
+function bf_check_fsz_inverse!(check, u, proposed, profile=nothing)
     # If both checks are active the independent inverse already belongs
     # to this trial. No other probe runs between proposal and acceptance.
-    if !check.options.check_pf && !check.options.check_columns
+    if (!check.options.check_pf || u.path === :pf_retry) && !check.options.check_columns
+        bf_materialize!(profile, 7)
         bf_check_rebuild!(check, proposed)
     end
     bf_check_fsz_pfs(u.pf, check.pf)
@@ -384,3 +443,5 @@ function bf_check_fsz_inverse!(check, u, proposed)
     end
     return nothing
 end
+
+include("backflow_fsz_checks.jl")

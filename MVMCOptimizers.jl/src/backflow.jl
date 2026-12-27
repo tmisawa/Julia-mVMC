@@ -197,7 +197,7 @@ function bf_prepare_rows!(basis, num, L, nq, anti; columns = nothing)
         end
     end
     profile = basis.timer.profile
-    profile === nothing || bf_profile_matrix!(profile, basis, num, L, nq, anti, columns)
+    bf_profile_enabled(profile) && bf_profile_matrix!(profile, basis, num, L, nq, anti, columns)
     copyto!(old, num)
 end
 
