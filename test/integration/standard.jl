@@ -19,7 +19,9 @@ function compare_standard_files(input, dir)
             isfile(src) && cp(src, joinpath(reference, file))
         end
         run(pipeline(Cmd(`$generator $input`; dir=reference), stdout=devnull))
-        names = filter(f -> endswith(f, ".def") || f in ("geometry.dat", "wan2site.dat"), readdir(reference))
+        names = filter(readdir(reference)) do f
+            endswith(f, ".def") || f in ("geometry.dat", "wan2site.dat", "lattice.gp", "lattice.xsf")
+        end
         @test readdir(dir) == names
         for name in names
             @test standard_rows(joinpath(dir, name)) == standard_rows(joinpath(reference, name))
@@ -39,6 +41,42 @@ function standard_reference(model; mode=:real)
         numbers(path) = parse.(Float64, split(read(path, String)))
         @test numbers(joinpath(out, "zvo_out.dat")) ≈ numbers(joinpath(ref, "$(model)_out.dat")) rtol=0 atol=1e-9
         return parse_expert_mode_files(list)
+    end
+end
+
+@testset "Standard lattice plots" begin
+    ref = joinpath(@__DIR__, "reference", "mvmc150", "standard")
+    mktempdir() do dir
+        generate_standard_inputs(joinpath(ref, "kondo.in"); output_dir=dir)
+        gp = readlines(joinpath(dir, "lattice.gp"))
+        @test !isfile(joinpath(dir, "lattice.xsf"))
+        # The negative periodic image of site zero is the previous itinerant site.
+        @test gp[17:19] == [
+            "set label \"4\" at 0.000000, 0.000000 center front",
+            "set label \"7\" at 0.000000, -1.000000 center front",
+            "set arrow from 0.000000, 0.000000 to 0.000000, -1.000000 nohead ls 1",
+        ]
+        @test count(line -> endswith(line, "nohead ls 1"), gp) == 8
+        @test count(line -> endswith(line, "nohead ls 2"), gp) == 8
+        @test last(gp) == "pause -1"
+    end
+    mktempdir() do dir
+        generate_standard_inputs(joinpath(ref, "pyrochlore.in"); output_dir=dir)
+        xsf = standard_rows(joinpath(dir, "lattice.xsf"))
+        @test !isfile(joinpath(dir, "lattice.gp"))
+        @test xsf[5] == [1.0, 1.0, 0.0]
+        @test xsf[6] == ["CONVVEC"]
+        @test xsf[10:11] == [["PRIMCOORD"], [8, 1]]
+        @test xsf[13] == ["H", 0.0, 0.25, 0.25]
+        @test length(xsf) == 19
+    end
+    mktempdir() do dir
+        # Check all destinations before installing the generated Expert inputs.
+        input = joinpath(dir, "lattice.gp")
+        cp(joinpath(ref, "kondo.in"), input)
+        @test_throws ArgumentError generate_standard_inputs(input; output_dir=dir)
+        @test read(input) == read(joinpath(ref, "kondo.in"))
+        @test readdir(dir) == ["lattice.gp"]
     end
 end
 

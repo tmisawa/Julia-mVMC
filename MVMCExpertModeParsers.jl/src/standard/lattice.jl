@@ -83,7 +83,7 @@ function ladder_bonds(width)
     return bonds, groups
 end
 
-function lattice_vectors!(options, kind, basis, three_dimensional)
+function lattice_vectors!(options, kind, basis, three_dimensional, name)
     take(name, default) = option!(options, name, default)
     a = take("a", 1.0)
     w, l = take("Wlength", a), take("Llength", a)
@@ -94,16 +94,22 @@ function lattice_vectors!(options, kind, basis, three_dimensional)
         else
             ((w, 0.0, 0.0), (0.0, l, 0.0), (0.0, 0.0, h))
         end
-        return map(("W", "L", "H"), defaults) do axis, row
+        vectors = map(("W", "L", "H"), defaults) do axis, row
             (take(axis * "x", row[1]), take(axis * "y", row[2]), take(axis * "z", row[3]))
         end
+        # StdFace uses the input spelling, including the distinction between
+        # orthorhombic and cubic aliases, to select the XSF CONVVEC block.
+        conventional = name in ("orthorhombic", "face-centeredorthorhombic",
+                                "fcorthorhombic", "fco", "pyrochlore")
+        return vectors, conventional ? (w, l, h) : nothing
     end
     triangular = kind in (:triangular, :honeycomb, :kagome)
     lx, ly = triangular ? (l / 2, l / 2 * sqrt(3.0)) : (0.0, l)
     wx = take("Wx", w)
     # A ladder cell spans the entire rung in geometry.dat.
-    return ((kind == :ladder ? Float64(basis) : wx, take("Wy", 0.0), 0.0),
-            (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
+    vectors = ((kind == :ladder ? Float64(basis) : wx, take("Wy", 0.0), 0.0),
+               (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
+    return vectors, nothing
 end
 
 function lattice_settings!(options, input_dir)
@@ -164,14 +170,16 @@ function lattice_settings!(options, input_dir)
     # The phase on a hopping can be complex. Orbital and translation
     # signs recognise only an antiperiodic boundary, as in StdFace.
     anti = map(z -> abs(z + 1) < 1e-6, twists)
-    vectors = isnothing(wannier) ? lattice_vectors!(options, kind, basis, three_dimensional) : wannier.vectors
+    vectors, conventional = isnothing(wannier) ?
+        lattice_vectors!(options, kind, basis, three_dimensional, name) : (wannier.vectors, nothing)
     if ladder
         bonds, groups = ladder_bonds(basis)
     else
         bonds = isnothing(wannier) ? lattice_bonds(kind) : Bond[]
         groups = [(0:basis-1, 1:length(bonds))]
     end
-    return (; mapping..., kind, basis, phases, twists, anti, vectors, bonds, groups, wannier, rectangular)
+    return (; mapping..., kind, basis, phases, twists, anti, vectors, bonds, groups,
+            wannier, rectangular, three_dimensional, conventional)
 end
 
 function write_geometry(io, p)

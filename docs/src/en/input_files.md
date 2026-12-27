@@ -20,6 +20,11 @@ directory. Use `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output
 to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`.
 This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 
+For chains, ladders and planar lattices, run `gnuplot lattice.gp` to check
+site numbers and bonds across periodic boundaries. Kondo labels refer to
+itinerant sites. Three-dimensional and Wannier90 inputs produce `lattice.xsf`
+with cell vectors and site coordinates for XCrySDen.
+
 The native generator supports Hubbard chains with even `nelec` (or `ncond`),
 `Lsub` dividing `L`, hopping and density interactions through third neighbors,
 `U`, `mu`, a boundary angle `phase0` in degrees and `ComplexType`

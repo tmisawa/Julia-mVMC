@@ -20,6 +20,11 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 を使います。計算まで行う `tool/vmc.jl -s stan.in` は、`MVMC_150_DRY_BIN`、
 PATH 上の `vmcdry.out`、Julia の順に入力生成を選びます。
 
+鎖、はしご、平面格子では、`gnuplot lattice.gp` でサイト番号と周期境界をまたぐ
+結合を確認できます。Kondo 模型の番号は伝導電子のサイトを指します。
+3 次元格子と Wannier90 では、格子ベクトルとサイト座標を XCrySDen 用の
+`lattice.xsf` に出力します。
+
 Julia では Hubbard 鎖の偶数電子数（`nelec` または `ncond`）、
 `L` の約数の `Lsub`、第 3 近接までのホッピングと密度相互作用、
 `U`、`mu`、`phase0`（度単位）、`ComplexType`（0 または 1）に対応します。
