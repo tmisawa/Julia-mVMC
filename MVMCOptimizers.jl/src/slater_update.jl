@@ -68,8 +68,9 @@ function build_orbital_idx_sgn_matrices(
 
         # Store Slater parameter value at the correct index
         # term.idx is 0-based, so we use term.idx + 1 for Julia 1-based indexing
-        # Only copy non-zero values to avoid overwriting with zeros from duplicate idx entries
-        if term.idx >= 0 && term.idx < n_slater && abs(term.value) > 1e-14
+        # Duplicate indices may have zero placeholders. Preserve every
+        # nonzero coefficient, including the absolute scale of GC orbitals.
+        if 0 <= term.idx < n_slater && !iszero(term.value)
             slater[term.idx+1] = term.value
         end
     end
@@ -215,8 +216,7 @@ function _update_slater_elm_fcmp_reference!(data::ExpertModeData, state::VMCOpti
 
     # Debug: Check orbital_terms values
     if !isempty(data.orbital_terms)
-        nonzero_terms = [t for t in data.orbital_terms if abs(t.value) > 1e-14]
-        @debug "update_slater_elm_fcmp!: orbital_terms count=$(length(data.orbital_terms)), nonzero_values=$(length(nonzero_terms))"
+        @debug "update_slater_elm_fcmp!: orbital_terms count=$(length(data.orbital_terms)), nonzero_values=$(count(t -> !iszero(t.value), data.orbital_terms))"
         if !isempty(data.orbital_terms)
             first_5 = [
                 (t.site1, t.site2, t.idx, t.value) for

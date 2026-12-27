@@ -1,7 +1,9 @@
-# Private upper/normal ZSKTF2 translation from Michael Wimmer's PFAPACK.
+# Private upper/normal and upper/partial ZSKTF2 from Michael Wimmer's PFAPACK.
 # See ordinary_complex_factor.NOTICE and the source-adjacent LAPACK license.
 # No dependency method replacement, @fastmath, @turbo, or fused updates.
-function _ordinary_zsktf2_c_order!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{<:Integer})
+function _ordinary_zsktf2_c_order!(
+    A::AbstractMatrix{ComplexF64}, ipiv::Vector{<:Integer}, ::Val{partial}=Val(false),
+) where {partial}
     n = size(A, 1)
     size(A, 2) == n || throw(ArgumentError("Matrix must be square"))
     length(ipiv) >= n || throw(DimensionMismatch("pivot workspace is too short"))
@@ -9,7 +11,9 @@ function _ordinary_zsktf2_c_order!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{<
         ipiv[i] = i
     end
     info = 0
-    @inbounds for k in n:-1:2
+    # A Pfaffian alone needs only the even elimination steps (method P).
+    step = partial ? 2 : 1
+    @inbounds for k in n:-step:2
         kp, _ = _ordinary_pivot(A, k)
         zero_pivot = iszero(A[kp,k])
         kk = k - 1

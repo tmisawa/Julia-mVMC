@@ -1,5 +1,6 @@
 ordinary_complex_factor.jl is a private Julia translation of Michael Wimmer's
 PFAPACK ZSKTF2 upper/normal branch and ZSKR2 upper/unit-stride branch.
+The GC value-only factorization also uses the partial (even-step) traversal.
 Authoritative mVMC C 1.4.0 (v1.4.0, e83aa6cb; originally ported from
 d73d06bd529d3b2573f38eb5817c4a5f52971006, identical PFAPACK pin),
 nested PFAPACK ebaa11b722dbb5f1ddc62da607592d2e301c0c4a.
