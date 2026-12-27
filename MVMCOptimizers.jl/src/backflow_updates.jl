@@ -5,6 +5,7 @@ mutable struct BFUpdates{K,P}
     pair::P
     check::Union{Nothing,BFUpdateCheck}
     force_pf::Bool
+    force_sample_pf::Bool
     force_inverse::Bool
     permute_labels::Bool
     anchor::Union{Nothing,K}
@@ -40,7 +41,8 @@ function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing;
     h = pair === nothing ? k : 0
     return BFUpdates{K,typeof(pair)}(
         pair,
-        check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_inverse,
+        check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_sample_pf,
+        opts !== nothing && opts.force_inverse,
         opts !== nothing && opts.permute_labels,
         nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
@@ -208,7 +210,7 @@ function bf_try_pf!(u, cache, parity)
     return psi
 end
 
-function bf_low_rank!(u, cache, current, proposed, L)
+function bf_low_rank!(u, cache, current, proposed, L, force_pf)
     u.path = :direct
     n = length(u.labels)
     if u.kfull == 1 || count_ones(proposed) != n || gc_projected_zero(cache, proposed, n)
@@ -229,9 +231,9 @@ function bf_low_rank!(u, cache, current, proposed, L)
         bf_pair_trial!(u.pair, u, only(gc_weights(cache)))
     ctimer_stop!(timer, 61)
     if !cache.anti && u.check !== nothing
-        bf_check_fsz_trial!(u.check, u, current, proposed, psi)
+        bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf)
     end
-    if psi === nothing || u.force_pf
+    if psi === nothing || force_pf
         u.path = :fallback
         return nothing
     end
@@ -242,9 +244,10 @@ function bf_low_rank!(u, cache, current, proposed, L)
     return psi, proj
 end
 
-function bf_trial!(u, cache, current, proposed)
+function bf_trial!(u, cache, current, proposed; sampling=false)
     L = cache.data.modpara.nsite
-    value = bf_low_rank!(u, cache, current, proposed, L)
+    force_pf = sampling ? u.force_sample_pf : u.force_pf
+    value = bf_low_rank!(u, cache, current, proposed, L, force_pf)
     profile = cache.backflow.timer.profile
     if profile !== nothing && !cache.anti
         stats = profile.sampling ? profile.sample : profile.green

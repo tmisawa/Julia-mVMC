@@ -209,6 +209,19 @@ checks add full evaluations and stop on a mismatch.
 | `MVMC_BF_FSZ_PERMUTE_PARTICLE_LABELS` | Swap the first particle label with the first opposite-spin label when starting a new chain. |
 | `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | Reject every trial and verify that the accepted state stays intact. |
 
+Set `MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS` to 1 (exact zero), 2 (LAPACK
+failure) or 3 (nonfinite result) to test full recomputation following an
+optimized update. `MVMC_BF_FSZ_PF_UPDATE_INJECT_RANK` selects a world rank.
+Julia retries the shared sampling proposal for its entire split group and
+applies the Green-function test only on the selected rank.
+
+`MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE` accepts 1 through 5 for the LU,
+inversion, finiteness, antisymmetry and residual stages respectively.
+`MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK` selects a rank **within each split
+group** and also scopes forced inverse fallback. A failure on one rank
+invalidates the shared inverse. Both rank selectors are zero-based. An
+unset or negative selector applies to every rank.
+
 The label check requires both spin species. It preserves the starting occupations
 but can change which particles a fixed random seed selects later. A chain resumed
 from the preceding bin keeps its labels.

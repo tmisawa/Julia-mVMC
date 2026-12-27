@@ -1,0 +1,67 @@
+@testset "General BackFlow rank-selected recovery" begin
+    M = MVMCOptimizers
+    ctx = M.serial_context()
+    pf = "MVMC_BF_FSZ_PF_UPDATE_INJECT_"
+    inv = "MVMC_BF_FSZ_INV_UPDATE_INJECT_"
+    for code in -1:6, selected in (nothing, "-1", "0", "1")
+        withenv(pf*"STATUS"=>" $code.extra", inv*"STAGE"=>" $code.extra",
+                pf*"RANK"=>selected, inv*"RANK"=>selected) do
+            opts = M.bf_fsz_check_options(ctx)
+            @test (opts !== nothing && opts.force_pf) == (1 <= code <= 3 && selected != "1")
+            @test (opts !== nothing && opts.force_sample_pf) == (1 <= code <= 3 && selected != "1")
+            @test (opts !== nothing && opts.force_inverse) == (1 <= code <= 5 && selected != "1")
+        end
+    end
+    withenv(inv*"RANK"=>"1", "MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK"=>"1",
+            pf*"RANK"=>"1", "MVMC_BF_FSZ_PF_UPDATE_FORCE_FALLBACK"=>"1") do
+        opts = M.bf_fsz_check_options(ctx)
+        @test opts.force_pf && opts.force_sample_pf && !opts.force_inverse
+    end
+    mktempdir() do dir
+        (; input, list, initial, mode) = prepare_backflow(dir, "fsz", 1)
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String), "NVMCSample 256"=>"NVMCSample 32"))
+        values = parse.(Float64, split(read(initial, String)))
+        for i in 100:3:length(values)
+            values[i] = sin(i*i)
+            values[i+1] = cos(3i*i)
+        end
+        write(initial, join(values, " ")*"\n")
+        function probe(status, stage)
+            output_dir = joinpath(dir, "run-$status-$stage")
+            withenv(pf*"STATUS"=>string(status), inv*"STAGE"=>string(stage),
+                    "MVMC_C_TIMER"=>"1", "MVMC_BF_PROFILE"=>"1") do
+                @test run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir).status == 0
+                lines = readlines(joinpath(output_dir, "zvo_CalcTimer.dat"))
+                function counts(name)
+                    record = only(filter(s -> occursin("BF-FSZ $name paths", s), lines))
+                    return [parse(Int, m[1]) for m in eachmatch(r":(\d+)", record)][1:3]
+                end
+                sample, green = counts("sample Pfaffian"), counts("green Pfaffian")
+                inverse = counts("accepted inverse")
+                if status > 0
+                    @test iszero(sample[1]) && iszero(green[1])
+                    @test min(sample[3], green[3]) > 0
+                elseif stage > 0
+                    @test sample[1] > 0 && iszero(inverse[1]) && inverse[3] > 0
+                else
+                    @test min(sample[1], green[1], inverse[1]) > 0
+                end
+                numbers(path) = parse.(Float64, split(read(joinpath(path, "zvo_out_001.dat"), String)))
+                result = numbers(output_dir)
+                if haskey(ENV, "MVMC_150_BIN")
+                    run_mvmc_150(list; opt_para=initial)
+                    @test result ≈ numbers(joinpath(input, "output")) atol=1e-9 rtol=0
+                end
+                return result
+            end
+        end
+        baseline = probe(0, 0)
+        for status in 1:3
+            @test probe(status, 0) ≈ baseline atol=1e-9 rtol=0
+        end
+        for stage in 1:5
+            @test probe(0, stage) ≈ baseline atol=1e-9 rtol=0
+        end
+    end
+end

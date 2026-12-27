@@ -557,6 +557,21 @@ try
         check_backflow_rebuild(rank)
         M = MVMCOptimizers
         ctx = M.build_parallel_context(2)
+        # Pfaffian faults select a world rank and only its chain retries
+        # sampling. Inverse faults select a local rank in each chain.
+        withenv("MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS"=>"2",
+                "MVMC_BF_FSZ_PF_UPDATE_INJECT_RANK"=>"3",
+                "MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE"=>"4",
+                "MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK"=>"1") do
+            opts = M.bf_fsz_check_options(ctx)
+            @test opts.force_pf == (rank == 3)
+            @test opts.force_sample_pf == (rank >= 2)
+            @test opts.force_inverse
+        end
+        withenv("MVMC_BF_FSZ_INV_UPDATE_INJECT_STAGE"=>"1",
+                "MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK"=>"2") do
+            @test M.bf_fsz_check_options(ctx) === nothing
+        end
         withenv("MVMC_BF_PROFILE" => (rank == 0 ? "1" : "0")) do
             timer = M.profile_bf_timer(M.CTimer(true), (; bf_params=[1.0]), ctx)
             p = timer.profile

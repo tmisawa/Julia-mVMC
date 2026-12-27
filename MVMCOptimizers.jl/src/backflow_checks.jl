@@ -18,6 +18,7 @@ Base.@kwdef struct BFCheckOptions
     check_green::Bool = false
     check_reject::Bool = false
     force_pf::Bool = false
+    force_sample_pf::Bool = force_pf
     force_inverse::Bool = false
     permute_labels::Bool = false
     dump::String = ""
@@ -27,6 +28,28 @@ end
 
 bf_debug_switch(name) = occursin(r"^\s*[+-]?0*[1-9]", get(ENV, name, ""))
 
+function bf_fsz_setting(name, default)
+    raw = get(ENV, "MVMC_BF_FSZ_" * name, nothing)
+    raw === nothing && return default
+    return Int(ccall(:atoi, Cint, (Cstring,), raw))
+end
+
+function bf_fsz_fallbacks(ctx, force_pf, force_inverse)
+    # C selects a world rank for the Pfaffian test, but a split rank
+    # for the inverse test. Green measurements belong to the local rank.
+    world = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
+    pf_rank = bf_fsz_setting("PF_UPDATE_INJECT_RANK", -1)
+    status = bf_fsz_setting("PF_UPDATE_INJECT_STATUS", 0)
+    local_pf = force_pf || (1 <= status <= 3 && (pf_rank < 0 || pf_rank == world))
+    inv_rank = bf_fsz_setting("INV_UPDATE_INJECT_RANK", -1)
+    stage = bf_fsz_setting("INV_UPDATE_INJECT_STAGE", 0)
+    local_inv = (force_inverse || 1 <= stage <= 5) && (inv_rank < 0 || inv_rank == ctx.rank1)
+    # The leader samples one chain for all its projection slices. Rebuild
+    # the shared trial if any slice needs recovery, including an empty slice.
+    flags = allreduce_sum!(ctx, [Int(local_pf), Int(local_inv)]; which=:comm1)
+    return local_pf, flags[1] != 0, flags[2] != 0
+end
+
 function bf_fsz_check_options(ctx)
     names = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK",
              "MATRIX_FREE_CHECK", "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK",
@@ -34,11 +57,13 @@ function bf_fsz_check_options(ctx)
              "PERMUTE_PARTICLE_LABELS")
     flags = Int[bf_debug_switch("MVMC_BF_FSZ_" * name) for name in names]
     bcast!(ctx, flags)
-    all(iszero, flags) && return nothing
+    local_pf, sample_pf, inverse = bf_fsz_fallbacks(ctx, Bool(flags[7]), Bool(flags[8]))
+    all(iszero, flags) && !sample_pf && !inverse && return nothing
     return BFCheckOptions(check_pf=Bool(flags[1]), check_inverse=Bool(flags[2]),
         check_affected=Bool(flags[3]), check_columns=Bool(flags[4]),
         check_green=Bool(flags[5]), check_reject=Bool(flags[6]),
-        force_pf=Bool(flags[7]), force_inverse=Bool(flags[8]), permute_labels=Bool(flags[9]))
+        force_pf=local_pf, force_sample_pf=sample_pf, force_inverse=inverse,
+        permute_labels=Bool(flags[9]))
 end
 
 # The FSZ sampler selects particles by label. Reassign both the particle
@@ -343,11 +368,11 @@ function bf_check_fsz_pfs(pf, ref)
     return nothing
 end
 
-function bf_check_fsz_trial!(check, u, current, proposed, psi)
+function bf_check_fsz_trial!(check, u, current, proposed, psi, force_pf=u.force_pf)
     opts = check.options
     bf_check_rows(opts) && bf_check_fsz_columns!(check, u, current, proposed)
     psi === nothing && return
-    (opts.check_pf && !u.force_pf) || opts.check_columns || return
+    (opts.check_pf && !force_pf) || opts.check_columns || return
     if bf_check_rows(opts)
         # The column oracle has already materialized the candidate.
         bf_check_factor!(check)
@@ -355,7 +380,7 @@ function bf_check_fsz_trial!(check, u, current, proposed, psi)
         bf_check_rebuild!(check, proposed)
     end
     bf_check_fsz_pfs(u.candidate, check.pf)
-    if opts.check_pf && !u.force_pf
+    if opts.check_pf && !force_pf
         full = zero(ComplexF64)
         for q in eachindex(check.pf)
             full += gc_weights(check)[q]*check.pf[q]

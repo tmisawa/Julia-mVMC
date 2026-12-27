@@ -108,7 +108,7 @@ function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin
     if legacy_check || force_reject
         bf_check_snapshot!(check, updates, cache, mask, hop)
     end
-    psi, proj = bf_trial!(updates, cache, mask, proposed)
+    psi, proj = bf_trial!(updates, cache, mask, proposed; sampling=true)
     optimized = updates.path === :optimized
     lognew = log(abs(psi)) + proj
     # The rejection diagnostic consumes the same uniform deviate as the
