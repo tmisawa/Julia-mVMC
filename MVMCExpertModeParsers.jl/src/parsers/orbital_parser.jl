@@ -44,49 +44,10 @@ function parse_orbital_content(
 
     lines = split(content, '\n')
 
-    # Skip header lines (first 5 lines) for orbitalidx.def format
-    # Format: =============================================
-    #         NOrbitalIdx          N
-    #         ComplexType          flag
-    #         =============================================
-    #         =============================================
-    # Then data lines: site1 site2 idx (NOrbitalIdx lines), then idx opt_flag (NPara lines)
-    IGNORE_LINES_IN_DEF = 5
-    start_line = 1
-
-    # Read NOrbitalIdx from header (line 2: "NOrbitalIdx N")
-    n_orbital_idx = 0
-    has_header = false
-    if length(lines) > 1
-        header_line = clean_line(lines[2])
-        tokens = split_def_line(header_line)
-        # Accept any NOrbital* header keyword (NOrbitalIdx, NOrbitalParallel,
-        # NOrbitalAntiParallel, NOrbitalGeneral). C reads the count positionally
-        # via ReadBuffIntCmpFlg regardless of the keyword spelling.
-        if length(tokens) >= 2 && startswith(tokens[1], "NOrbital")
-            n_orbital_idx = safe_parse_int(tokens[2], 0)
-            has_header = true
-        end
-    end
-
+    declared = orbital_header_count(lines)
+    has_header = !isnothing(declared)
+    start_line = has_header ? 6 : 1
     is_complex_flag = has_header && _index_complex_flag(lines)
-
-    # Check if this looks like orbitalidx.def format (has header)
-    if length(lines) > IGNORE_LINES_IN_DEF && has_header
-        first_data_line = clean_line(lines[IGNORE_LINES_IN_DEF+1])
-        if !isempty(first_data_line)
-            tokens = split_def_line(first_data_line)
-            # If first data line has at least 3 tokens (site1 site2 idx), skip header
-            if length(tokens) >= 3
-                start_line = IGNORE_LINES_IN_DEF + 1
-            end
-        end
-    end
-
-    # If no header, process all lines normally (orbital.def format)
-    if !has_header
-        start_line = 1
-    end
 
     # Parse all OrbitalIdx entries (3-column lines: site1 site2 idx)
     # Note: orbitalidx.def has N_site * N_site OrbitalIdx entries (256 for 16 sites),
@@ -117,11 +78,8 @@ function parse_orbital_content(
             # Parse OptFlag: idx opt_flag
             if !processing_orbital_idx
                 try
-                    idx = safe_parse_int(tokens[1], -1)
-                    opt_flag = safe_parse_int(tokens[2], 0)
-                    if idx >= 0
-                        opt_flags[idx] = opt_flag
-                    end
+                    parse(Cint, tokens[1]; base=10)
+                    opt_flags[length(opt_flags)] = parse(Cint, tokens[2]; base=10)
                 catch e
                     push!(context.errors, "Line $line_num: Error parsing OptFlag: $e")
                 end
@@ -164,7 +122,7 @@ function parse_orbital_content(
     # authoritative count even when some indices are unreferenced by site pairs.
     # Fall back to max(idx)+1 only for the headerless legacy orbital.def format.
     declared_count = if has_header
-        n_orbital_idx
+        declared
     elseif !isempty(terms)
         maximum(t.idx for t in terms) + 1
     else
@@ -238,41 +196,112 @@ function parse_orbital_term(
     end
 end
 
-"""
-    parse_orbital_def_fast(filepath, nsite) -> Union{Nothing, Tuple}
+const _orbital_keys = ("Orbital", "OrbitalAntiParallel", "OrbitalParallel", "OrbitalGeneral")
 
-Single-pass reader for the header-bearing `orbitalidx.def` format (five header
-lines, three/four-column site-pair rows, then two-column OptFlag rows). Returns
-the term vector and declared count without the generic parser's per-line
-`ParsingContext` bookkeeping. Returns `nothing` for unsupported layouts so the
-generic parser keeps all diagnostics and legacy support.
-"""
-function parse_orbital_def_fast(filepath::AbstractString, nsite::Int)
-    nsite > 0 || return nothing
-    content = read_def_file(filepath)
-    lines = split(content, '\n')
+# ReadBuffIntCmpFlg consumes a label and a count. Numbered site rows
+# without the five-line header belong to Julia's legacy orbital.def format.
+function orbital_header_count(lines)
     length(lines) >= 5 || return nothing
-    header = split(clean_line(lines[2]))
-    (length(header) >= 2 && startswith(header[1], "NOrbital")) || return nothing
-    declared = safe_parse_int(header[2], -1)
-    declared >= 0 || return nothing
-    is_complex_flag = _index_complex_flag(lines)
-    terms = OrbitalTerm[]
-    sizehint!(terms, nsite * nsite)
-    zero = ComplexF64(0.0, 0.0)
-    for li in 6:length(lines)
-        parsed = parse_int_tokens_fast(lines[li], 4)
-        parsed === nothing && return nothing
-        tok, s1, s2, idx, sgn = parsed
-        tok == 0 && continue
-        tok == 2 && break   # OptFlag section
-        tok >= 3 || return nothing
-        (0 <= s1 < nsite && 0 <= s2 < nsite && idx >= 0) || return nothing
-        sign = (tok >= 4 && (sgn == 1 || sgn == -1)) ? sgn : 1
-        push!(terms, OrbitalTerm(s1, s2, idx, zero, is_complex_flag, sign))
+    fields = split_def_line(lines[2])
+    length(fields) >= 2 || return nothing
+    # A numeric first record can be a legacy site row with no header.
+    first_row = split_def_line(lines[1])
+    if length(first_row) >= 3 && !isnothing(tryparse(Int, first_row[1]))
+        return nothing
     end
-    result = ParseResult{Vector{OrbitalTerm}}(true, terms, "", length(lines))
-    return result, Dict{Int,Int}(), declared
+    if isempty(first_row) && length(fields) >= 3 && !isnothing(tryparse(Int, fields[1]))
+        return nothing
+    end
+    count = parse(Cint, fields[2]; base=10)
+    count > 0 || error("Expected a positive orbital count")
+    return Int(count)
+end
+
+# GetInfoOpt and GetInfoOptOrbitalParalell read pairs of integers with
+# fscanf. The first integer is a label, and the position selects the slot.
+function positional_opt_flags(lines, count; strict=true)
+    flags = Dict{Int,Int}()
+    label = true
+    for line in lines, token in eachsplit(clean_line(line))
+        value = parse(Cint, token; base=10)
+        if !label
+            length(flags) < count || error("Too many optimization flags")
+            flags[length(flags)] = value
+        end
+        label = !label
+    end
+    label || error("Missing optimization flag after label")
+    strict && length(flags) != count && error("Expected $count optimization flags")
+    return flags
+end
+
+function read_indexed_orbitals(path, nsite, parallel; strict)
+    content = read_def_file(path)
+    lines = split(content, '\n')
+    count = orbital_header_count(lines)
+    if isnothing(count) || nsite == 0
+        strict && error("Orbital calculations require a header and positive Nsite")
+        result, flags, declared = parse_orbital_content(content)
+        result.success || error(result.error_message)
+        return result.data, declared, flags, !isnothing(count) && _index_complex_flag(lines)
+    end
+    count <= sizeof(content) || error("Orbital count exceeds file size")
+    is_complex = _index_complex_flag(lines)
+    npairs = parallel ? nsite * (nsite - 1) ÷ 2 : nsite^2
+    terms = OrbitalTerm[]
+    sizehint!(terms, min(npairs, length(lines)))
+    row = 6
+    while row <= length(lines) && length(terms) < npairs
+        line = lines[row]
+        parsed = parse_int_tokens_fast(line, 4)
+        isnothing(parsed) && (parsed = parse_int_tokens_fast(clean_line(line), 4))
+        isnothing(parsed) && error("Invalid orbital record on line $row")
+        tok, s1, s2, idx, sgn = parsed
+        tok == 2 && !strict && break # partial file for inspection
+        row += 1
+        tok == 0 && continue
+        tok >= 3 || error("Incomplete orbital pair table")
+        0 <= s1 < nsite && 0 <= s2 < nsite && 0 <= idx < count ||
+            error("Invalid orbital index on line $(row-1)")
+        parallel && s1 >= s2 && error("OrbitalParallel needs upper triangle pairs")
+        sign = tok == 4 && sgn == -1 ? -1 : 1
+        push!(terms, OrbitalTerm(s1, s2, idx, zero(ComplexF64), is_complex, sign))
+    end
+    strict && length(terms) != npairs && error("Incomplete orbital pair table")
+    flags = positional_opt_flags(@view(lines[row:end]), count; strict)
+    return terms, count, flags, is_complex
+end
+
+# Keep the flags with the block until all projection/RBM offsets are known.
+# The declared width includes slots with no matching pair in the table.
+function read_orbital_block!(data, kind, path; strict=false)
+    n = data.modpara.nsite
+    if kind == "OrbitalGeneral"
+        terms, count, flags, is_complex = read_general_orbitals(path, n, data.modpara.nmp_trans < 0)
+        data.orbital_terms = terms
+        data.modpara.n_orbital_idx = count
+        data.i_flg_orbital_general = 1
+    else
+        parallel = kind == "OrbitalParallel"
+        terms, count, flags, is_complex = read_indexed_orbitals(path, n, parallel; strict)
+        if parallel
+            offset = data.n_orbital_anti_parallel
+            # One input parameter contributes both up-up and down-down slots.
+            for term in terms, spin in 0:1
+                idx = offset + 2 * term.idx + spin
+                push!(data.orbital_terms, OrbitalTerm(term.site1, term.site2, idx,
+                    term.value, term.is_complex, term.sign))
+            end
+            flags = Dict(offset + 2 * i + spin => flag for (i,flag) in flags for spin in 0:1)
+            data.i_flg_orbital_parallel = 1
+            data.modpara.n_orbital_idx = offset + 2 * count
+        else
+            data.orbital_terms = terms
+            data.i_flg_orbital_anti_parallel = 1
+            data.modpara.n_orbital_idx = data.n_orbital_anti_parallel = count
+        end
+    end
+    return (; flags, is_complex)
 end
 
 # OrbitalGeneral indexes the full spin-orbital matrix. The first four
@@ -285,9 +314,9 @@ function read_general_orbitals(path,nsite,antiperiodic)
     length(lines) >= 5 || error("Missing OrbitalGeneral header")
     count = parse(Cint, split(lines[2])[2]; base = 10)
     count > 0 || error("OrbitalGeneral requires at least one parameter")
-    complex_flag = parse(Int,split(lines[3])[2]) != 0
+    complex_flag = _index_complex_flag(lines)
     pairs = nsite*(2nsite-1)
-    length(lines) == 5+pairs+count || error("OrbitalGeneral row count mismatch")
+    length(lines) >= 5+pairs || error("Incomplete OrbitalGeneral table")
     seen = Set{Tuple{Int,Int}}()
     terms = OrbitalTerm[]
     flattened = !antiperiodic && length(split(lines[6])) == 4
@@ -311,16 +340,23 @@ function read_general_orbitals(path,nsite,antiperiodic)
         push!(seen,(a,b))
         push!(terms,OrbitalTerm(a,b,idx,zero(ComplexF64),complex_flag,sign))
     end
-    flags = Set{Int}()
-    for line in @view lines[6+pairs:end]
+    rows = @view lines[6+pairs:end]
+    if !antiperiodic
+        return terms, count, positional_opt_flags(rows, count), complex_flag
+    end
+
+    # GetInfoOrbitalGeneralAPOpt uses the explicit index and one pair per row.
+    length(rows) == count || error("OrbitalGeneral row count mismatch")
+    flags = Dict{Int,Int}()
+    for line in rows
         fields = split(line)
         length(fields) == 2 || error("Invalid OrbitalGeneral optimization flag")
         idx,flag = parse.(Int, fields; base = 10)
-        0<=idx<count && !(idx in flags) && flag in (0,1) ||
+        0<=idx<count && !haskey(flags, idx) && flag in (0,1) ||
             error("Invalid OrbitalGeneral optimization flag")
-        push!(flags,idx)
+        flags[idx] = flag
     end
-    return terms,count
+    return terms, count, flags, complex_flag
 end
 
 # C 1.5 GCAntiReadHeader / GCAntiReadOrbitals. Unlike the legacy reader,

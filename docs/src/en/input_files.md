@@ -248,6 +248,17 @@ Every definition referenced in `namelist.def` must exist. Remove unused
 RBM definitions when using general orbitals or update paths 4–6. A listed
 RBM definition activates these restrictions even with no mapping rows.
 
+Choose either `Orbital` or `OrbitalAntiParallel` for antiparallel pairing.
+Add `OrbitalParallel` for parallel spins. The parallel block always follows
+the antiparallel block in parameter space, regardless of the order in
+`namelist.def`. Use `OrbitalGeneral` on its own.
+
+Most orbital files assign optimization flags in the order the `index flag`
+pairs appear. Number them consecutively from zero to keep each label aligned
+with its parameter. Antiperiodic `OrbitalGeneral` and grand-canonical
+antiparallel pairing use the explicit indices. Write one pair per line and
+include each index exactly once in those files.
+
 With `NGrandCanonical 1`, write `NSPGaussLeg` and `NSPStot` as decimal
 integers. For antiparallel pairing, every `2Sz` record must also contain
 one integer, even if a later record overrides it. The fourth orbital

@@ -20,7 +20,6 @@ import MVMCExpertModeParsers:
     _orbital_parallel_offset,
     count_orbital_parameters,
     parse_file_by_type!,
-    _orbital_file_order_error,
     parse_expert_mode_files
 
 """
@@ -727,44 +726,6 @@ function test_orbital_parallel_offset_sparse_header()
     end
 end
 
-function test_orbital_file_order_error()
-    @testset "OrbitalParallel-before-AntiParallel is rejected" begin
-        # Helper: parallel before anti is an error; anti-first or pure-parallel ok.
-        @test _orbital_file_order_error([
-            ("OrbitalParallel", "p.def"),
-            ("OrbitalAntiParallel", "a.def"),
-        ]) !== nothing
-        @test _orbital_file_order_error([
-            ("OrbitalParallel", "p.def"),
-            ("Orbital", "a.def"),
-        ]) !== nothing
-        @test _orbital_file_order_error([
-            ("OrbitalAntiParallel", "a.def"),
-            ("OrbitalParallel", "p.def"),
-        ]) === nothing
-        @test _orbital_file_order_error([("OrbitalParallel", "p.def")]) === nothing
-        @test _orbital_file_order_error([("Gutzwiller", "g.def")]) === nothing
-
-        # End-to-end: parse_expert_mode_files hard-fails on the bad order, before
-        # any referenced file is even opened.
-        mktempdir() do test_dir
-            namelist_path = joinpath(test_dir, "namelist.def")
-            write(
-                namelist_path,
-                "OrbitalParallel orbitalidxpara.def\nOrbitalAntiParallel orbitalidx.def\n",
-            )
-            err = nothing
-            try
-                parse_expert_mode_files(namelist_path)
-            catch e
-                err = e
-            end
-            @test err isa ErrorException
-            @test occursin("OrbitalParallel must be listed after", sprint(showerror, err))
-        end
-    end
-end
-
 # Run all tests
 @testset "Read Input Parameters Tests" begin
     test_read_input_parameters_basic()
@@ -778,7 +739,6 @@ end
     test_read_input_parameters_orbital_parallel_offset_regression()
     test_orbital_parallel_offset_from_parse()
     test_orbital_parallel_offset_sparse_header()
-    test_orbital_file_order_error()
     test_parse_opttrans_def()
     test_read_input_parameters_dh_overlays()
 end

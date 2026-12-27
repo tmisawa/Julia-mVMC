@@ -80,32 +80,6 @@ function build_orbital_sgn_matrix!(data::ExpertModeData)
                 end
             end
         else
-            # Orbital + OrbitalParallel case: need to map to correct matrix positions
-            # First, find the boundary between anti-parallel and parallel orbitals
-            # Anti-parallel orbitals have sequential indices starting from 0
-            # Parallel orbitals have interleaved indices starting from n_anti_parallel
-
-            n_anti_parallel = 0
-            for term in data.orbital_terms
-                # Anti-parallel orbitals: site1, site2 in [0, Nsite-1], idx < some threshold
-                # Find the largest idx among terms that look like anti-parallel
-                # Anti-parallel terms have site1 < Nsite and site2 < Nsite
-                if term.site1 < n_site && term.site2 < n_site
-                    # Check if this could be anti-parallel (sequential idx)
-                    # vs parallel (interleaved idx after n_anti_parallel)
-                    # We'll determine n_anti_parallel by finding the max+1 of sequential indices
-                    if term.idx >= n_anti_parallel && (
-                        n_anti_parallel == 0 ||
-                        term.idx == n_anti_parallel ||
-                        term.idx < n_anti_parallel + 10
-                    )
-                        # Looks like anti-parallel (sequential)
-                        # Actually, let's just count anti-parallel as idx where idx is not interleaved
-                        pass = true
-                    end
-                end
-            end
-
             if data.i_flg_orbital_anti_parallel == 1 && data.i_flg_orbital_parallel == 1
                 # We have both Orbital and OrbitalParallel. The parallel block
                 # begins exactly at NArrayAP, recorded at parse time, matching
