@@ -219,7 +219,8 @@ spin or Kondo model on a chain, ladder, square, triangular, honeycomb, kagome,
 orthorhombic, face-centered orthorhombic or pyrochlore lattice.
 For a Wannier90 Hubbard or spin model, read zvo_geom.dat and the associated
 matrices from output_dir if it contains the geometry, otherwise from the
-directory containing the Standard input. Also write wan2site.dat.
+directory containing the Standard input. Also write wan2site.dat and,
+when double-counting corrections are enabled, initial.def for UHF.
 For nonzero 2Sz or a GC model suffix, include parallel
 orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.
@@ -256,6 +257,10 @@ function generate_standard_inputs(path; output_dir=pwd())
         if p.grid.kind == :wannier90
             open(io -> write_wannier_sites(io, p), joinpath(dir, "wan2site.dat"), "w")
             push!(names, "wan2site.dat")
+            if !isnothing(p.couplings.correction)
+                open(io -> write_wannier_initial(io, p), joinpath(dir, "initial.def"), "w")
+                push!(names, "initial.def")
+            end
         end
         for name in names
             dest = joinpath(output_dir, name)

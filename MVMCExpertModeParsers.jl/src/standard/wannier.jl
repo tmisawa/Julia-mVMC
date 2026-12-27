@@ -9,6 +9,8 @@ end
 
 onsite(t::WannierTerm) = t.shift == (0,0,0) && t.source == t.target
 
+include("wannier_density.jl")
+
 function wannier_cutoff!(options, grid, key)
     threshold = option!(options, "cutoff_$key", 1.0e-8)
     distance = option!(options, "cutoff_length_$key", key == "t" ? -1.0 : 0.3)
@@ -85,8 +87,7 @@ function wannier_parameters!(options, model, grid)
     scale_u = option!(options, "lambda_u", scale)
     scale_j = option!(options, "lambda_j", scale)
     min(scale_u, scale_j) >= 0 || throw(ArgumentError("Negative Wannier90 interaction scale"))
-    mode = lowercase(option!(options, "doublecounting", "none"))
-    mode == "none" || throw(ArgumentError("Unsupported Wannier90 doublecounting mode $mode"))
+    correction = wannier_correction!(options, grid)
     hopping = wannier_terms!(options, grid, "t", 1.0)
     coulomb = wannier_terms!(options, grid, "u", scale_u)
     hund = wannier_terms!(options, grid, "j", scale_j)
@@ -94,7 +95,7 @@ function wannier_parameters!(options, model, grid)
     for t in coulomb
         onsite(t) && (u[t.source+1] = real(t.value))
     end
-    return (; mu, hopping, coulomb, hund, u)
+    return (; mu, hopping, coulomb, hund, u, correction)
 end
 
 function wannier_cell!(terms, p, origin, offset)
@@ -124,16 +125,32 @@ function wannier_cell!(terms, p, origin, offset)
         i = offset + t.source
         if onsite(t)
             push!(terms.intra, i => real(t.value))
+            if !isnothing(c.correction)
+                d = orbital_density(c.correction, t.source)
+                for s in 0:1
+                    push!(terms.hops, (i,s,i,s) => c.correction.alpha * real(t.value) * d)
+                end
+            end
         else
-            push!(terms.density, (i, destination(t)) => real(t.value))
+            j = destination(t)
+            push!(terms.density, (i, j) => real(t.value))
+            if !isnothing(c.correction)
+                correct_interaction!(terms, p, origin, t, i, j; hund=false)
+            end
         end
     end
     for t in c.hund
         onsite(t) && continue
-        pair = (offset + t.source, destination(t)) => real(t.value)
+        i, j = offset + t.source, destination(t)
+        pair = (i, j) => real(t.value)
         push!(terms.hund, pair)
         push!(terms.exchange, pair)
-        p.model == :hubbard && push!(terms.pairhop, pair)
+        if p.model == :hubbard
+            push!(terms.pairhop, pair)
+            if !isnothing(c.correction) && c.correction.mode != "hartree_u"
+                correct_interaction!(terms, p, origin, t, i, j; hund=true)
+            end
+        end
     end
 end
 

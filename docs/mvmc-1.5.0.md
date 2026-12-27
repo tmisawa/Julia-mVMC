@@ -156,6 +156,15 @@ RESPACK の出力から `tool/respack2wan90.jl` で変換したファイルを�
 クーロン積分がカットオフ後にもゼロでないことが必要になる。
 この入力形式で近藤模型は使えない。
 
+[二重計数補正の例](../test/integration/reference/mvmc150/standard/wannier90/full.in)
+では、スピン和を取った密度行列 `zvo_dr.dat` を別途用意する。
+`doublecounting = hartree_u` はクーロン積分による対角補正、
+`hartree` は交換積分を加えた対角補正、`full` はさらに非対角補正を含む。
+`alpha` は 0 以上 1 以下で、既定値は 0.5 である。
+補正を使うと UHF の初期密度行列 `initial.def` も出力する。
+ComplexUHF で使うには UHF 用に複製した `namelist.def` に
+`Initial initial.def` を追加する。このファイルは VMC の再開引数には使えない。
+
 ### 磁化と平行スピン軌道
 
 `2Sz` に系が取り得る偶数を指定すると磁化を固定する。

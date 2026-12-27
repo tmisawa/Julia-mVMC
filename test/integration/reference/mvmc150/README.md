@@ -145,6 +145,11 @@ directory and run `OMP_NUM_THREADS=1 vmc.out -s stan.in` there. Save
 matrix and geometry inputs use an artificial lattice with unequal
 on-site energies and Coulomb integrals.
 
+In a fresh copy of the same directory, run `OMP_NUM_THREADS=1 vmc.out -s full.in`
+with `zvo_dr.dat` to regenerate `wannier90/full_out.dat` from
+`output/zvo_out_001.dat`. The generated `initial.def` holds the UHF
+density guess. Leave it out of the VMC restart arguments.
+
 Run `OMP_NUM_THREADS=1 vmc.out -s full.in` in a clean directory without
 a restart file to reproduce the selected full one- and two-body rows.
 Set `MVMC_150_BIN` to compare both full measurement tables during testing.

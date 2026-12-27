@@ -1,0 +1,12 @@
+model = Hubbard
+lattice = Wannier90
+W = 4
+nelec = 8
+mu = 0.25
+lambda_U = 1.5
+lambda_J = 0.5
+NVMCSample = 50
+NVMCWarmUp = 3
+NSROptItrStep = 3
+doublecounting = full
+alpha = 0.25

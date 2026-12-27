@@ -165,3 +165,12 @@ function read_opt_para_file!(data::ExpertModeData, opt_para_path::AbstractString
         error("read_opt_para_file!: no parameters consumed (no Gutzwiller/Jastrow/Slater terms) from $opt_para_path")
     return n_consumed
 end
+
+"""Identify the UHF density matrix written by StdFace in Wannier90 mode."""
+function is_uhf_initial_guess(path)
+    open(path) do io
+        (eof(io) || peek(io) != UInt8('=')) && return false
+        occursin(r"^=+$", strip(readline(io))) || return false
+        return occursin(r"^NInitialGuess\s+[0-9]+$", strip(readline(io)))
+    end
+end

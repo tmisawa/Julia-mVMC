@@ -14,7 +14,7 @@ function compare_standard_files(input, dir)
     haskey(ENV, "MVMC_150_DRY_BIN") || return
     generator = abspath(ENV["MVMC_150_DRY_BIN"])
     mktempdir() do reference
-        for file in ("zvo_geom.dat", "zvo_hr.dat", "zvo_ur.dat", "zvo_jr.dat")
+        for file in ("zvo_geom.dat", "zvo_hr.dat", "zvo_ur.dat", "zvo_jr.dat", "zvo_dr.dat")
             src = joinpath(dirname(input), file)
             isfile(src) && cp(src, joinpath(reference, file))
         end

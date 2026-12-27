@@ -115,6 +115,17 @@ in the geometry's length units. Nonpositive values disable the distance
 test. Each integral also has a cutoff box whose vectors default to half
 the periodic box vectors. Override components with e.g. `cutoff_t_a0W`.
 
+For double-counting corrections, supply a spin-summed density matrix
+`zvo_dr.dat` with the same block format as `zvo_hr.dat`. Missing translation
+blocks contribute zero. The default `doublecounting = none` disables the
+correction. Use `hartree_u` for the Coulomb shift, `hartree` to include
+the Hund shift in a Hubbard model, or `full` to also correct hopping.
+`alpha` ranges from 0 to 1 and defaults to 0.5.
+
+Enabling the correction also writes `initial.def` with a density matrix
+for ComplexUHF. Add `Initial initial.def` to a copy of the namelist for
+UHF. The VMC optimizer skips this file during automatic restart discovery.
+
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and
 `KondoGC`, omit `2Sz` to allow spin changes at fixed particle number.
