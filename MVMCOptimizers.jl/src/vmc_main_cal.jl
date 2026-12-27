@@ -56,7 +56,7 @@ function proj_ratio(
     proj_cnt_old::Vector{Int},
     data::ExpertModeData,
 )::Float64
-    return exp(log_proj_ratio(proj_cnt_new, proj_cnt_old, data))
+    return reference_exp(log_proj_ratio(proj_cnt_new, proj_cnt_old, data))
 end
 
 function log_proj_ratio_noalloc(
@@ -137,7 +137,7 @@ function proj_ratio_noalloc(
     proj_cnt_old::Vector{Int},
     data::ExpertModeData,
 )::Float64
-    return exp(log_proj_ratio_noalloc(proj_cnt_new, proj_cnt_old, data))
+    return reference_exp(log_proj_ratio_noalloc(proj_cnt_new, proj_cnt_old, data))
 end
 
 @inline function _calh1_direct_projection_supported(data::ExpertModeData)::Bool
@@ -229,7 +229,7 @@ function calh1_proj_ratio_no_dh_after_move(
         end
     end
 
-    return exp(z)
+    return reference_exp(z)
 end
 
 function _prepare_calh1_direct_projection_cache!(
@@ -316,7 +316,7 @@ function calh1_proj_ratio_no_dh_after_move(
               jastrow_pair_value[source_base+rk+1]) * occ_shift
     end
 
-    return exp(z)
+    return reference_exp(z)
 end
 
 """
@@ -420,7 +420,7 @@ function green_func1(
             z = proj_ratio(ws.proj_cnt_new, ele_proj_cnt, data)
             calculate_new_pf_m2!(mj, s, ws.pf_m_new, ele_idx, 1, n_qp_full + 1, data, state)
             ip_new = calculate_ip_fcmp(ws.pf_m_new, 1, n_qp_full + 1, data; reduce = :none)
-            return conj(z * ip_new / ip)
+            return conj(_ordinary_complex_divide(z * ip_new, ip))
         finally
             ele_idx[msj+1] = rj
             ele_num[rsj+1] = 1
@@ -467,7 +467,7 @@ function green_func1(
     end
     z *= ip_new
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
 
     return result
@@ -714,7 +714,7 @@ function green_func1_fsz(
     # Calculate new Pfaffian using FSZ version
     z *= _fsz_updated_ip((mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -811,7 +811,7 @@ function green_func1_fsz2(
     # Calculate new Pfaffian using FSZ version (note: ele_spn[mj] = s after hopping)
     z *= _fsz_updated_ip((mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -1037,7 +1037,7 @@ function green_func2_fsz(
     # Calculate new Pfaffian for two-electron hopping
     z *= _fsz_updated_ip((ml, t, mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -1294,7 +1294,7 @@ function green_func2_fsz2(
     # Calculate new Pfaffian for two-electron hopping with spin flips
     z *= _fsz_updated_ip((ml, u, mj, s), my_ele_idx, my_ele_spn, data, state, all_complex)
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
     return result
 end
@@ -1535,7 +1535,7 @@ function green_func2(
     end
     z *= ip_new
 
-    result = conj(z / ip)
+    result = conj(_ordinary_complex_divide(z, ip))
 
 
     return result
@@ -2774,7 +2774,7 @@ function slater_elm_diff_fcmp!(
         return
     end
 
-    inv_ip = 1.0 / ip
+    inv_ip = _ordinary_complex_divide(one(ComplexF64), ip)
 
     # Get inverse matrix view
     n_size_sq = n_size * n_size
@@ -3220,7 +3220,7 @@ function slater_elm_diff_fsz!(
             sr_opt_o[2k] += contribution * im
         end
     end
-    inv_ip = 1.0 / ip
+    inv_ip = _ordinary_complex_divide(one(ComplexF64), ip)
     for i in eachindex(sr_opt_o)
         sr_opt_o[i] *= inv_ip
     end
@@ -3251,7 +3251,7 @@ function opt_trans_diff!(
             end
         end
 
-        val = acc / ip
+        val = _ordinary_complex_divide(acc, ip)
         real_idx = 2 * (optidx - 1) + 1
         imag_idx = real_idx + 1
         if imag_idx <= length(sr_opt_o)
@@ -3628,7 +3628,10 @@ function finalize_oo_store_real!(
         sr_opt_size,
         sr_opt_size,
     )
-    mul!(oo_active, o_store, transpose(o_store))
+    # Like C's calculateOO_Store_real, compute the entire product with
+    # DGEMM. A symmetric rank-k reduction can round the diagonal differently
+    # and change the active SR parameters at very small variance.
+    BLAS.gemm!('N', 'T', 1.0, o_store, o_store, 0.0, oo_active)
 end
 
 # ============================================================================

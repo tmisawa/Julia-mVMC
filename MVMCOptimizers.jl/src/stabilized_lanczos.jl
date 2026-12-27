@@ -69,7 +69,7 @@ function power_walk(mask, p, rng, n, logweight)
         u=Float64(power_word!(rng)>>11)*0x1p-53
         v=logweight(proposed)
         isfinite(v) || v == -Inf || error("Nonfinite Lanczos sampling weight")
-        if power_log(u) < v-w
+        if reference_log(u) < v-w
             mask, w=proposed, v
         end
     end

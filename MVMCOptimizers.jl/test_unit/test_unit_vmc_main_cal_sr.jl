@@ -1,4 +1,5 @@
 using Test
+using LinearAlgebra: BLAS
 using MVMCOptimizers
 using MVMCExpertModeParsers
 using MVMCExpertModeParsers:
@@ -101,17 +102,15 @@ end
 
     MVMCOptimizers.opt_trans_diff!(sr_opt_o, ip, data, state)
 
-    expected1 =
-        (data.qp_weights.qp_fix_weight[1] * state.slater_matrix.pf_m[1] +
-         data.qp_weights.qp_fix_weight[2] * state.slater_matrix.pf_m[2]) / ip
-    expected2 =
-        (data.qp_weights.qp_fix_weight[1] * state.slater_matrix.pf_m[3] +
-         data.qp_weights.qp_fix_weight[2] * state.slater_matrix.pf_m[4]) / ip
-
-    @test sr_opt_o[1] == expected1
-    @test sr_opt_o[2] == im * expected1
-    @test sr_opt_o[3] == expected2
-    @test sr_opt_o[4] == im * expected2
+    # The two numerators are 8-i and -5/4-5i. Check their exact
+    # quotients to one rounding unit, independently of Julia's division
+    # algorithm and the C compiler's complex division convention.
+    expected1 = ComplexF64(42//29, 11//29)
+    expected2 = ComplexF64(15//116, -55//58)
+    @test sr_opt_o[1] ≈ expected1 rtol = eps(Float64)
+    @test sr_opt_o[2] == im * sr_opt_o[1]
+    @test sr_opt_o[3] ≈ expected2 rtol = eps(Float64)
+    @test sr_opt_o[4] == im * sr_opt_o[3]
 end
 
 @testset "unit/vmc_main_cal: green_func1_real! scratch path" begin
@@ -825,4 +824,16 @@ end
         threaded = true,
     )
     @test final_thr == final_seq
+end
+
+@testset "Stored real SR follows C DGEMM for nearly constant samples" begin
+    n, samples = 55, 73
+    store = [1.0 + (i % 11) * 2.0^-26 + (j % 3) * eps(1.0)
+             for i in 1:n, j in 1:samples]
+    expected = zeros(n, n)
+    BLAS.gemm!('N', 'T', 1.0, store, store, 0.0, expected)
+    padded = [fill(NaN, n); vec(store); fill(NaN, n)]
+    overlap = zeros(n^2)
+    MVMCOptimizers.finalize_oo_store_real!(overlap, padded, n, samples; sample_start = 1)
+    @test overlap == vec(expected)
 end

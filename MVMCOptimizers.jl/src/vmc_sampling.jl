@@ -4637,6 +4637,32 @@ function calculate_ip_real(
     return _maybe_reduce_ip(ip, ctx, reduce)
 end
 
+# The single-hop kernels in pfupdate_real.c reduce each spin sector
+# separately. Follow the four partial sums in the x86-64 GCC/OpenMP build.
+# The scalar tail continues the first sum before the lanes are combined.
+@inline function real_hop_dot(inv_m, slater, sites, inv_base, slt_row, nelec, nsite)
+    ratio = 0.0
+    @inbounds for spin = 0:1
+        a = b = c = d = 0.0
+        i = 1 + spin * nelec
+        row = slt_row + spin * nsite
+        stop = i + nelec
+        while i + 3 < stop
+            a += inv_m[inv_base+i]   * slater[row+sites[i]]
+            b += inv_m[inv_base+i+1] * slater[row+sites[i+1]]
+            c += inv_m[inv_base+i+2] * slater[row+sites[i+2]]
+            d += inv_m[inv_base+i+3] * slater[row+sites[i+3]]
+            i += 4
+        end
+        while i < stop
+            a += inv_m[inv_base+i] * slater[row+sites[i]]
+            i += 1
+        end
+        ratio = ratio + a + b + c + d
+    end
+    return ratio
+end
+
 """
     calculate_new_pf_m2_real!(ma::Int, s::Int, pf_m_new_real::Vector{Float64},
                               ele_idx::Vector{Int}, qp_start::Int, qp_end::Int,
@@ -4686,17 +4712,9 @@ Equivalent to C's `CalculateNewPfM2_real()`.
     end
 
     for qpidx = qp_start:(qp_end-1)
-        ratio = 0.0
         inv_base = (qpidx - 1) * n_size * n_size + msa * n_size
-        slt_base = (qpidx - 1) * n_site2 * n_site2 + rsa * n_site2
-        slt_row = slt_base + 1
-        @inbounds for msj = 1:n_elec
-            ratio += inv_m_real[inv_base+msj] * slater_elm_real[slt_row+ele_idx[msj]]
-        end
-        @inbounds for msj = (n_elec+1):n_size
-            ratio += inv_m_real[inv_base+msj] *
-                     slater_elm_real[slt_row+ele_idx[msj]+n_site]
-        end
+        slt_row = (qpidx - 1) * n_site2 * n_site2 + rsa * n_site2 + 1
+        ratio = real_hop_dot(inv_m_real, slater_elm_real, ele_idx, inv_base, slt_row, n_elec, n_site)
 
         # pfMNew_real[qpidx] = -ratio * PfM_real[qpidx]
         pf_m_new_real[qpidx] = -ratio * pf_m_real[qpidx]
@@ -4749,17 +4767,9 @@ function calculate_new_pf_m2_ip_real(
 
     ip = 0.0
     for qpidx = qp_start:(qp_end-1)
-        ratio = 0.0
         inv_base = (qpidx - 1) * n_size * n_size + msa * n_size
-        slt_base = (qpidx - 1) * n_site2 * n_site2 + rsa * n_site2
-        slt_row = slt_base + 1
-        @inbounds for msj = 1:n_elec
-            ratio += inv_m_real[inv_base+msj] * slater_elm_real[slt_row+ele_idx[msj]]
-        end
-        @inbounds for msj = (n_elec+1):n_size
-            ratio += inv_m_real[inv_base+msj] *
-                     slater_elm_real[slt_row+ele_idx[msj]+n_site]
-        end
+        slt_row = (qpidx - 1) * n_site2 * n_site2 + rsa * n_site2 + 1
+        ratio = real_hop_dot(inv_m_real, slater_elm_real, ele_idx, inv_base, slt_row, n_elec, n_site)
         @inbounds ip += real(qp_full_weight[qpidx]) * (-ratio * pf_m_real[qpidx])
     end
 

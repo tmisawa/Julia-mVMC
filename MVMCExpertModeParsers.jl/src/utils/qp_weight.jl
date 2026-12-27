@@ -9,11 +9,11 @@ Based on mVMC/src/mVMC/qp.c
 # Constants
 const GAUSSLEG_EPS = 5.0e-14
 
-# A one-ulp difference can change an acceptance decision when multiple GC
-# projection components nearly cancel. Match the reference libm on glibc
+# Small differences in initial RBM phases or in nearly cancelling GC
+# projection components can change a later acceptance decision. Match the reference libm on glibc
 # systems. Elsewhere, use 53-bit destinations and explicit nearest rounding
 # during setup, independent of the caller's BigFloat settings.
-function _gc_sincos(x::Float64)
+function _reference_sincos(x::Float64)
     @static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
         s = ccall((:sin, "libm.so.6"), Cdouble, (Cdouble,), x)
         c = ccall((:cos, "libm.so.6"), Cdouble, (Cdouble,), x)
@@ -72,7 +72,7 @@ function gauss_legendre(
 
     for i = 0:(m-1)
         angle = π * (i + 0.75) / (n + 0.5)
-        z = grand_canonical ? last(_gc_sincos(angle)) : cos(angle)
+        z = grand_canonical ? last(_reference_sincos(angle)) : cos(angle)
 
         # Newton-Raphson iteration
         z1 = z
@@ -246,7 +246,7 @@ function init_qp_weight!(
         for i = 1:nsp_gauss_leg
             beta_i = beta[i]
             half = 0.5 * beta_i
-            s, c = gc ? _gc_sincos(half) : (sin(half), cos(half))
+            s, c = gc ? _reference_sincos(half) : (sin(half), cos(half))
             weights.spgl_cos[i] = ComplexF64(c, 0.0)
             weights.spgl_sin[i] = ComplexF64(s, 0.0)
             weights.spgl_cos_sin[i] = weights.spgl_cos[i] * weights.spgl_sin[i]
@@ -254,7 +254,7 @@ function init_qp_weight!(
             weights.spgl_sin_sin[i] = weights.spgl_sin[i] * weights.spgl_sin[i]
 
             # Calculate weight: w = 0.5*sin(beta[i])*weight[i]*LegendrePoly(cos(beta[i]), NSPStot)
-            sin_beta, cos_beta = gc ? _gc_sincos(beta_i) : (sin(beta_i), cos(beta_i))
+            sin_beta, cos_beta = gc ? _reference_sincos(beta_i) : (sin(beta_i), cos(beta_i))
             w = 0.5 * sin_beta * weight_gl[i] * legendre_poly(cos_beta, nsp_stot)
 
             # QPFixWeight[idx] = w * ParaQPTrans[j]

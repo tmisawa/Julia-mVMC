@@ -331,7 +331,7 @@ function gc_final_walk(mask, cache, rng, n, trim_cache!, wave, r)
             mask, w = proposed, r.points[proposed].logweight
         else
             v = 2*phi.logabs
-            power_log(u) < v-w || continue
+            reference_log(u) < v-w || continue
             mask, w = proposed, v
         end
     end

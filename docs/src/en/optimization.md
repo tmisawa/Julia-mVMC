@@ -57,13 +57,19 @@ number of hidden neurons.
 
 With `NStore = 1`, direct SR stores a column of logarithmic derivatives
 multiplied by the square root of the sample weight. It forms the overlap
-matrix with BLAS. Grand canonical, BackFlow, t-J and doublon-only runs
+matrix using BLAS `DGEMM` for real parameters or `ZGEMM` for complex ones.
+Grand canonical, BackFlow, t-J and doublon-only runs
 preserve sample order, including repeated occupations and their individual
 weights. In split chains each rank stores its own range of columns.
 
 Use `NStore = 0` to accumulate the direct SR matrix without those columns.
 Roundoff can affect parameter selection near a cutoff. SR-CG always uses
 stored columns and requires `NSplitSize = 1`.
+
+Real single-hop Pfaffian ratios use the four partial sums per spin of the
+x86-64 GCC/OpenMP reference build. Complex Green functions and orbital
+derivatives follow the platform's C division order. Differences in the
+math library or BLAS can still change rounding and affect a long SR-CG run.
 
 ## Projected sampling
 
