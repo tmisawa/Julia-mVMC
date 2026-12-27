@@ -33,6 +33,19 @@ and set `nelec` to the conduction electron count. The sum of `L` and
 `nelec` must be even. Both models accept XXZ couplings with equal `Jx`
 and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
 
+For a square (`square`, `tetragonal`) or triangular (`triangular`) lattice,
+set both `W` and `L`. The site index is `w + W*l` with zero-based coordinates.
+Use `phase0` for the W boundary and `phase1` for L. Each accepts 0 or 180
+degrees. The same three models are available. Kondo uses `W*L` local spins,
+followed by the itinerant sites.
+
+The variational cell defaults to the whole lattice. If you specify either
+`Wsub` or `Lsub`, the other defaults to 1. Each must divide its corresponding
+dimension. The upper limit on `abs(NMPTrans)` is `Wsub*Lsub`. Use `t` for
+uniform nearest-neighbor hopping or specify `t0` (W), `t1` (L) and, for
+triangular lattices, `t2` (W minus L) individually. The same convention
+applies to `V` and the spin model's `J`. Use primes for more distant bonds.
+
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and
 `KondoGC`, omit `2Sz` to allow spin changes at fixed particle number.

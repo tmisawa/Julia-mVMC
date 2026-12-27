@@ -212,3 +212,79 @@ end
         @test parse_expert_mode_files(generate_standard_inputs(input; output_dir=out)).modpara.two_sz == -2
     end
 end
+
+@testset "Standard square and triangular lattices" begin
+    square = standard_reference("square")
+    @test square.modpara.nlocspin == square.modpara.nsite == 16
+    @test length(square.exchange_terms) == 32
+    @test [t.site2 for t in square.exchange_terms[1:2]] == [1, 4]
+    @test square.orbital_idx_matrix[:, 1] == [0, 16, 2, 18, 32, 48, 34, 50,
+                                            8, 24, 10, 26, 40, 56, 42, 58]
+    @test [t[1] for t in square.qp_trans] == [0, 1, 4, 5]
+
+    triangular = standard_reference("triangular")
+    @test triangular.modpara.nsite == 8
+    @test length(triangular.transfer_terms) == 80
+    @test [t.value for t in triangular.transfer_terms[1:4:9]] == [1, 2, 1]
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = """
+            model = HubbardGC
+            lattice = triangular
+            W = 3
+            L = 4
+            nelec = 12
+            Lsub = 4
+            NMPTrans = -4
+            phase0 = 180
+            t0 = -1.75
+            t1 = 1
+            t2 = 1.5
+            t0' = -1
+            t1' = 1.25
+            t2' = 0.0625
+            t'' = 0.5
+            V = -0.25
+            V' = 0.125
+            V'' = 0.0625
+            """
+        write(input, base)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test data.i_flg_orbital_parallel == 1
+        @test [t[1] for t in data.qp_trans] == [0, 3, 6, 9]
+        @test data.orbital_sgn[2, 1:6] == [-1, 0, 1, -1, 1, 1]
+        @test data.orbital_sgn[2, 13:18] == [-1, 1, 1, -1, 1, 1]
+        @test last.(standard_rows(joinpath(out, "jastrowidx.def"))[6:16]) ==
+              [0, 0, 1, 2, 3, 4, 5, 5, 1, 3, 2]
+
+        # With a two-by-two sublattice the third translation is along L.
+        write(input, """
+            model=Kondo
+            lattice=square
+            J=4
+            W=4
+            L=2
+            Wsub=2
+            Lsub=2
+            t=1
+            phase1=180
+            nelec=8
+            NMPTrans=-4
+            """)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test data.qp_trans[3] == [4:7; 0:3; 12:15; 8:11]
+        @test data.qp_trans_sgn[3] == repeat([ones(Int, 4); -ones(Int, 4)], 2)
+        @test data.orbital_idx_matrix[[1, 9], [1, 9]] == [0 2; 1 3]
+        @test length(data.transfer_terms) == 32  # The two vertical paths cancel.
+
+        for extra in ("t=1", "V1=1", "Wsub=2", "Wsub=0", "phase1=60", "J=1")
+            write(input, base, extra)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end

@@ -15,7 +15,7 @@ function merge_terms(terms::Vector{Pair{K,Float64}}; symmetric=false) where {K}
     return [key => sums[key] for key in order if abs(sums[key]) > 1e-6]
 end
 
-function chain_terms(p)
+function lattice_terms(p)
     c = p.couplings
     hops = Pair{NTuple{4,Int},Float64}[]
     density = Pair{NTuple{2,Int},Float64}[]
@@ -34,13 +34,14 @@ function chain_terms(p)
         end
     end
     for cell in 0:p.n-1
+        origin = grid_coordinates(p.grid.dims, cell)
         if p.model == :spin
             add_field(cell, 0.0)
             # The single-ion term comes first, even if D = 0. A bond
             # wrapping onto the same site then merges into this entry.
             add_spin(cell, cell, (xy=0.0, z=c.anisotropy))
-            for d in 1:3
-                add_spin(cell, mod(cell + d, p.n), c.j[d])
+            for (d, (_, shift)) in enumerate(p.grid.bonds)
+                add_spin(cell, grid_index(p.grid.dims, origin .+ shift), c.j[d])
             end
             continue
         end
@@ -50,14 +51,14 @@ function chain_terms(p)
             add_spin(i, cell, c.j)
             add_field(cell, 0.0)
         end
-        for d in 1:3
-            wraps, to = divrem(cell + d, p.n)
-            j = to + p.nlocal
+        for (d, (_, shift)) in enumerate(p.grid.bonds)
+            position = origin .+ shift
+            j = grid_index(p.grid.dims, position) + p.nlocal
             push!(density, (i, j) => c.v[d])
             # StdFace_trans skips zero hoppings before merging. Coulomb
             # terms, even when zero, establish the ordering of later bonds.
             abs(c.t[d]) < 1e-12 && continue
-            value = p.phase == 180 && isodd(wraps) ? -c.t[d] : c.t[d]
+            value = boundary_sign(p.grid, position) * c.t[d]
             for spin in 0:1
                 push!(hops, (j, spin, i, spin) => value, (i, spin, j, spin) => value)
             end
@@ -84,7 +85,7 @@ function write_hamiltonian(emit, p)
             @printf(io, "%5d  %5d\n", i, Int(i < p.nlocal))
         end
     end
-    hops, density, hund, exchange = chain_terms(p)
+    hops, density, hund, exchange = lattice_terms(p)
     emit("Trans", "trans.def") do io
         header(io, "NTransfer", length(hops), "========i_j_s_tijs======"; width=24)
         for (indices, value) in hops
@@ -131,38 +132,50 @@ function write_correlations(emit, p)
     end
 end
 
-# Translating both sites by a multiple of Lsub leaves an orbital unchanged.
-function orbital(i, j, n, sub)
-    origin = mod(i, sub)
-    return origin * n + mod(j - i + origin, n)
+# Fold the first cell into the reference sublattice, translating the second
+# by exactly the same vector. StdFace numbers each new first cell in turn.
+function orbital(p, i, j, subdims)
+    dims = p.grid.dims
+    origin = grid_coordinates(dims, i)
+    target = grid_coordinates(dims, j)
+    reduced = mod.(origin, subdims)
+    return grid_index(subdims, reduced) * p.n + grid_index(dims, target .- origin .+ reduced)
 end
 
 function write_density_factors(emit, p)
     # With momentum projection the density factors have full translation symmetry.
-    sub = abs(p.parameters.NMPTrans) == 1 ? p.sub : 1
+    projected = abs(p.parameters.NMPTrans) > 1
+    subdims = projected ? (1, 1, 1) : p.grid.subdims
     # Index 0 is fixed for every factor involving a localized spin.
     fixed = Int(p.nlocal > 0)
-    count = p.model == :spin ? 1 : fixed + sub
+    count = p.model == :spin ? 1 : fixed + prod(subdims)
     emit("Gutzwiller", "gutzwilleridx.def") do io
         header(io, "NGutzwillerIdx", count, ""; complex_type=0)
         for i in 0:p.nsite-1
-            id = i < p.nlocal ? 0 : fixed + mod(i - p.nlocal, sub)
+            id = if i < p.nlocal
+                0
+            else
+                fixed + grid_index(subdims, grid_coordinates(p.grid.dims, i - p.nlocal))
+            end
             @printf(io, "%5d  %5d\n", i, id)
         end
         write_flags(io, count, fixed)
     end
     emit("Jastrow", "jastrowidx.def") do io
-        # StdFace symmetrizes the orbital indices and numbers distinct
-        # unordered pairs in order of first appearance in the lower triangle.
-        key(i, j) = min(orbital(i, j, p.n, sub), orbital(j, i, p.n, sub))
+        # Without projection, number pairs at their first occurrence in the
+        # lower triangle. With projection StdFace walks displacements from
+        # the origin, identifying R with -R. This affects restart indices.
+        key(i, j) = min(orbital(p, i, j, subdims), orbital(p, j, i, subdims))
         ids = Dict{Int,Int}()
-        for i in p.nlocal:p.nsite-1, j in p.nlocal:i-1
-            get!(ids, key(i, j), fixed + length(ids))
+        for i in 1:p.nsite-p.nlocal-1
+            for j in 0:(projected ? 0 : i-1)
+                get!(ids, key(i, j), fixed + length(ids))
+            end
         end
         header(io, "NJastrowIdx", fixed + length(ids), ""; complex_type=0)
         for i in 0:p.nsite-1, j in 0:p.nsite-1
             i == j && continue
-            id = min(i, j) < p.nlocal ? 0 : ids[key(i, j)]
+            id = min(i, j) < p.nlocal ? 0 : ids[key(i - p.nlocal, j - p.nlocal)]
             @printf(io, "%5d  %5d  %5d\n", i, j, id)
         end
         write_flags(io, fixed + length(ids), fixed)
@@ -174,8 +187,9 @@ function orbital_index(p, i, j)
     lj, y = divrem(j, p.n)
     # Kondo stores (local,local), (itinerant,local),
     # (local,itinerant), (itinerant,itinerant) for each cell pair.
-    id = orbital(x, y, p.n, p.sub) * p.layers^2 + lj * p.layers + li
-    sign = p.phase == 180 && y < x ? -1 : 1
+    id = orbital(p, x, y, p.grid.subdims) * p.layers^2 + lj * p.layers + li
+    displacement = grid_coordinates(p.grid.dims, y) .- grid_coordinates(p.grid.dims, x)
+    sign = boundary_sign(p.grid, displacement)
     return id, sign
 end
 
@@ -188,7 +202,7 @@ function write_variational(emit, p)
         for i in 0:p.nsite-1, j in 0:p.nsite-1
             id, sign = orbital_index(p, i, j)
             @printf(io, "%5d  %5d  %5d", i, j, id)
-            p.phase == 180 && @printf(io, "  %5d", sign)
+            any(p.grid.anti) && @printf(io, "  %5d", sign)
             println(io)
         end
         write_flags(io, count)
@@ -201,8 +215,10 @@ function write_variational(emit, p)
         end
         for k in 0:sub-1, i in 0:p.nsite-1
             layer, x = divrem(i, n)
-            sign = p.phase == 180 && x + k >= n ? -1 : 1
-            @printf(io, "%5d  %5d  %5d  %5d\n", k, i, layer * n + mod(x + k, n), sign)
+            position = grid_coordinates(p.grid.dims, x) .+ grid_coordinates(p.grid.subdims, k)
+            sign = boundary_sign(p.grid, position)
+            target = layer * n + grid_index(p.grid.dims, position)
+            @printf(io, "%5d  %5d  %5d  %5d\n", k, i, target, sign)
         end
     end
 end
