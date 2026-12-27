@@ -4396,7 +4396,7 @@ function calculate_log_ip_real(
 
     # Only the explicit Lanczos guide above introduces a floor. A zero
     # projected overlap must trigger the initial-state retry.
-    return reference_log(abs(ip))
+    return real(reference_clog(ComplexF64(ip)))
 end
 
 """

@@ -4,6 +4,10 @@ Weighted Average Functions
 Calculate weighted averages for energy and SR optimization data.
 """
 
+# Wc is stored as a complex number. A rounded reciprocal obtained from
+# its squared norm can change SR-CG convergence for a reweighted chain.
+inverse_sample_weight(wc) = _ordinary_complex_divide(one(ComplexF64), wc)
+
 """
     weight_average_we!(state::VMCOptimizationState)
 
@@ -23,7 +27,7 @@ function weight_average_we!(state::VMCOptimizationState)
         @warn "Etot is zero before normalization: wc=$(state.energy.wc), etot=$(state.energy.etot)" maxlog=3
     end
 
-    inv_w = 1.0 / state.energy.wc
+    inv_w = inverse_sample_weight(state.energy.wc)
     state.energy.etot *= inv_w
     state.energy.etot2 *= inv_w
     state.energy.sztot *= inv_w
@@ -61,7 +65,7 @@ function weight_average_we!(
         ctimer_stop!(diag_timer, 962)
         return
     end
-    inv_w = 1.0 / state.energy.wc
+    inv_w = inverse_sample_weight(state.energy.wc)
     state.energy.etot = buf[2] * inv_w
     state.energy.etot2 = buf[3] * inv_w
     state.energy.sztot = buf[4] * inv_w
@@ -85,7 +89,7 @@ function weight_average_sr_opt!(state::VMCOptimizationState)
         return
     end
 
-    inv_w = 1.0 / state.energy.wc
+    inv_w = inverse_sample_weight(state.energy.wc)
 
     # Normalize SROptOO and SROptHO (not SROptO - per C implementation)
     state.sr_opt.sr_opt_oo .*= inv_w
@@ -115,7 +119,7 @@ function weight_average_sr_opt!(
     allreduce_sum!(ctx, state.sr_opt.sr_opt_ho; which = :comm0)
     ctimer_stop!(diag_timer, 964)
     ctimer_start!(diag_timer, 965)
-    inv_w = 1.0 / state.energy.wc
+    inv_w = inverse_sample_weight(state.energy.wc)
     state.sr_opt.sr_opt_oo .*= inv_w
     state.sr_opt.sr_opt_ho .*= inv_w
     ctimer_stop!(diag_timer, 965)
@@ -141,7 +145,7 @@ function weight_average_sr_opt_real!(state::VMCOptimizationState; nsrcg::Bool = 
         return
     end
 
-    inv_w = 1.0 / state.energy.wc
+    inv_w = inverse_sample_weight(state.energy.wc)
 
     # Normalize SROptOO_real and SROptHO_real (not SROptO_real - per C implementation)
     oo_len = min(active_sr_opt_oo_real_length(state.sr_opt; nsrcg = nsrcg),
@@ -211,7 +215,7 @@ function weight_average_green_func!(state::VMCOptimizationState)
     end
 
     phys = state.phys_quantities
-    inv_w = 1.0 / state.energy.wc
+    inv_w = inverse_sample_weight(state.energy.wc)
 
     # Normalize all Green's function arrays
     phys.phys_cis_ajs .*= inv_w
@@ -259,7 +263,7 @@ function weight_average_green_func!(ctx::ParallelContext, state::VMCOptimization
     reduce_sum_to_root!(ctx, phys.phys_lanczos_qcisajscktaltq_dc; root = 0, which = :comm0)
 
     if is_output_rank(ctx)
-        inv_w = 1.0 / state.energy.wc
+        inv_w = inverse_sample_weight(state.energy.wc)
         phys.phys_cis_ajs .*= inv_w
         phys.phys_cis_ajs_ckt_alt .*= inv_w
         phys.phys_cis_ajs_ckt_alt_dc .*= inv_w

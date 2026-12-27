@@ -62,6 +62,11 @@ Grand canonical, BackFlow, t-J and doublon-only runs
 preserve sample order, including repeated occupations and their individual
 weights. In split chains each rank stores its own range of columns.
 
+Energies, SR matrices and Green's functions use the same complex division
+as the C implementation to compute the reciprocal of the total weight.
+Even for real weights, rounding this reciprocal can affect convergence
+tests in reweighted SR-CG runs.
+
 Use `NStore = 0` to accumulate the direct SR matrix without those columns.
 Roundoff can affect parameter selection near a cutoff. SR-CG always uses
 stored columns and requires `NSplitSize = 1`.
