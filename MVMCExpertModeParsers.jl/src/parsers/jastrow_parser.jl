@@ -314,136 +314,43 @@ function jastrow_idx_matrix_c_contract(
     nsite::Int,
     n_jastrow_idx::Int,
 )::Matrix{Int}
-    nsite > 0 || error("Jastrow: Nsite must be positive before reading jastrowidx.def")
-    table = fill(-1, nsite, nsite)
-    n_jastrow_idx > 0 || return table
-    lines = split(content, '\n')
-    IGNORE_LINES_IN_DEF = 5
-    length(lines) >= IGNORE_LINES_IN_DEF || error("Jastrow: missing header lines")
-    expected = nsite * (nsite - 1)
-    UNREAD = -2
-    directed = [i == j ? -1 : UNREAD for i = 1:nsite, j = 1:nsite]
-
-    # Parse the Nsite*(Nsite-1) three-column rows directly. The former version
-    # flattened every token into one 49k-element String vector and allocated a
-    # temporary per row; this keeps only the current line's three substrings.
-    line_idx = IGNORE_LINES_IN_DEF + 1
-    row = 0
-    while row < expected
-        line_idx <= length(lines) ||
-            error("Jastrow: failed to read Jastrow row $(row + 1)")
-        clean_line_str = clean_line(lines[line_idx])
-        line_idx += 1
-        isempty(clean_line_str) && continue
-        parts = split(clean_line_str)
-        length(parts) == 3 ||
-            error("Jastrow: failed to read Jastrow row $(row + 1)")
-        pi = tryparse(Int, parts[1])
-        pj = tryparse(Int, parts[2])
-        pn = tryparse(Int, parts[3])
-        (pi === nothing || pj === nothing || pn === nothing) &&
-            error("Jastrow: failed to read Jastrow row $(row + 1)")
-        i, j, n = pi, pj, pn
-        i == j && error("Jastrow: [Condition] i neq j at row $(row + 1)")
-        (0 <= i < nsite && 0 <= j < nsite) ||
-            error("Jastrow: Site index is incorrect at row $(row + 1)")
-        0 <= n < n_jastrow_idx ||
-            error("Jastrow: class index $n out of range [0, $n_jastrow_idx) at row $(row + 1)")
-        directed[i+1, j+1] == UNREAD ||
-            error("Jastrow: duplicated pair ($i,$j) at row $(row + 1)")
-        directed[i+1, j+1] = n
-        a, b = minmax(i, j)
-        if table[a+1, b+1] == -1
-            table[a+1, b+1] = n
-            table[b+1, a+1] = n
-        elseif table[a+1, b+1] != n
-            error("Jastrow: inconsistent class for pair ($a,$b) at row $(row + 1)")
-        end
-        row += 1
-    end
-
-    # Remaining two-column OptFlag tokens (C GetInfoOpt counts each `%d` read
-    # until EOF).
-    remaining_tokens = 0
-    for li in line_idx:length(lines)
-        clean_line_str = clean_line(lines[li])
-        isempty(clean_line_str) && continue
-        parts = split(clean_line_str)
-        remaining_tokens += length(parts)
-        all(t -> tryparse(Int, t) !== nothing, parts) ||
-            error("Jastrow: invalid opt-flag row")
-    end
-    n_opt = cld(remaining_tokens, 2)
-    n_opt == n_jastrow_idx ||
-        error("Jastrow: $n_opt opt-flag rows, expected NJastrowIdx = $n_jastrow_idx")
+    _, table = read_jastrow_indices(content, nsite; count=n_jastrow_idx, spin=true)
     return table
 end
 
-"""
-    parse_jastrow_def_fast(filepath, nsite) -> Union{Nothing, Tuple}
-
-Specialized single-pass reader for the header-bearing `jastrowidx.def` format
-(header + Nsite*(Nsite-1) three-column rows + two-column OptFlag rows). Builds
-the term vector, the symmetric JastrowIdx table and the OptFlags together.
-Returns `nothing` for any other layout, so the generic parser keeps its
-diagnostics and legacy-format support.
-"""
-function parse_jastrow_def_fast(filepath::AbstractString, nsite::Int; spin = false)
-    content = read_def_file(filepath)
+# One pass over the triples enforces the GetInfoJastrow directed-pair and
+# symmetry checks. The diagonal and as yet unseen entries use -1.
+function read_jastrow_indices(content, nsite; count=nothing, spin=false)
+    nsite > 0 || error("Jastrow: Nsite must be positive")
     lines = split(content, '\n')
-    length(lines) >= 5 || return nothing
-    header = split(clean_line(lines[2]))
-    (length(header) >= 2 && lowercase(header[1]) == (spin ? "nspinjastrowidx" : "njastrowidx")) || return nothing
-    n_jastrow_idx = safe_parse_int(header[2], -1)
-    1 <= n_jastrow_idx <= min(length(lines), typemax(Cint)) || return nothing
-    is_complex_flag = _index_complex_flag(lines)
+    isnothing(count) && (count = index_parameter_count(lines, "Jastrow"))
+    complex = _index_complex_flag(lines)
+    values = index_integers(@view lines[6:end])
     expected = nsite * (nsite - 1)
+    expected <= length(values) ÷ 3 ||
+        error("Jastrow: failed to read Jastrow row $(length(values) ÷ 3 + 1)")
     table = fill(-1, nsite, nsite)
-    directed = fill(false, nsite, nsite)
     terms = Vector{JastrowTerm}(undef, spin ? 0 : expected)
-    row = 0
-    li = 6
-    zero = ComplexF64(0.0, 0.0)
-    while row < expected
-        li <= length(lines) || return nothing
-        parsed = parse_int_tokens_fast(lines[li], 3)
-        parsed === nothing && return nothing
-        tok, i, j, n, _ = parsed
-        li += 1
-        tok == 0 && continue
-        tok == 3 || return nothing
-        (i != j && 0 <= i < nsite && 0 <= j < nsite && 0 <= n < n_jastrow_idx) ||
-            return nothing
-        directed[i+1, j+1] && return nothing
-        directed[i+1, j+1] = true
-        a, b = minmax(i, j)
-        if table[a+1, b+1] == -1
-            table[a+1, b+1] = n
-            table[b+1, a+1] = n
-        elseif table[a+1, b+1] != n
-            return nothing
+    for row in 1:expected
+        i, j, n = Int(values[3row-2]), Int(values[3row-1]), Int(values[3row])
+        i == j && error("Jastrow: [Condition] i neq j at row $row")
+        0 <= i < nsite && 0 <= j < nsite ||
+            error("Jastrow: Site index is incorrect at row $row")
+        0 <= n < count || error("Jastrow: class index $n out of range [0, $count) at row $row")
+        table[i+1,j+1] == -1 || error("Jastrow: duplicated pair ($i,$j) at row $row")
+        if table[j+1,i+1] ∉ (-1,n)
+            a, b = minmax(i, j)
+            error("Jastrow: inconsistent class for pair ($a,$b) at row $row")
         end
-        spin || (terms[row+1] = JastrowTerm(i, j, zero, is_complex_flag))
-        row += 1
+        table[i+1,j+1] = n
+        spin || (terms[row] = JastrowTerm(i, j, zero(ComplexF64), complex))
     end
-    opt_flags = Dict{Int,Int}()
-    n_opt_tokens = 0
-    for k in li:length(lines)
-        parsed = parse_int_tokens_fast(lines[k], 2)
-        parsed === nothing && return nothing
-        tok, idx, flag, _, _ = parsed
-        tok == 0 && continue
-        tok == 2 || return nothing
-        if spin
-            0 <= idx < n_jastrow_idx && !haskey(opt_flags, idx) && flag in (0, 1) || return nothing
-        end
-        n_opt_tokens += 2
-        idx >= 0 && (opt_flags[idx] = flag)
-    end
-    cld(n_opt_tokens, 2) == n_jastrow_idx || return nothing
-    result = JastrowParseResult(
-        true, terms, n_jastrow_idx, opt_flags, is_complex_flag, "", length(lines),
-    )
+    tail = @view values[3expected+1:end]
+    n_opt = length(tail) ÷ 2
+    n_opt == count ||
+        error("Jastrow: $n_opt opt-flag rows, expected NJastrowIdx = $count")
+    flags = positional_opt_flags(tail, count)
+    result = JastrowParseResult(true, terms, count, flags, complex, "", length(lines))
     return result, table
 end
 
@@ -452,9 +359,11 @@ end
 function read_spinjastrow!(data::ExpertModeData, path::String)
     isfile(path) || error("Required SpinJastrow file not found: $path")
     data.modpara.nsite > 0 || error("SpinJastrow requires Nsite")
-    parsed = parse_jastrow_def_fast(path, data.modpara.nsite; spin = true)
-    isnothing(parsed) && error("Invalid SpinJastrow definition in $path")
-    result, table = parsed
+    result, table = try
+        read_jastrow_indices(read_def_file(path), data.modpara.nsite; spin=true)
+    catch e
+        error("Invalid SpinJastrow definition in $path: $(sprint(showerror, e))")
+    end
     result.is_complex_flag && error("SpinJastrow requires ComplexType 0")
     data.spinjastrow_idx = table
     data.spinjastrow_params = zeros(ComplexF64, result.n_jastrow_idx)

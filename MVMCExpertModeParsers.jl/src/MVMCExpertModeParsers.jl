@@ -125,13 +125,19 @@ function parse_expert_mode_files(
     if opt_trans === true && !any(pair -> first(pair) == "OptTrans", file_list)
         error("OptTrans mode requires an OptTrans definition in the namelist")
     end
-    # OrbitalParallel is built on top of the parsed anti-parallel block.
-    order_error = _orbital_file_order_error(file_list)
-    order_error === nothing || error(order_error)
-
-    # Read ModPara first for site validation. Preserve orbital block order.
-    # Lattice is needed to precompute the phases, even when Twist is listed first.
-    sort!(file_list; by = pair -> first(pair) == "ModPara" ? 0 : first(pair) == "Lattice" ? 1 : 2)
+    # Read dependencies in C keyword order. Jastrow uses the Gutzwiller
+    # offset and OrbitalParallel uses the declared anti-parallel width.
+    function priority(pair)
+        key = first(pair)
+        key == "ModPara" && return 0
+        key == "Lattice" && return 1
+        key == "Gutzwiller" && return 2
+        key == "OrbitalParallel" && return 4
+        return 3
+    end
+    sort!(file_list; by=priority)
+    orbital_flags = Dict{Int,Int}()
+    orbital_complex = false
     ls_files = Set{String}()
     bf_files = Dict{String,String}()
     spin_file = nothing
@@ -180,6 +186,12 @@ function parse_expert_mode_files(
         # table when the CLI was given -o.
         opt_trans === false && file_type == "OptTrans" && continue
         try
+            if file_type in _orbital_keys
+                block = read_orbital_block!(data, file_type, full_path; strict=require_run_files)
+                merge!(orbital_flags, block.flags)
+                orbital_complex |= block.is_complex
+                continue
+            end
             parse_file_by_type!(data, file_type, full_path; antiparallel)
             if file_type == "ModPara" && data.modpara.grand_canonical && antiparallel
                 gc_anti = true
@@ -213,14 +225,14 @@ function parse_expert_mode_files(
     set_dh_opt_flags!(data)
     apply_rbm_opt_flags_from_files!(data, file_list, base_dir)
     if isnothing(gc_orbital_path)
-        apply_orbital_opt_flags_from_files!(data, file_list, base_dir)
+        set_orbital_opt_flags!(data, orbital_flags; orbital_complex)
     else
         gc_orbitals = read_gc_antiparallel!(data, gc_orbital_path)
         set_orbital_opt_flags!(data, gc_orbitals.flags; orbital_complex=gc_orbitals.is_complex)
     end
     set_opt_trans_opt_flags!(data)
     apply_bf_flags!(data,bf_flags)
-    judge_orbital_mode!(data)
+    judge_orbital_mode!(data; require_run_files)
     # C readdef.c normalizes general orbitals before sizing the projection tables.
     if data.i_flg_orbital_general != 0 && data.modpara.nsp_gauss_leg > 1
         data.modpara.grand_canonical && error("GC spin projection requires anti-parallel pairing")
@@ -228,7 +240,9 @@ function parse_expert_mode_files(
         @warn "General orbitals do not support spin projection. Setting NSPGaussLeg to 1."
         data.modpara.nsp_gauss_leg = 1
     end
-    isempty(data.orbital_terms) || build_orbital_sgn_matrix!(data)
+    if data.modpara.nsite > 0 && !isempty(data.orbital_terms)
+        build_orbital_sgn_matrix!(data)
+    end
 
     if data.modpara.grand_canonical
         p = data.modpara
@@ -280,115 +294,6 @@ function parse_expert_mode_files(
     return data
 end
 
-"""
-    _orbital_file_order_error(file_list) -> Union{String, Nothing}
-
-Return an error message if `OrbitalParallel` is listed before `Orbital` /
-`OrbitalAntiParallel` in the namelist, otherwise `nothing`. The single-pass
-parser offsets the parallel orbital block by the anti-parallel `NArrayAP`, so the
-anti-parallel block must be parsed first. A pure-parallel system (no anti-parallel
-file) is valid (`NArrayAP == 0`).
-"""
-function _orbital_file_order_error(file_list::Vector{Tuple{String,String}})
-    parallel_pos = nothing
-    anti_pos = nothing
-    for (i, (file_type, _)) in enumerate(file_list)
-        if file_type == "OrbitalParallel" && parallel_pos === nothing
-            parallel_pos = i
-        elseif (file_type == "Orbital" || file_type == "OrbitalAntiParallel") &&
-               anti_pos === nothing
-            anti_pos = i
-        end
-    end
-    if parallel_pos !== nothing && anti_pos !== nothing && parallel_pos < anti_pos
-        return "OrbitalParallel must be listed after Orbital/OrbitalAntiParallel in " *
-               "namelist.def: the anti-parallel block defines the NArrayAP offset " *
-               "for the parallel orbital block"
-    end
-    return nothing
-end
-
-function apply_orbital_opt_flags_from_files!(
-    data::ExpertModeData,
-    file_list::Vector{Tuple{String,String}},
-    base_dir::String,
-)
-    orbital_opt_flags = Dict{Int,Int}()
-    n_orbital_anti_parallel = 0
-    orbital_complex_sum = 0
-
-    for (file_type, file_path) in file_list
-        if !(
-            file_type == "Orbital" ||
-            file_type == "OrbitalAntiParallel" ||
-            file_type == "OrbitalParallel" ||
-            file_type == "OrbitalGeneral"
-        )
-            continue
-        end
-
-        full_path = joinpath(base_dir, file_path)
-        validate_file_exists(full_path) || continue
-
-        # This pass only needs the header declarations and the trailing
-        # two-column OptFlag records. Parse them directly instead of running the
-        # full orbital-term parser (16k site-pair lines on L=128) and reading the
-        # file a second time for the header.
-        content = read(full_path, String)
-        lines = split(content, '\n')
-        length(lines) >= 2 || continue
-        header_tokens = split(clean_line(lines[2]))
-        has_header = length(header_tokens) >= 2 && startswith(header_tokens[1], "NOrbital")
-        has_header || continue   # legacy headerless orbital.def has no OptFlag section
-        header_count = safe_parse_int(header_tokens[2], 0)
-
-        orbital_complex_sum += _index_complex_flag(lines)
-
-        # Record NArrayAP from the header (C's iNOrbitalAntiParallel) before the
-        # opt-flag emptiness check, so the parallel opt-flag offset below is
-        # correct even when the anti-parallel file carries no opt flags.
-        if file_type == "Orbital" || file_type == "OrbitalAntiParallel"
-            n_orbital_anti_parallel = header_count
-        end
-
-        # The OptFlag records are the trailing two-column lines. Walk from the
-        # end instead of splitting all 16k site-pair lines; stop at the first
-        # three-column row. Empty/comment lines are skipped.
-        opt_flags = Dict{Int,Int}()
-        remaining = header_count
-        for line_num in length(lines):-1:6
-            remaining <= 0 && break
-            clean_line_str = clean_line(lines[line_num])
-            isempty(clean_line_str) && continue
-            tokens = split(clean_line_str)
-            length(tokens) == 2 || break
-            idx = safe_parse_int(tokens[1], -1)
-            opt_flag = safe_parse_int(tokens[2], 0)
-            idx >= 0 && (opt_flags[idx] = opt_flag)
-            remaining -= 1
-        end
-
-        isempty(opt_flags) && continue
-
-        if file_type == "Orbital" || file_type == "OrbitalAntiParallel"
-            for (idx, opt) in opt_flags
-                orbital_opt_flags[idx] = opt
-            end
-        elseif file_type == "OrbitalParallel"
-            for (idx, opt) in opt_flags
-                orbital_opt_flags[n_orbital_anti_parallel+2*idx] = opt
-                orbital_opt_flags[n_orbital_anti_parallel+2*idx+1] = opt
-            end
-        elseif file_type == "OrbitalGeneral"
-            for (idx, opt) in opt_flags
-                orbital_opt_flags[idx] = opt
-            end
-        end
-    end
-
-    set_orbital_opt_flags!(data, orbital_opt_flags; orbital_complex = orbital_complex_sum > 0)
-end
-
 function apply_rbm_opt_flags_from_files!(
     data::ExpertModeData,
     file_list::Vector{Tuple{String, String}},
@@ -432,52 +337,16 @@ function apply_rbm_opt_flags_from_files!(
     end
 end
 
-"""
-    judge_orbital_mode!(data::ExpertModeData)
-
-Judge orbital mode based on which orbital files are present.
-Equivalent to C's JudgeOrbitalMode() function.
-
-Sets i_flg_orbital_general based on:
-- If OrbitalGeneral file exists: i_flg_orbital_general = 1
-- If both OrbitalAntiParallel and OrbitalParallel exist: i_flg_orbital_general = 1
-- Otherwise: i_flg_orbital_general = 0 (sz conserved)
-"""
-function judge_orbital_mode!(data::ExpertModeData)
-    # C implementation logic:
-    # if (iFlgOrbitalGeneral == 1) {
-    #   if (iFlgOrbitalAP == 0 && iFlgOrbitalP == 0) { //(1, 0, 0)
-    #     iret = 0;
-    #   } else { //(1, 1, 0) or (1, 0, 1) or (1, 1, 1)
-    #     iret = -1;  // Error: multiple definition
-    #   }
-    # } else {
-    #   if (iFlgOrbitalAP == 1) {
-    #     if (iFlgOrbitalP == 1) { //(0, 1, 1)
-    #       iFlgOrbitalGeneral = 1;
-    #       iret = 0;
-    #     } else { //(0, 1, 0)
-    #       iret = 0;
-    #     }
-    #   } else { // (0, 0, 0) or (0, 0, 1)
-    #     iret = -2;  // Error: no orbital file
-    #   }
-    # }
-
+# JudgeOrbitalMode in readdef.c. Allow isolated fragments in parser-only mode.
+function judge_orbital_mode!(data::ExpertModeData; require_run_files=false)
+    anti = data.i_flg_orbital_anti_parallel == 1
+    parallel = data.i_flg_orbital_parallel == 1
     if data.i_flg_orbital_general == 1
-        # OrbitalGeneral is already set
-        if data.i_flg_orbital_anti_parallel == 1 || data.i_flg_orbital_parallel == 1
-            @warn "Multiple definition of Orbital files: OrbitalGeneral conflicts with OrbitalAntiParallel/OrbitalParallel"
-        end
-    else
-        # Check if both OrbitalAntiParallel and OrbitalParallel exist
-        if data.i_flg_orbital_anti_parallel == 1 && data.i_flg_orbital_parallel == 1
-            # Both exist: set to general mode
-            data.i_flg_orbital_general = 1
-        elseif data.i_flg_orbital_anti_parallel == 0 && data.i_flg_orbital_parallel == 0
-            # No orbital files: this is an error in C, but we'll just keep it as 0
-            # (sz conserved mode, but no orbital terms)
-        end
+        (anti || parallel) && error("OrbitalGeneral conflicts with other orbital definitions")
+    elseif anti
+        data.i_flg_orbital_general = Int(parallel)
+    elseif require_run_files
+        error("A calculation requires Orbital, OrbitalAntiParallel or OrbitalGeneral")
     end
 end
 
@@ -539,7 +408,9 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
     elseif file_type == "Gutzwiller"
         # Use extended parser to get site->idx mapping
         content = read_def_file(file_path)
-        extended_result = parse_gutzwiller_content_extended(content)
+        extended_result = data.modpara.nsite > 0 ?
+            read_gutzwiller_indices(content, data.modpara.nsite) :
+            parse_gutzwiller_content_extended(content)
         extended_result.success || error(extended_result.error_message)
         extended_result.is_complex_flag && error("Gutzwiller requires ComplexType 0")
         data.gutzwiller_terms = extended_result.terms
@@ -559,132 +430,24 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
             gutzwiller_is_complex = extended_result.is_complex_flag,
         )
     elseif file_type == "Jastrow"
-        if data.modpara.nsite > 0
-            fast = parse_jastrow_def_fast(file_path, data.modpara.nsite)
-            if fast !== nothing
-                extended_result, jidx = fast
-                extended_result.is_complex_flag && error("Jastrow requires ComplexType 0")
-                data.jastrow_terms = extended_result.terms
-                data.n_jastrow_idx = extended_result.n_jastrow_idx
-                data.jastrow_idx = jidx
-                set_projection_opt_flags!(
-                    data,
-                    Dict{Int,Int}(),
-                    extended_result.opt_flags;
-                    jastrow_is_complex = extended_result.is_complex_flag,
-                )
-                return
-            end
-        end
         content = read_def_file(file_path)
-        extended_result = parse_jastrow_content_extended(content)
-        extended_result.success || error(extended_result.error_message)
+        if data.modpara.nsite > 0
+            extended_result, data.jastrow_idx = read_jastrow_indices(content, data.modpara.nsite)
+        else
+            extended_result = parse_jastrow_content_extended(content)
+            extended_result.success || error(extended_result.error_message)
+        end
         extended_result.is_complex_flag && error("Jastrow requires ComplexType 0")
         data.jastrow_terms = extended_result.terms
         data.n_jastrow_idx = extended_result.n_jastrow_idx
-        # Build JastrowIdx matrix for C-compatible projection calculations
-        nsite = data.modpara.nsite
-        if nsite > 0
-            # C 1.4.0 GetInfoJastrow: strict, symmetric table (throws).
-            data.jastrow_idx = jastrow_idx_matrix_c_contract(
-                content, nsite, extended_result.n_jastrow_idx)
-            data.n_jastrow_idx = extended_result.n_jastrow_idx
-        end
         set_projection_opt_flags!(
             data,
             Dict{Int, Int}(),
             extended_result.opt_flags;
             jastrow_is_complex = extended_result.is_complex_flag,
         )
-    elseif file_type == "Orbital"
-        fast_orb = parse_orbital_def_fast(file_path, data.modpara.nsite)
-        result, opt_flags, anti_count = fast_orb === nothing ?
-            parse_orbital_def(file_path) : fast_orb
-        if result.success
-            data.orbital_terms = result.data
-            # C implementation: KWOrbital sets iFlgOrbitalAntiParallel = 1
-            data.i_flg_orbital_anti_parallel = 1
-            # NOTE: build_orbital_sgn_matrix! is called after judge_orbital_mode!
-            # to ensure correct matrix size for FSZ mode.
-            # Use the header declared count (C's iNOrbitalAntiParallel), not
-            # max(idx)+1, so unreferenced trailing parameters still reserve slots.
-            if anti_count > 0
-                data.modpara.n_orbital_idx = anti_count
-                data.n_orbital_anti_parallel = anti_count  # NArrayAP
-            end
-        end
-    elseif file_type == "OrbitalAntiParallel"
-        fast_orb = parse_orbital_def_fast(file_path, data.modpara.nsite)
-        result, opt_flags, anti_count = fast_orb === nothing ?
-            parse_orbital_def(file_path) : fast_orb
-        if result.success
-            data.orbital_terms = result.data
-            data.i_flg_orbital_anti_parallel = 1
-            # NOTE: build_orbital_sgn_matrix! is called after judge_orbital_mode!
-            # Use the header declared count (C's iNOrbitalAntiParallel).
-            if anti_count > 0
-                data.modpara.n_orbital_idx = anti_count
-                data.n_orbital_anti_parallel = anti_count  # NArrayAP
-            end
-        end
-    elseif file_type == "OrbitalParallel"
-        fast_orb = parse_orbital_def_fast(file_path, data.modpara.nsite)
-        result, opt_flags, parallel_count = fast_orb === nothing ?
-            parse_orbital_def(file_path) : fast_orb
-        if result.success
-            # C implementation: OrbitalParallel indices are interleaved for up-up and down-down
-            # See readdef.c GetInfoOrbitalParallel (lines 2608-2620):
-            #   for (spn_i = 0; spn_i < 2; spn_i++) {
-            #     fij = NArrayAP + 2 * fij_org + spn_i;
-            #     Array[all_i][all_j] = fij;
-            #   }
-            # So indices are: [NArrayAP + 2*0 = up0, NArrayAP + 2*0 + 1 = down0,
-            #                  NArrayAP + 2*1 = up1, NArrayAP + 2*1 + 1 = down1, ...]
-
-            # NArrayAP is the anti-parallel parameter count recorded by the
-            # preceding Orbital/OrbitalAntiParallel parse (0 for a pure-parallel
-            # system). C reads OrbitalParallel after the anti-parallel block;
-            # the namelist order is enforced by parse_expert_mode_files.
-            n_orbital_anti_parallel = data.n_orbital_anti_parallel
-
-            # Create interleaved parallel orbital terms matching C implementation
-            for term in result.data
-                fij_org = term.idx  # Original index from the file (0-based)
-
-                # up-up orbital term: fij = NArrayAP + 2 * fij_org
-                offset_idx_up = n_orbital_anti_parallel + 2 * fij_org
-                term_up = OrbitalTerm(
-                    term.site1,
-                    term.site2,
-                    offset_idx_up,
-                    term.value,
-                    term.is_complex,
-                    term.sign,
-                )
-                push!(data.orbital_terms, term_up)
-
-                # down-down orbital term: fij = NArrayAP + 2 * fij_org + 1
-                offset_idx_down = n_orbital_anti_parallel + 2 * fij_org + 1
-                term_down = OrbitalTerm(
-                    term.site1,
-                    term.site2,
-                    offset_idx_down,
-                    term.value,
-                    term.is_complex,
-                    term.sign,
-                )
-                push!(data.orbital_terms, term_down)
-            end
-
-            data.i_flg_orbital_parallel = 1
-            # Total parameter count = NArrayAP + 2*iNOrbitalParallel (header count),
-            # matching C readdef.c (bufInt[IdxNOrbit] += 2*iNOrbitalParallel).
-            data.modpara.n_orbital_idx = n_orbital_anti_parallel + 2 * parallel_count
-        end
-    elseif file_type == "OrbitalGeneral"
-        data.orbital_terms, data.modpara.n_orbital_idx =
-            read_general_orbitals(file_path, data.modpara.nsite, data.modpara.nmp_trans < 0)
-        data.i_flg_orbital_general = 1
+    elseif file_type in _orbital_keys
+        read_orbital_block!(data, file_type, file_path)
     elseif file_type == "OneBodyG"
         terms = read_operator_rows(file_path, file_type, data.modpara.nsite)
         data.green_one_terms = [_one_body(t) for t in terms]

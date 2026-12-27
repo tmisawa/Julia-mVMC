@@ -762,3 +762,40 @@ end
 
 include("standard_wannier.jl")
 include("wout2geom.jl")
+
+@testset "Standard keyword and value spelling" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = """
+            "MODEL" := " Fermion Hubbard ";
+            "Lattice" = Square Lattice;
+            W = +02;
+            L = 4.75;
+            ne lec = +08;
+            t = -0.5, ,0.125;
+            U = + 3.5;
+            C Para File Head = " My Params ";
+            Complex Type = 1
+            Output Mode = " Correlation ";
+            NSR Opt Itr Step = 20.0
+            NSROptItrSmp=+02
+            """
+        for model in ("Fermion Hubbard", "Kondo Lattice", "Fermion Hubbard GC")
+            write(input, replace(base, "Fermion Hubbard" => model))
+            out = mktempdir(dir)
+            list = generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            data = parse_expert_mode_files(list)
+            @test data.modpara.nsite == (model == "Kondo Lattice" ? 16 : 8)
+            @test data.modpara.nsr_opt_itr_step == 20
+            @test data.modpara.c_para_file_head == "MyParams"
+            @test !isempty(data.green_one_terms)
+            @test any(t -> !iszero(imag(t.value)), data.transfer_terms)
+        end
+        for bad in ("Ncond=10", "CParaFileHead=other", "C Para File Head=other",
+                    "U=2", "2Sz=2147483648", "NMPTrans=invalid")
+            write(input, base, bad)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=mktempdir(dir))
+        end
+    end
+end

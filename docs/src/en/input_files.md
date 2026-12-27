@@ -20,6 +20,14 @@ directory. Use `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output
 to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`.
 This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 
+Standard input accepts double quotes and spaces in keywords and names.
+For example, `model = "Fermion Hubbard"` and `lattice = Square Lattice`
+select the Hubbard model on a square lattice. Spaces in `CParaFileHead`
+are removed, so `"My Params"` gives `MyParams`. Use decimal integers for
+site counts and iteration counts. As in StdFace, integer fields read only
+the leading signed digits, so both `L=4.75` and `L=4e2` select length 4.
+Julia also accepts `#` and `//` comments at the end of a line.
+
 For chains, ladders and planar lattices, run `gnuplot lattice.gp` to check
 site numbers and bonds across periodic boundaries. Kondo labels refer to
 itinerant sites. Three-dimensional and Wannier90 inputs produce `lattice.xsf`
@@ -239,6 +247,23 @@ change of the entire interaction.
 Every definition referenced in `namelist.def` must exist. Remove unused
 RBM definitions when using general orbitals or update paths 4–6. A listed
 RBM definition activates these restrictions even with no mapping rows.
+
+In `Gutzwiller`, `Jastrow`, `SpinJastrow`, `DH2` and `DH4`, follow the
+mapping table with `index flag` pairs. The flags apply in file order.
+Use 0 to fix a parameter and 1 to optimize it. Whitespace and line breaks
+both separate fields. Each class needs six pairs for `DH2`, ten for `DH4`
+and one for each of the other three factors.
+
+Choose either `Orbital` or `OrbitalAntiParallel` for antiparallel pairing.
+Add `OrbitalParallel` for parallel spins. The parallel block always follows
+the antiparallel block in parameter space, regardless of the order in
+`namelist.def`. Use `OrbitalGeneral` on its own.
+
+Most orbital files assign optimization flags in the order the `index flag`
+pairs appear. Number them consecutively from zero to keep each label aligned
+with its parameter. Antiperiodic `OrbitalGeneral` and grand-canonical
+antiparallel pairing use the explicit indices. Write one pair per line and
+include each index exactly once in those files.
 
 With `NGrandCanonical 1`, write `NSPGaussLeg` and `NSPStot` as decimal
 integers. For antiparallel pairing, every `2Sz` record must also contain

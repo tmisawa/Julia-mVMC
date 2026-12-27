@@ -226,6 +226,7 @@ function parse_int_tokens_fast(line::AbstractString, max_tokens::Int = 4)
         val = 0
         while i <= n && (0x30 <= codeunit(line, i) <= 0x39)
             val = val * 10 + (codeunit(line, i) - 0x30)
+            val > typemax(Cint) + Int(neg) && return nothing
             i += 1
         end
         neg && (val = -val)
@@ -241,4 +242,50 @@ function parse_int_tokens_fast(line::AbstractString, max_tokens::Int = 4)
         end
     end
     return (tok, v1, v2, v3, v4)
+end
+
+# ReadBuffIntCmpFlg reads the second field regardless of the label.
+function index_parameter_count(lines, kind)
+    length(lines) >= 5 || error("$kind requires five header lines")
+    fields = split_def_line(lines[2])
+    length(fields) >= 2 || error("$kind requires a parameter count on line 2")
+    count = tryparse(Cint, fields[2]; base=10)
+    !isnothing(count) && count > 0 || error("$kind needs a positive parameter count")
+    return Int(count)
+end
+
+# GetInfoGutzwiller, GetInfoJastrow, GetInfoDH* and the RBM readers use
+# fscanf. A mapping or an OptFlag pair may span lines. Keep the common
+# short rows allocation-free and bound storage by the actual file size.
+function index_integers(lines)
+    numbers = Cint[]
+    sizehint!(numbers, 3 * length(lines))
+    for line in lines
+        row = parse_int_tokens_fast(line)
+        if isnothing(row)
+            for field in eachsplit(clean_line(line))
+                value = tryparse(Cint, field; base=10)
+                isnothing(value) && error("Expected a decimal integer, got $field")
+                push!(numbers, value)
+            end
+        else
+            for k in 1:row[1]
+                push!(numbers, row[k+1])
+            end
+        end
+    end
+    return numbers
+end
+
+# GetInfoOpt and GetInfoOptOrbitalParalell consume the first integer as a
+# label. The position of each pair determines the parameter slot.
+function positional_opt_flags(numbers::AbstractVector{<:Integer}, count; strict=true)
+    iseven(length(numbers)) || error("Missing optimization flag after label")
+    size = length(numbers) ÷ 2
+    size <= count && (!strict || size == count) || error("Expected $count optimization flags")
+    return Dict{Int,Int}(i-1 => numbers[2i] for i in 1:size)
+end
+
+function positional_opt_flags(lines::AbstractVector{<:AbstractString}, count; strict=true)
+    return positional_opt_flags(index_integers(lines), count; strict)
 end

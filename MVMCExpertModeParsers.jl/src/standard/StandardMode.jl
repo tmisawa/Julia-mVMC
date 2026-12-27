@@ -7,14 +7,18 @@ using Printf
 function read_options(path)
     options = Dict{String,String}()
     for (line, raw) in enumerate(eachline(path))
-        text = strip(first(split(raw, r"//|#"; limit=2)))
+        # StdFace removes punctuation before splitting on the equals sign.
+        # Keep quotes paired and allow the Julia reader's inline comments.
+        text = strip(replace(first(split(raw, r"//|#"; limit=2)), r"[:;\\\x08\x0b]" => ""))
         isempty(text) && continue
-        pair = match(r"""^([a-zA-Z0-9_']+)\s*=\s*(?:"([^"]+)"|([^\s"=,]*\s*,\s*[^\s"=,]*|[^\s"=,]+))$""", text)
+        pair = match(r"""^("?)([a-zA-Z0-9_' ]+)\1\s*=\s*(?:"([^"]+)"|([^"=]+))$""", text)
         isnothing(pair) && throw(ArgumentError("$path:$line expected keyword = value"))
-        key = lowercase(pair[1])
+        key = lowercase(replace(pair[2], " " => ""))
         key == "nelec" && (key = "ncond")
         haskey(options, key) && throw(ArgumentError("$path:$line duplicate $key"))
-        options[key] = something(pair[2], pair[3])
+        value = strip(something(pair[3], pair[4]))
+        isempty(value) && throw(ArgumentError("$path:$line expected a value for $key"))
+        options[key] = value
     end
     return options
 end
@@ -22,8 +26,17 @@ end
 function option!(options, name, default)
     raw = pop!(options, lowercase(name), nothing)
     isnothing(raw) && return default
+    # TrimSpaceQuote also joins words inside a quoted model, lattice,
+    # output mode or prefix and removes spaces in a signed scalar.
+    raw = replace(raw, " " => "")
     default isa String && return raw
-    value = tryparse(default isa Int ? Cint : Float64, raw)
+    value = if default isa Int
+        # StoreWithCheckDup_i uses %d, including on decimal spellings.
+        digits = match(r"^[+-]?[0-9]+", raw)
+        digits === nothing ? nothing : tryparse(Cint, digits.match; base=10)
+    else
+        tryparse(Float64, raw)
+    end
     (isnothing(value) || !isfinite(value)) && throw(ArgumentError("Invalid $name = $raw"))
     return convert(typeof(default), value)
 end
@@ -60,7 +73,9 @@ end
 function hopping!(options, key)
     raw = pop!(options, key, nothing)
     isnothing(raw) && return 0.0 + 0.0im
-    parts = strip.(split(raw, ','))
+    # StdFace tokenizes repeated delimiters as a single comma. Keep a
+    # leading empty component for imaginary-only hopping.
+    parts = strip.(split(replace(raw, r",(?:\s*,)+" => ","), ','))
     (length(parts) <= 2 && !all(isempty, parts)) ||
         throw(ArgumentError("Invalid $key = $raw"))
     function component(s)

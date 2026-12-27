@@ -20,6 +20,14 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 を使います。計算まで行う `tool/vmc.jl -s stan.in` は、`MVMC_150_DRY_BIN`、
 PATH 上の `vmcdry.out`、Julia の順に入力生成を選びます。
 
+Standard 入力ではキーワードや名前に二重引用符と空白が使えます。
+例えば `model = "Fermion Hubbard"`、`lattice = Square Lattice` は正方格子の
+Hubbard 模型を表します。`CParaFileHead` の空白も取り除くため、
+`"My Params"` は `MyParams` になります。サイト数や反復回数は十進整数で
+指定してください。StdFace と同じく整数欄では先頭の符号と数字だけを読み、
+`L=4.75`、`L=4e2` はどちらも長さ 4 になります。Julia では行末の
+`#` と `//` から始まるコメントも使えます。
+
 鎖、はしご、平面格子では、`gnuplot lattice.gp` でサイト番号と周期境界をまたぐ
 結合を確認できます。Kondo 模型の番号は伝導電子のサイトを指します。
 3 次元格子と Wannier90 では、格子ベクトルとサイト座標を XCrySDen 用の
@@ -225,6 +233,21 @@ VMC の実行には、遍歴電子のみの系でも `ModPara` と `LocSpin` が
 `namelist.def` に列挙した定義ファイルはすべて必要です。一般軌道や更新経路 4〜6 を
 使う場合は RBM の指定を外します。対応表が空でもファイルを指定すると
 RBM の制限が適用されます。
+
+`Gutzwiller`、`Jastrow`、`SpinJastrow`、`DH2`、`DH4` では、対応表の後に
+`番号 フラグ` の組を書きます。フラグはファイル中の順に適用され、0 で固定、
+1 で最適化します。空白と改行は同じ区切りとして扱います。各クラスに対して
+`DH2` では 6 組、`DH4` では 10 組、ほかの 3 種類では 1 組が必要です。
+
+`Orbital` と `OrbitalAntiParallel` は同じ反平行スピンの軌道定義です。
+どちらか一方を指定し、平行スピンも扱う場合は `OrbitalParallel` を追加します。
+`namelist.def` での記載順によらず、反平行ブロックの後に平行ブロックを割り当てます。
+`OrbitalGeneral` は単独で使います。
+
+軌道の最適化フラグは通常、`番号 フラグ` の組をファイル中の順に割り当てます。
+番号も 0 から順に書くと、番号と実際に更新されるパラメーターが一致します。
+反周期境界の `OrbitalGeneral` とグランドカノニカルの反平行ペアリングでは、
+1 行に 1 組ずつ、番号の重複や欠落がないように書きます。この場合は番号で割り当てます。
 
 `NGrandCanonical 1` では `NSPGaussLeg` と `NSPStot` に十進整数を指定します。
 反平行ペアリングでは、後の行で上書きする場合も `2Sz` の各行に整数を 1 個指定します。

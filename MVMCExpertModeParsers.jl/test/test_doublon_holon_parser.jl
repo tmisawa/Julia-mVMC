@@ -239,3 +239,24 @@ end
         @test_throws ErrorException parse_expert_mode_files(joinpath(dir, "namelist.def"))
     end
 end
+
+@testset "DH neighbor and optimization records can span lines" begin
+    for (input, reader, n) in (
+        (_dh2_content(), parse_doublon_holon_2site_content, 3),
+        (_dh4_content(), parse_doublon_holon_4site_content, 2),
+    )
+        expected = reader(input, n).data
+        lines = split(input, '\n')
+        header = join(lines[1:5], "\n") * "\n"
+        tokens = split(join(lines[6:end], " "))
+        for width in (1, 5, length(tokens))
+            body = join((join(row, " ") for row in Iterators.partition(tokens, width)), "\n")
+            result = reader(header * body, n)
+            @test result.success
+            @test only(result.data.indices).neighbors == only(expected.indices).neighbors
+            @test result.data.opt_flags == expected.opt_flags
+        end
+        @test !reader(replace(header, "Idx 1" => "Idx 0"), n).success
+        @test !reader(replace(header, "Idx 1" => "Idx 2147483647"), n).success
+    end
+end

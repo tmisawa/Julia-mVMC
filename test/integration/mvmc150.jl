@@ -399,3 +399,55 @@ end
         check_c && @test_throws ProcessFailedException run_mvmc_150(list)
     end
 end
+
+@testset "mVMC 1.5 FSZ positional orbital masks" begin
+    mktempdir() do dir
+        input = joinpath(dir, "input")
+        cp(joinpath(@__DIR__, "reference", "hubbard_chain_fsz", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        rows = readlines(list)
+        i = findfirst(line -> startswith(strip(line), "Orbital "), rows)
+        j = findfirst(line -> startswith(strip(line), "OrbitalParallel "), rows)
+        rows[i], rows[j] = rows[j], rows[i]
+        g = findfirst(line -> startswith(strip(line), "Gutzwiller "), rows)
+        jastrow = findfirst(line -> startswith(strip(line), "Jastrow "), rows)
+        rows[g], rows[jastrow] = rows[jastrow], rows[g]
+        write(list, join(rows, "\n"), "\n")
+        for name in ("orbitalidx.def", "orbitalidxpara.def")
+            path = joinpath(input, name)
+            lines = readlines(path)
+            count = parse(Int, split(lines[2])[2])
+            lines[2] = "Sites $count"
+            # C reads both masks by position. Rotate the labels and pack
+            # all flags onto one line to distinguish this from keyed input.
+            flags = ["$k $(Int((k+2)%3 != 0))" for k in 0:count-1]
+            write(path, join(lines[1:end-count], "\n"), "\n", join(circshift(flags,-2), " "), "\n")
+        end
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String),
+            r"NSROptItrStep +\d+" => "NSROptItrStep 3",
+            r"NSROptItrSmp +\d+" => "NSROptItrSmp 1",
+            r"NVMCSample +\d+" => "NVMCSample 128",
+            r"NMPTrans +-?\d+" => "NMPTrans 1",
+            r"RndSeed +\d+" => "RndSeed 123",
+            r"DSROptRedCut +[.\d]+" => "DSROptRedCut 0.00001",
+        ))
+        initial = joinpath(input, "initial.def")
+        output_dir = joinpath(dir, "native")
+        run_para_opt_from_namelist(list; mode=:fsz, initial_def=initial, nsteps=3, output_dir)
+        numbers(path) = parse.(Float64, split(read(path, String)))
+        energies = numbers(joinpath(output_dir, "zvo_out.dat"))[1:6:end]
+        # C v1.5.0, single rank
+        @test energies ≈ [-3.858458039589603, -4.017859357773239, -3.898493428828388] atol=1e-8 rtol=0
+        info = readlines(joinpath(output_dir, "zvo_SRinfo.dat"))[2:end]
+        @test [parse(Int, split(line)[3]) for line in info] == [55,55,55]
+        if haskey(ENV, "MVMC_150_BIN")
+            run_mvmc_150(list; opt_para=initial)
+            for file in ("zvo_out_001.dat", "zvo_var_001.dat", "zqp_opt.dat")
+                reference = numbers(joinpath(input, "output", file))
+                values = numbers(joinpath(output_dir, replace(file, "_001"=>"")))
+                @test values ≈ reference atol=1e-8 rtol=1e-8
+            end
+        end
+    end
+end

@@ -186,7 +186,9 @@ end
         rows = "0 0 1 0 0 -1\n0 0 0 1 1 1\n0 0 1 1 1 1\n1 0 0 1 0 1\n1 0 1 1 1 1\n0 1 1 1 0 1\n"
         flags = "1 0\n0 1\n"
         write(file, header, rows, flags, "  \n\n")
-        @test length(parse_expert_mode_files(list).orbital_terms) == 6
+        general = parse_expert_mode_files(list)
+        @test length(general.orbital_terms) == 6
+        @test general.optimization_flags == Bool[1,1,0,0]
         for row in ("0 0 1 0 0", "0 0 1 0 0 -1 1", "0 0 1 0 0 0", "0 0 1 0 0 1.0",
                     "0 0 1 0 2 1", "1 0 0 0 0 1", "0 0 0 0 0 1", "0 0 0 1 0 1")
             write(file, header, replace(rows, "0 0 1 0 0 -1" => row), flags)
@@ -199,6 +201,13 @@ end
         flattened = join(("$i $j 0 1\n" for i in 0:3 for j in (i+1):3))
         write(file, header, flattened, flags)
         @test_throws ErrorException parse_expert_mode_files(list)
+
+        # With periodic boundaries the same labels are positional, and
+        # GetInfoOpt permits multiple flag pairs on one line.
+        write(joinpath(dir, "modpara.def"), "Nsite 2\nNe 1\nNMPTrans 1\n")
+        write(joinpath(dir, "qp.def"), "===\nNQPTrans 1\n===\n===\n===\n0 1\n0 0 0\n0 1 1\n")
+        write(file, header, rows, "1 0 0 1\n")
+        @test parse_expert_mode_files(list).optimization_flags == Bool[0,0,1,1]
     end
 end
 
@@ -284,7 +293,8 @@ end
         @test_throws "Missing required LocSpin" parse_expert_mode_files(list; require_run_files=true)
         write(list, "LocSpin locspn.def\nModPara modpara.def\n")
         write(flags, header * table)
-        @test parse_expert_mode_files(list; require_run_files=true).modpara.nlocspin == 2
+        @test parse_expert_mode_files(list).modpara.nlocspin == 2
+        @test_throws "requires Orbital" parse_expert_mode_files(list; require_run_files=true)
         write(para, "Nsite 4\nNe 1\nNExUpdatePath 1\n")
         @test_throws "NExUpdatePath must be 2" parse_expert_mode_files(list)
         write(para, "Nsite 4\nNe 2\nNExUpdatePath 0\n")

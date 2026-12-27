@@ -54,6 +54,28 @@ function parse_gutzwiller_content(content::String)::ParseResult{Vector{Gutzwille
     )
 end
 
+# With Nsite known, the mapping always occupies exactly Nsite pairs.
+# A repeated first column is not a reliable delimiter for the flag table.
+function read_gutzwiller_indices(content, nsite)
+    lines = split(content, '\n')
+    count = index_parameter_count(lines, "Gutzwiller")
+    complex = _index_complex_flag(lines)
+    values = index_integers(@view lines[6:end])
+    length(values) == 2 * (nsite + count) || error("Incomplete or extra Gutzwiller records")
+    sites = Dict{Int,Int}()
+    representative = zeros(Int, count)
+    for k in 1:nsite
+        site, idx = values[2k-1], values[2k]
+        0 <= site < nsite && 0 <= idx < count || error("Invalid Gutzwiller index")
+        haskey(sites, site) && error("Duplicate Gutzwiller site $site")
+        sites[site] = idx
+        representative[idx+1] = site
+    end
+    terms = [GutzwillerTerm(representative[i], ComplexF64(i-1), complex) for i in 1:count]
+    flags = positional_opt_flags(@view(values[2nsite+1:end]), count)
+    return GutzwillerParseResult(true, terms, sites, count, flags, complex, "", length(lines))
+end
+
 """
     parse_gutzwiller_content_extended(content::String) -> GutzwillerParseResult
 
