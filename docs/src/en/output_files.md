@@ -59,6 +59,17 @@ direction of the first BackFlow parameter in this calculation. The parameter
 itself stays real. Setting `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` uses zero for
 that direction, which can change the threshold and the number of updates.
 
+For antiparallel BackFlow, SR retains the particle labels of each visit.
+Changing the order can change the last digits of the local energy and the
+logarithmic derivatives, enough to break a tie in `imax`. A singular
+projection component uses Pfaffian minors when the total amplitude is nonzero.
+
+In the legacy identity path, the reverse contribution to the BackFlow
+derivative uses the shell numbers at the corresponding forward bond positions.
+Keep the center and each shell in the same positions at every site in
+`BFRange`. Changing that order at just a few sites can change the SR update
+even if the set of bonds is unchanged.
+
 ## PhysCal Green output
 
 | File | Input |

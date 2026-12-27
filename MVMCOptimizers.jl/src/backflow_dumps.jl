@@ -79,8 +79,11 @@ function bf_complete_rows!(cache)
     num = cache.config.ele_num
     L = cache.data.modpara.nsite
     bf_prepare_rows!(b, num, L, length(gc_weights(cache)), cache.anti)
+    # An SR Green probe needs the rows without writing cache.slater.
+    # Leave those changes pending for the next materialization.
+    b.update_rows && fill!(b.pending, true)
     for u in 1:2L
-        if iszero(num[u])
+        if iszero(num[u]) && isempty(b.rows[u])
             push!(b.rows[u], (mod1(u, L), 1, 1))
             bf_group_row!(b, u)
         end
