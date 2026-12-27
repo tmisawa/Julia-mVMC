@@ -30,6 +30,8 @@ function independent_cache(data, complex_mode)
     function add!(table, a, b, value)
         isreal(value) && a[2]+b[2]==a[4]+b[4] ||
             throw(ArgumentError("Independent Lanczos terms must be real and conserve Sz"))
+        # C skips zero terms before applying the operator or counting a row.
+        iszero(value) && return
         ops=(gc_pair(n, a...)..., gc_pair(n, b...)...)
         push!(table, (ops, real(value)))
     end

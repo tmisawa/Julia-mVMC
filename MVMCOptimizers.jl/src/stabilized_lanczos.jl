@@ -76,22 +76,6 @@ function power_walk(mask, p, rng, n, weight)
     return mask
 end
 
-function power_solve(matrices)
-    S, H, Q=eachslice(matrices; dims = 3)
-    all(>(0), real.(diag(S))) || error("Nonpositive Lanczos overlap diagonal")
-    D=Diagonal(1 ./ sqrt.(real.(diag(S))))
-    λ, U=eigen(Hermitian(D*S*D))
-    keep=findall(>(last(λ)*0x1p-40), λ)
-    isempty(keep) && error("Zero Lanczos overlap")
-    B=D*U[:, keep]*Diagonal(1 ./ sqrt.(λ[keep]))
-    Hs=Hermitian((H+H')/2)
-    values, V=eigen(Hermitian(B'*Hs*B))
-    c=B*V[:, 1]
-    second=real(dot(c, Q*c)/dot(c, S*c))
-    residual=norm(Hs*c-values[1]*S*c)/((norm(Hs)+abs(values[1])*norm(S))*norm(c)+eps())
-    return (; c, second, rank = length(keep), condition = last(λ)/λ[first(keep)], residual)
-end
-
 function power_tau(energy)
     n=length(energy)
     x=real.(energy)
@@ -126,6 +110,27 @@ function power_stage!(f, ctx, buf)
     allreduce_sum!(ctx, buf)
 end
 
+function power_block_count(samples)
+    blocks=min(16, samples÷2)
+    while blocks>=4 && samples%blocks!=0
+        blocks-=1
+    end
+    return blocks>=4 ? blocks : 0
+end
+
+# vmcmain.c checks each chain before the driver partitions the pooled
+# samples. Independent operators require only the minimum size per chain.
+function power_sample_layout(samples, chains, independent)
+    samples>=8 || throw(ArgumentError("Need NVMCSample >= 8 per Lanczos chain"))
+    if !independent && power_block_count(samples)==0
+        throw(ArgumentError("NVMCSample must form 4 to 16 equal blocks of at least two samples"))
+    end
+    total=Base.checked_mul(samples, chains)
+    blocks=power_block_count(total)
+    blocks>0 || throw(ArgumentError("Need 4 to 16 equal blocks of at least two samples"))
+    return total, blocks
+end
+
 function stabilized_bin(
     cache::Union{LanczosPowerCache{K},GCPowerCache{K},IndependentPower{K}},
     data,
@@ -137,17 +142,13 @@ function stabilized_bin(
     p=data.modpara
     M=p.nvmc_sample
     chains=cld(ctx.size0, p.nsplit_size)
-    N=M*chains
-    blocks=min(16, N÷2)
-    while blocks>=4 && N%blocks!=0
-        blocks-=1
-    end
-    blocks>=4 || throw(ArgumentError("Need 4 to 16 equal blocks of at least two samples"))
+    independent=cache isa IndependentPower
+    N, blocks=power_sample_layout(M, chains, independent)
     width=N÷blocks
     d=p.lanczos_step+1
-    sweep=p.nvmc_interval*p.nsite
-    warmup=p.nvmc_warmup*sweep
-    independent=cache isa IndependentPower
+    p.nvmc_warmup>=0 || throw(ArgumentError("Lanczos requires NVMCWarmUp >= 0"))
+    sweep=Base.checked_mul(p.nvmc_interval, p.nsite)
+    warmup=Base.checked_mul(p.nvmc_warmup, sweep)
     seed=((p.rnd_seed%UInt64)<<32) ⊻ UInt64(index+1) ⊻
          (independent ? 0x494e444c414e4331 : 0x504c534c494d5631)
     seed=max(seed, UInt64(1)) ⊻ UInt64(ctx.group1)*POWER_GAMMA

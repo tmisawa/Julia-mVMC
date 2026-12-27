@@ -36,6 +36,16 @@ try
                 @test actual ≈ expected atol=1e-8 rtol=1e-9
             end
         end
+        # 18 pooled samples form nine blocks, but each ordinary chain
+        # must independently admit a valid block partition.
+        mktempdir(dir) do folder
+            (; list, input, opt_para) = prepare_lanczos2(folder, "hubbard_projected"; samples=9)
+            open(io->println(io, "NLanczosEstimatorMode 1"), joinpath(input, "modpara.def"), "a")
+            output_dir=joinpath(folder, "native")
+            @test_throws "NVMCSample must form" run_phys_cal_from_namelist(
+                list; mode=:real, opt_para, output_dir,
+            )
+        end
         for group = 1:2
             folder=mktempdir(dir)
             (; list, input, opt_para)=prepare_lanczos2(folder, "hubbard_projected")
