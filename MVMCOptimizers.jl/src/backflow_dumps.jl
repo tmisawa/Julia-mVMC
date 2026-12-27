@@ -1,14 +1,14 @@
 # The non-FSZ diagnostics follow the particle labels of each measured
 # configuration, including repeated visits. Keep their perturbed orbitals,
 # recomputations and Green probes separate from the live sampler and timers.
-function bf_dump_cache(::Type{K}, data; bare = false) where {K}
+function bf_dump_cache(::Type{K}, data; bare = false, bf_path = :canonical) where {K}
     d = deepcopy(data)
     L = d.modpara.nsite
     nq = length(d.qp_weights.qp_full_weight)
     bare && empty!(d.bf_params)
     state = (slater_matrix = (slater_elm = zeros(ComplexF64, nq*(2L)^2),),
              electron_config = (counter = Int[],))
-    result = GrandCanonicalCache(K, d, state)
+    result = GrandCanonicalCache(K, d, state; bf_path)
     if bare
         index, sign, orbitals = build_orbital_idx_sgn_matrices(d)
         trans, phase = canonical_translations(d)
@@ -25,12 +25,17 @@ function bf_measurement_dumps(cache::GrandCanonicalCache{K}, ctx) where {K}
     identity = get(ENV, "MVMC_BF_IDENTITY_DUMP", "")
     diff = get(ENV, "MVMC_BF_DIFF_DUMP", "")
     fd = get(ENV, "MVMC_BF_FD_DUMP", "")
-    isempty(identity) && isempty(diff) && isempty(fd) && return nothing
+    green1 = get(ENV, "MVMC_BF_GREEN1_DUMP", "")
+    green2 = isempty(cache.data.green_two_terms) ? "" : get(ENV, "MVMC_BF_GREEN2_DUMP", "")
+    green = !isempty(green1) || !isempty(green2)
+    isempty(identity) && isempty(diff) && isempty(fd) && !green && return nothing
     _, limit = split_loop(cache.data.modpara.nvmc_sample, 0, ctx.size1)
     bare = isempty(identity) && isempty(diff) ? nothing : bf_dump_cache(K, cache.data; bare = true)
     dressed = bf_dump_cache(K, cache.data)
     legacy = cache.backflow.updates !== nothing
-    return (; identity, diff, fd, limit, bare, dressed, legacy)
+    path = legacy ? :legacy : :canonical
+    probe = green ? bf_dump_cache(K, cache.data; bf_path = path) : nothing
+    return (; identity, diff, fd, green1, green2, limit, bare, dressed, legacy, probe)
 end
 
 function bf_write_dump(write_sample, path, sample)
@@ -357,7 +362,7 @@ function bf_dump_visit!(audit, mask, idx, sample)
     identity = sample == 0 && !isempty(audit.identity)
     diff = !isempty(audit.diff)
     fd = !isempty(audit.fd)
-    identity || diff || fd || return
+    identity || diff || fd || audit.probe !== nothing || return
     d = audit.dressed
     labels = copy(idx)
     labels[d.data.modpara.nelec+1:end] .+= d.data.modpara.nsite
@@ -369,6 +374,9 @@ function bf_dump_visit!(audit, mask, idx, sample)
                 bf_identity_dump(io, audit, plain, dressed)
             end
         end
+    end
+    if audit.probe !== nothing
+        bf_green_dumps!(audit, sample, labels, dressed)
     end
     diff || fd || return
     b = bf_dump_observables(d, mask, d.backflow, audit.legacy, dressed)

@@ -7,7 +7,6 @@ function bf_dump_blocks(path)
 end
 
 @testset "BackFlow identity, Slater and finite-difference dumps" begin
-    M = MVMCOptimizers
     for (name, cal) in (("real", 1), ("cmp", 0), ("mom", 1), ("fsz", 1))
         mktempdir() do dir
             (; input, list, initial, mode) = prepare_backflow(dir, name, cal)
@@ -57,8 +56,8 @@ end
                 @test only(b["max_abs_projbf_fd_diff"]) < 1e-6
                 @test only(b["max_abs_orbital_fd_diff"]) < 1e-6
                 @test only(b["nonzero_theta_count"]) == count(!iszero, b["ele_projbf_cnt"])
-                @test length(b["ele_projbf_cnt"]) == 16only(b["nsite"])*only(b["nrange"])
-                @test length(b["slater_elm_0_0"]) == 2only(b["nsite2"])
+                @test length(b["ele_projbf_cnt"]) == 16 * only(b["nsite"]) * only(b["nrange"])
+                @test length(b["slater_elm_0_0"]) == 2 * only(b["nsite2"])
                 @test length(b["spgl_0"]) == 6
                 @test only(b["negative_qptrans_sign_count"]) ==
                       sum(count(<(0), b["qp_sign_$q"]) for q in 0:(Int(only(b["nmptrans"]))-1))
@@ -77,6 +76,68 @@ end
                     for (k, row) in expected
                         (startswith(k, "max_") || endswith(k, "_at_max")) && continue
                         @test actual[k] ≈ row atol=1e-8 rtol=1e-8
+                    end
+                end
+            end
+        end
+    end
+end
+
+@testset "BackFlow Green diagnostics and state preservation" begin
+    for name in ("real", "cmp", "mom")
+        mktempdir() do dir
+            (; input, list, initial, mode) = prepare_backflow(dir, name, 1)
+            path = joinpath(input, "modpara.def")
+            write(path, replace(read(path, String), "NVMCSample 256" => "NVMCSample 4"))
+            # All two-hop products, including coincidences and Pauli zeros.
+            # The spin of the first pair is fixed. Each spin has three particles.
+            open(joinpath(input, "greentwo.def"), "w") do io
+                println(io, "====\nNCisAjsCktAltDC 2592\n====\n====\n====")
+                for i in 0:5, j in 0:5, k in 0:5, l in 0:5, s in 0:1
+                    println(io, "$i 0 $j 0 $k $s $l $s")
+                end
+            end
+            function paths(prefix)
+                return ["MVMC_BF_GREEN$(k)_DUMP" => joinpath(dir, "$(prefix)green$k") for k in 1:2]
+            end
+            output_dir = joinpath(dir, "out")
+            withenv(paths("jl")...) do
+                @test run_phys_cal_from_namelist(list; mode, opt_para = initial, output_dir).status == 0
+            end
+            if haskey(ENV, "MVMC_150_BIN")
+                withenv(paths("c")...) do
+                    run_mvmc_150(list; opt_para = initial)
+                end
+            end
+            for k in 1:2
+                records = bf_dump_blocks(joinpath(dir, "jlgreen$k"))
+                @test length(records) == 4
+                for (sample, row) in enumerate(records)
+                    @test row["sample"] == [sample-1]
+                    @test row["all_complex_flag"] == [Int(name != "real")]
+                    @test row["info_fail_count"] == row["nan_count"] == row["state_change_count"] == [0]
+                    @test only(row["max_abs_green$(k)_diff"]) < 1e-9
+                    @test only(row["max_abs_bruteforce"]) > 0
+                    if k == 1
+                        @test row["state_check_count"] == row["compared_count"] == [18]
+                        @test row["skipped_count"] == [54]
+                    else
+                        @test row["n_twobodyg"] == [2592]
+                        @test row["state_check_count"] == [6*5*4*3 + 30^2]
+                        @test row["compared_count"] == [(3*2)^2 + 3^4]
+                        @test row["skipped_count"] == [2592-117]
+                    end
+                end
+                if haskey(ENV, "MVMC_150_BIN")
+                    reference = bf_dump_blocks(joinpath(dir, "cgreen$k"))
+                    @test length(reference) == length(records)
+                    for (actual, expected) in zip(records, reference)
+                        @test keys(actual) == keys(expected)
+                        for (key, values) in expected
+                            if endswith(key, "_count") || startswith(key, "max_abs_")
+                                @test actual[key] ≈ values atol=1e-9 rtol=1e-9
+                            end
+                        end
                     end
                 end
             end

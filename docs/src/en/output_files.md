@@ -189,6 +189,13 @@ the files describe the last step or bin.
 | `MVMC_BF_IDENTITY_DUMP` | Maximum changes in Slater entries and Pfaffians for the first sample when BackFlow is enabled. |
 | `MVMC_BF_DIFF_DUMP` | Local energies and maximum differences between orbital log derivatives with and without BackFlow. |
 | `MVMC_BF_FD_DUMP` | Configuration, channel counts, signed transformations, Slater matrices, analytic derivatives and central-difference errors. |
+| `MVMC_BF_GREEN1_DUMP` | Compare every allowed single-spin hop with a full rebuild. |
+| `MVMC_BF_GREEN2_DUMP` | Check the general two-hop terms in `TwoBodyG`. No file is written when the list is empty. |
+
+The Green checks record skipped, nonzero and compared terms, the largest
+absolute error and changes to the accepted state. The direct calculation
+moves particle labels and rebuilds the matrix independently. A two-hop
+term with disallowed occupations still tests state preservation.
 
 The finite-difference check perturbs a private copy of each parameter by
 `1e-6` in the real and imaginary directions. It skips the fixed imaginary
