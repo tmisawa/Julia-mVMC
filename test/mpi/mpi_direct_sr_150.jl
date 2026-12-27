@@ -246,6 +246,29 @@ function compare_split_fsz_lanczos(rank, split_size, samples, energies)
         rows = readlines(path * ".rank" * lpad(string(rank), 4, '0'))
         lo, hi = MVMCOptimizers.split_loop(samples, rank % split_size, split_size)
         @test [parse(Int, split(row)[2]) for row in rows] == collect(lo:(hi-1))
+        if split_size == 2 && samples == 101
+            # Parent rank 3 owns the last sample of the second chain.
+            # The first chain has the same sample indices and keeps them all.
+            function selected(out)
+                run_phys_cal_from_namelist(joinpath(input, "namelist.def");
+                    mode=:fsz, opt_para=joinpath(input, "initial.def"),
+                    output_dir=joinpath(dir, out))
+            end
+            withenv("MVMC_LANCZOS_TEST_NONFINITE_SAMPLE"=>"100",
+                    "MVMC_LANCZOS_TEST_NONFINITE_PARENT_RANK"=>"3",
+                    "MVMC_LANCZOS_ORACLE_DUMP"=>path) do
+                @test selected("filtered").status == 0
+                kept = readlines(path * ".rank" * lpad(string(rank), 4, '0'))
+                @test kept == (rank == 3 ? rows[1:end-1] : rows)
+                if rank == 0
+                    file = joinpath(dir, "filtered", "zvo_ls_support_001.dat")
+                    @test parse(Float64, first(split(last(readlines(file))))) == 201
+                end
+            end
+            withenv("MVMC_LANCZOS_TEST_NONFINITE_PARENT_RANK"=>(rank == 3 ? "4" : nothing)) do
+                @test_throws (rank == 3 ? "parent communicator rank" : "another rank") selected("bad")
+            end
+        end
         rank == 0 || return
         for (bin, expected) in enumerate(energies)
             suffix = lpad(string(bin), 3, '0') * ".dat"

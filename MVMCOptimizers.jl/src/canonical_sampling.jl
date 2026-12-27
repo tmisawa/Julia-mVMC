@@ -2,6 +2,7 @@
 include("sector_updates.jl")
 include("sector_measurement.jl")
 include("backflow_multiqp.jl")
+include("lanczos_rejections.jl")
 
 function validate_sector(d)
     p = d.modpara
@@ -325,6 +326,11 @@ function canonical_phys!(
     d=cache.data
     burn=nothing
     oracle = cache.backflow === nothing ? "" : bf_nbody_oracle_path()
+    rejections = if d.modpara.lanczos_mode == 1 && (!cache.anti || cache.backflow !== nothing)
+        collective_stage(ctx, "Lanczos rejection settings") do
+            lanczos_rejections(cache, ctx)
+        end
+    end
     drift = cache.backflow === nothing ? nothing : sampler_repair(d, ctx; backflow = true)
     for bin = 0:(d.modpara.n_data_qty_smp-1)
         drift === nothing || reset_repair_bin!(drift, bin)
@@ -346,18 +352,21 @@ function canonical_phys!(
             checked, rejected = collective_stage(ctx, "Canonical Lanczos measurement") do
                 canonical_lanczos!(
                     cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift, burn,
+                    rejections,
                 )
             end
-            if cache.backflow !== nothing && cache.anti
+            # C records the surviving local vectors even on an aborted bin.
+            dump_lanczos_oracle!(d, state, ctx, guide, sequence)
+            if rejections !== nothing
                 counts = allreduce_sum!(ctx, [checked, rejected])
                 try
-                    check_backflow_rejections(counts[1], counts[2], is_output_rank(ctx))
+                    check_backflow_rejections(counts[1], counts[2], is_output_rank(ctx),
+                                              cache.anti ? "BackFlow" : "FSZ")
                 catch
                     drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, summary_dir; failed=true)
                     rethrow()
                 end
             end
-            dump_lanczos_oracle!(d, state, ctx, guide, sequence)
             if guide !== nothing
                 collective_stage(ctx, "Lanczos guide output") do
                     finish_lanczos_sampling!(guide, d, ctx, bin, dir)
@@ -554,18 +563,11 @@ function fock_power!(cache, tables, mask, order)::ComplexF64
     return table[mask]=value
 end
 
-function check_backflow_rejections(checked, rejected, report)
-    checked > 0 || error("BackFlow Lanczos checked zero samples")
-    100rejected <= checked ||
-        error("BackFlow Lanczos rejected $rejected/$checked samples (>1%)")
-    if report && rejected > 0
-        @warn "BackFlow Lanczos rejected $rejected/$checked samples"
-    end
-end
-
 function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owned,
-                            visits, guide, drift, burn=nothing) where {K}
+                            visits, guide, drift, burn=nothing, rejections=nothing) where {K}
+    rejections === nothing || (rejections.warnings = 0)
     tables=ntuple(_->Dict{K,ComplexF64}(), 3)
+    local_h2 = rejections === nothing ? nothing : Dict{K,ComplexF64}()
     checked = rejected = 0
     rows=resize!(phys.lanczos_samples, 4length(sequence))
     all_complex=get_all_complex_flag(cache.data)
@@ -586,7 +588,10 @@ function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owne
                                    projection, sampled, cache.data, i)
         end
         iszero(weight) && continue
-        length(tables[1])>65536 && foreach(empty!, tables)
+        if length(tables[1]) > 65536
+            foreach(empty!, tables)
+            local_h2 === nothing || empty!(local_h2)
+        end
         if check_state
             saved = capture_lanczos_state!(saved, canonical_lanczos_state(cache, mask))
         end
@@ -596,31 +601,25 @@ function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owne
             h1, h2 = bf_green_lanczos!(cache, mask)
         else
             h1=fock_power!(cache, tables, mask, 1)/psi
-            h2=fock_power!(cache, tables, mask, 2)/psi
+            h2 = local_h2 === nothing ? fock_power!(cache, tables, mask, 2)/psi :
+                lanczos_local_h2!(local_h2, cache, tables, mask, psi, h1)
         end
         if check_state
             check_lanczos_state(saved, canonical_lanczos_state(cache, mask), i-1)
             check_lanczos_state(chain, lanczos_chain_state(cache, burn), i-1)
         end
         checked += isfinite(h1)
-        if cache.backflow !== nothing && cache.anti && !(isfinite(h1) && isfinite(h2))
-            # The Fock evaluator has no candidate rebuild. A nonfinite energy
-            # precedes evaluation of the Lanczos vector in the C sampler.
-            rejected += isfinite(h1)
-            if drift !== nothing
-                ip, proj = gc_amplitude!(cache, mask)
-                if isfinite(h1)
-                    drift.lanczos_rejects[2] += 1
-                    action = "skip-lanczos-nonfinite"
-                else
-                    drift.events[11] += 1
-                    action = "skip-energy"
-                end
-                repair_event!(drift, "measure", -1, 0,
-                    (log(abs(ip)), proj, drift.stored[i], weight, real(h1), i-1), 2, action)
+        if rejections !== nothing
+            if !isfinite(h1)
+                lanczos_reject!(rejections, drift, cache, mask, i, weight, h1, 0)
+                continue
             end
-            fill!(view(rows, 4i-3:4i), 0)
-            continue
+            rebuild = lanczos_rebuild_failure!(rejections, cache, tables, mask)
+            if rebuild || i-1 == rejections.sample || !isfinite(h2)
+                rejected += 1
+                lanczos_reject!(rejections, drift, cache, mask, i, weight, h1, rebuild ? 1 : 2)
+                continue
+            end
         end
         visits[mask] = get(visits, mask, 0.0) + weight
         accumulate_lanczos_qqqq!(phys, weight, h1, h2; all_complex)
