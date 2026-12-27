@@ -61,15 +61,17 @@ function power_neighbor(mask, p, rng)
     return mask ⊻ (spin ? change|(change<<L) : change)
 end
 
-function power_walk(mask, p, rng, n, logweight)
+function power_walk(mask, p, rng, n, logweight, trace=nothing)
     w=logweight(mask)
     isfinite(w) || error("Invalid initial Lanczos sampling weight")
     for _ = 1:n
-        proposed=power_neighbor(mask, p, rng)
+        proposed = trace === nothing ? power_neighbor(mask, p, rng) : power_neighbor(mask, p, rng, trace)
         u=Float64(power_word!(rng)>>11)*0x1p-53
         v=logweight(proposed)
         isfinite(v) || v == -Inf || error("Nonfinite Lanczos sampling weight")
-        if reference_log(u) < v-w
+        accepted = reference_log(u) < v-w
+        trace === nothing || gc_trace_step!(trace, mask, proposed, accepted)
+        if accepted
             mask, w=proposed, v
         end
     end
@@ -172,6 +174,8 @@ function stabilized_bin(
     final=PowerRNG(seed, independent ? 0x494e4446494e4131 : 0x504c46494e414c31)
     gc=cache isa GCPowerCache
     model=gc ? cache : p
+    trace = gc ? diagnostics.trace : nothing
+    trace === nothing || gc_trace_stage!(trace, 1)
     gc && (cache.selected[]=-1)
     current=Ref(zero(K))
     function value(x, k)
@@ -204,22 +208,31 @@ function stabilized_bin(
     else
         peak = fill(-Inf, d+1)
         sums = zeros(d+1)
-        power_stage!(ctx) do
-            initial = power_start(K, model, start)
-            # A split chain runs on its leader. Target the chain that
-            # contains rank 1, including a failure on a nonleader.
-            if gc && diagnostics.fault === :nonfinite && ctx.group1 == 1÷p.nsplit_size
-                gc_lanczos_failure(diagnostics, "coefficient-initial", initial)
+        if gc
+            # Agree on the initial configuration before any other chain can
+            # publish pilot samples. The leader represents its whole split.
+            power_stage!(ctx) do
+                current[] = power_start(K, model, start)
+                if diagnostics.fault === :nonfinite && ctx.group1 == 1÷p.nsplit_size
+                    gc_lanczos_failure(diagnostics, "coefficient-initial", current[])
+                end
             end
+        end
+        power_stage!(ctx) do
+            initial = gc ? current[] : power_start(K, model, start)
+            trace === nothing || gc_trace_stage!(trace, 2)
             mask=power_walk(
                 initial,
                 model,
                 rng,
                 min(256, warmup),
                 pilot,
+                trace,
             )
-            for _ = 1:samples
-                mask=power_walk(mask, model, rng, 1, pilot)
+            trace === nothing || gc_trace_stage!(trace, 3)
+            for i = 1:samples
+                mask=power_walk(mask, model, rng, 1, pilot, trace)
+                trace === nothing || gc_trace_sample!(trace, i-1, mask)
                 power_pilot_sample!(peak, sums, value, mask)
             end
             current[]=mask
@@ -234,12 +247,15 @@ function stabilized_bin(
     matrices=zeros(ComplexF64, d, d, 3, blocks)
     power_stage!(ctx, matrices) do
         correction = zero(matrices)
-        mask=power_walk(current[], model, rng, warmup, guide)
+        trace === nothing || gc_trace_stage!(trace, 4)
+        mask=power_walk(current[], model, rng, warmup, guide, trace)
+        trace === nothing || gc_trace_stage!(trace, 5)
         basis = Vector{KrylovAmplitude}(undef, d)
         images = similar(basis)
         for i = 0:(M-1)
             j=(ctx.group1*M+i)÷width+1
-            mask=power_walk(mask, model, rng, sweep, guide)
+            mask=power_walk(mask, model, rng, sweep, guide, trace)
+            trace === nothing || gc_trace_sample!(trace, i, mask)
             w=guide(mask)
             for k in 1:d
                 basis[k] = value(mask, k-1)
@@ -268,6 +284,7 @@ function stabilized_bin(
     stats=zeros(ComplexF64, gc ? 3blocks+2+2p.nsite : blocks+1)
     power_stage!(ctx, stats) do
         if gc
+            trace === nothing || gc_trace_stage!(trace, 6)
             mask = gc_final_start(K, cache, final, trim_cache!, wave, diagnostics)
         else
             mask=zero(K)
@@ -277,7 +294,9 @@ function stabilized_bin(
             end
             isfinite(logdensity(mask)) || error("Zero final-state amplitude")
         end
+        trace === nothing || gc_trace_stage!(trace, 7)
         mask=final_walk(mask, warmup, false)
+        trace === nothing || gc_trace_stage!(trace, 8)
         energy=zeros(ComplexF64, M)
         for j = 1:M
             mask=final_walk(mask, sweep, true)
@@ -288,6 +307,10 @@ function stabilized_bin(
             b=(ctx.group1*M+j-1)÷width+1
             stats[b]+=energy[j]
             if gc
+                if trace !== nothing
+                    gc_trace_sample!(trace, j-1, mask)
+                    gc_trace_snapshot!(trace, j-1, mask, energy[j], value, wave, refinement)
+                end
                 n=count_ones(mask)
                 stats[blocks+2b]+=n
                 stats[blocks+2b+1]+=n*n
@@ -387,11 +410,17 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
     for bin = 0:(p.n_data_qty_smp-1)
         index=p.n_data_idx_start+bin
         diagnostics = settings === nothing ? nothing :
-            GCFinalDiagnostics(; chain=ctx.group1, settings...)
+            GCFinalDiagnostics(; chain=ctx.group1, trace=gc_lanczos_trace(ctx, p), settings...)
+        completed = false
         blocks, stats, coeff, row = try
-            stabilized_bin(cache, data, state, complex_mode, index, ctx, diagnostics)
+            result = stabilized_bin(cache, data, state, complex_mode, index, ctx, diagnostics)
+            completed = true
+            result
         finally
-            p.grand_canonical && gc_report_final!(stdout, ctx, chains, diagnostics)
+            if diagnostics !== nothing
+                diagnostics.trace === nothing || gc_trace_finish!(diagnostics.trace, completed)
+                gc_report_final!(stdout, ctx, chains, diagnostics)
+            end
         end
         power_stage!(ctx, Int[]) do
             is_output_rank(ctx) || return

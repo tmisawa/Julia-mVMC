@@ -159,6 +159,18 @@ the controls in the C testing build. The root selects the setting for all ranks.
 - `allocation:rank=1` and `nonfinite:rank=1` exercise collective failures on
   jobs with at least two ranks. The latter targets the chain containing rank 1.
 
+Set `MVMC_GC_B0_LANCZOS_TRACE=1` to record the particle count at each
+pilot, coefficient and final sample. Each chain leader writes
+`gc-b0-lanczos.chainN` in the working directory, replacing it at the
+first sample of each bin. The trace lists elapsed times and counts of
+draws, changed proposals, acceptances and accepted changes for each
+stage and move type. At finite spin it also records the final
+configuration, accepted generation, local energy, three Krylov amplitudes
+and the amplitudes of the final state and its Hamiltonian image.
+The snapshot identifier checks consistency within a run. It can differ
+from the C identifier, which includes private solver data. An `END 0`
+record marks successful sampling.
+
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs
 for Hubbard, spin and Kondo models on supported lattices.

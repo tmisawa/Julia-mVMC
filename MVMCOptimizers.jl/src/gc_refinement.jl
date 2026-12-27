@@ -84,6 +84,7 @@ Base.@kwdef mutable struct GCFinalDiagnostics
     forced::Int = 0
     summary::Bool = false
     bootstrap::Vector{Int} = Int[]
+    trace::Union{Nothing,GCLanczosTrace} = nothing
 end
 
 const GC_LANCZOS_TEST_FAULTS = (
@@ -198,6 +199,7 @@ end
 struct GCRefinedPoint
     logweight::Float64
     energy::KrylovAmplitude
+    snapshot::Union{Nothing,NTuple{5,KrylovAmplitude}}
 end
 
 struct GCRefinement{K,B}
@@ -344,10 +346,21 @@ function gc_exact_point(y, h, basis, stats)
         gc_narrow(a) && (isempty(h) || gc_narrow(b)) || continue
         all(v -> isempty(v) || gc_narrow(gc_enclose(v, maximum(keys(v)), bits)), basis) ||
             continue
-        logweight = 2*gc_export_center(a.z, sy, bits).logabs
+        phi = gc_export_center(a.z, sy, bits)
+        logweight = 2*phi.logabs
         isfinite(logweight) || error("Nonfinite refined GC weight")
         energy = gc_export_center(b.z/a.z, sh-sy, bits)
-        return GCRefinedPoint(logweight, energy)
+        snapshot = nothing
+        if stats.trace !== nothing && length(basis) == 3
+            q = ntuple(3) do i
+                v = basis[i]
+                isempty(v) && return POWER_ZERO
+                shift = maximum(keys(v))
+                gc_export_center(gc_enclose(v, shift, bits).z, shift, bits)
+            end
+            snapshot = (q..., phi, gc_export_center(b.z, sh, bits))
+        end
+        return GCRefinedPoint(logweight, energy, snapshot)
     end
     error("GC local energy unresolved at 4096 bits")
 end
@@ -391,7 +404,7 @@ function gc_final_walk(mask, cache, rng, n, trim_cache!, wave, r, sampling)
     d = r.stats
     w = haskey(r.points, mask) ? r.points[mask].logweight : 2*wave(mask, 0).logabs
     for _ in 1:n
-        proposed = power_neighbor(mask, cache, rng)
+        proposed = power_neighbor(mask, cache, rng, d.trace)
         u = Float64(power_word!(rng)>>11)*0x1p-53
         trim_cache!()
         phi = wave(proposed, 0)
@@ -399,15 +412,15 @@ function gc_final_walk(mask, cache, rng, n, trim_cache!, wave, r, sampling)
                 gc_projected_spin(cache.gc.data.modpara) > 0
         force && (d.forced += 1)
         if force || phi.logabs == -Inf || !power_energy_available(wave(proposed, 1), phi)
-            if gc_refined_step!(r, mask, proposed, u)
-                mask, w = proposed, r.points[proposed].logweight
-            end
+            accepted = gc_refined_step!(r, mask, proposed, u)
+            accepted && (w = r.points[proposed].logweight)
         else
             v = 2*phi.logabs
-            if reference_log(u) < v-w
-                mask, w = proposed, v
-            end
+            accepted = reference_log(u) < v-w
+            accepted && (w = v)
         end
+        d.trace === nothing || gc_trace_step!(d.trace, mask, proposed, accepted)
+        accepted && (mask = proposed)
         sampling && d.fault === :final_numeric && gc_lanczos_failure(d, "final-sample", proposed)
     end
     return mask

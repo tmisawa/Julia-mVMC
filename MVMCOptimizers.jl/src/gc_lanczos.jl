@@ -1,3 +1,5 @@
+include("gc_lanczos_trace.jl")
+
 # Stabilized grand-canonical sampling has symmetric proposals. In contrast
 # to ordinary GC sampling it draws from all sites, including null moves.
 struct GCPowerCache{K,B}
@@ -144,8 +146,9 @@ function power_start(::Type{K}, c::GCPowerCache, rng; global_draw = false) where
     return mask
 end
 
-function power_neighbor(mask, c::GCPowerCache, rng)
+function power_neighbor(mask, c::GCPowerCache, rng, trace=nothing)
     k=power_draw!(rng, 16)
+    trace === nothing || (trace.kind = k == 0 ? 0 : 2)
     k==0 && return power_start(typeof(mask), c, rng; global_draw = true)
     L=c.gc.data.modpara.nsite
     function pair(n)
@@ -156,10 +159,12 @@ function power_neighbor(mask, c::GCPowerCache, rng)
     if !c.gc.anti
         return mask ⊻ pair(2L)
     elseif (c.gc.triplet || gc_projected_spin(c.gc.data.modpara)>0) && k<=8
+        trace === nothing || (trace.kind = 1)
         L<2 && return mask
         flip=pair(L)|(pair(L)<<L)
         return count_ones(mask&flip) in (0, 4) ? mask ⊻ flip : mask
     elseif gc_projected_spin(c.gc.data.modpara)>0 && k<=10
+        trace === nothing || (trace.kind = 3)
         up=mask&((one(mask)<<L)-1)
         down=mask>>L
         singles=up ⊻ down
