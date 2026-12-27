@@ -1,22 +1,36 @@
-# The Expert reader checks physical lines, including empty lines after the
-# declared rows. Do not strip the file or skip malformed Hamiltonian terms.
+# Fixed-width files count physical lines. N-body and anomalous files skip
+# blank lines and full-line comments after the five-line header (readdef.c).
 function checked_operator_lines(path, kind)
     lines = readlines(path)
     length(lines) >= 5 || error("$kind requires a five-line header")
     header = split(lines[2])
     length(header) == 2 || error("invalid $kind count header")
-    count = parse(Int, header[2])
-    count == length(lines) - 5 ||
-        error("$kind declared $count rows, found $(length(lines)-5)")
-    return lines
+    declared = tryparse(Cint, header[2]; base=10)
+    !isnothing(declared) && declared >= 0 || error("invalid $kind count")
+    rows = 6:length(lines)
+    anomalous = kind in ("AnomalousTerm", "AnomalousG")
+    if anomalous
+        header[1] == "N$kind" || error("expected N$kind count header")
+        # GetInfoAnomalousTerm and GetInfoAnomalousG skip the body at zero.
+        iszero(declared) && return lines, 6:5
+    end
+    if anomalous || kind in ("NBodyG", "NBodyInterAll")
+        rows = filter(rows) do i
+            line = lstrip(lines[i])
+            !isempty(line) && !startswith(line, '#')
+        end
+    end
+    declared == length(rows) ||
+        error("$kind declared $declared rows, found $(length(rows))")
+    return lines, rows
 end
 
 function read_interaction_rows(path, kind, nsite, ::Type{T}) where {T}
-    lines = checked_operator_lines(path, kind)
+    lines, rows = checked_operator_lines(path, kind)
     nindices = T === CoulombIntraTerm ? 1 : 2
     terms = T[]
-    sizehint!(terms, (length(lines) - 5) * (T === PairHopTerm ? 2 : 1))
-    for line = 6:length(lines)
+    sizehint!(terms, length(rows) * (T === PairHopTerm ? 2 : 1))
+    for line in rows
         row = split(lines[line])
         length(row) == nindices + 1 || error("invalid $kind row at line $line")
         sites = ntuple(k -> parse(Int, row[k]), nindices)
@@ -31,12 +45,12 @@ function read_interaction_rows(path, kind, nsite, ::Type{T}) where {T}
 end
 
 function read_operator_rows(path, kind, nsite)
-    lines = checked_operator_lines(path, kind)
+    lines, rows = checked_operator_lines(path, kind)
     variable = kind in ("NBodyG", "NBodyInterAll")
     coefficient = kind in ("Trans", "InterAll", "NBodyInterAll")
     fixed = kind in ("Trans", "OneBodyG") ? 1 : 2
     terms = NBodyTerm[]
-    for line = 6:length(lines)
+    for line in rows
         fields = split(lines[line])
         isempty(fields) && error("empty $kind row at line $line")
         order = variable ? parse(Int, fields[1]) : fixed
@@ -114,14 +128,11 @@ function read_update_weights(path)
 end
 
 function read_anomalous(path, interaction, nsite)
-    lines = readlines(path)
-    length(lines) >= 5 || error("Incomplete anomalous operator header")
-    header = split(lines[2])
-    length(header) == 2 && parse(Int, header[2]) == length(lines)-5 ||
-        error("Incorrect anomalous operator count")
+    kind = interaction ? "AnomalousTerm" : "AnomalousG"
+    lines, rows = checked_operator_lines(path, kind)
     terms = AnomalousTerm[]
-    for line in @view lines[6:end]
-        row = split(line)
+    for line in rows
+        row = split(lines[line])
         length(row) == (interaction ? 7 : 5) || error("Invalid anomalous operator row")
         create = Bool(parse(Int, row[1]))
         ij = ntuple(k -> parse(Int, row[k+1]), 4)

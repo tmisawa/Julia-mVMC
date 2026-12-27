@@ -184,6 +184,12 @@ U = 4
 | `lstrans.def` (`LsTrans`) and `lsinterall.def` (`LsInterAll`) | independent Lanczos operator | Supported for the stabilized first step |
 | `Lattice` + `Twist` | twist operator and boundary phases | Supported on CPU |
 
+After the five-line header, `NBodyG`, `NBodyInterAll`, `AnomalousTerm` and
+`AnomalousG` skip blank lines and lines whose first non-space character is
+`#`. Keep comments on their own lines. Even a zero-count `AnomalousTerm`
+or `AnomalousG` file requires `NGrandCanonical = 1`. An `AnomalousG`
+entry also requires `NVMCCalMode = 1`.
+
 At fixed `2Sz`, each creation and annihilation pair in an `InterAll` or
 `LsInterAll` row must preserve spin. This includes products in which the
 two spin changes cancel. General orbitals with `2Sz = -1` allow spin
