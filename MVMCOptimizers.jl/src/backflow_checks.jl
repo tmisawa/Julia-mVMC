@@ -17,6 +17,11 @@ Base.@kwdef struct BFCheckOptions
     check_columns::Bool = false
     check_green::Bool = false
     check_reject::Bool = false
+    pf_arguments::Bool = false
+    inverse_arguments::Bool = false
+    column_arguments::Bool = false
+    explicit_pf::Bool = false
+    explicit_inverse::Bool = false
     force_pf::Bool = false
     force_sample_pf::Bool = force_pf
     force_inverse::Bool = false
@@ -54,16 +59,20 @@ function bf_fsz_check_options(ctx)
     names = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK",
              "MATRIX_FREE_CHECK", "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK",
              "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK",
-             "PERMUTE_PARTICLE_LABELS")
+             "PERMUTE_PARTICLE_LABELS", "PF_UPDATE_ARGUMENT_CHECK",
+             "INV_UPDATE_ARGUMENT_CHECK", "MATRIX_FREE_ARGUMENT_CHECK",
+             "PF_UPDATE_EXPLICIT_STATE_CHECK", "INV_UPDATE_EXPLICIT_STATE_CHECK")
     flags = Int[bf_debug_switch("MVMC_BF_FSZ_" * name) for name in names]
     bcast!(ctx, flags)
     local_pf, sample_pf, inverse = bf_fsz_fallbacks(ctx, Bool(flags[7]), Bool(flags[8]))
     all(iszero, flags) && !sample_pf && !inverse && return nothing
     return BFCheckOptions(check_pf=Bool(flags[1]), check_inverse=Bool(flags[2]),
-        check_affected=Bool(flags[3]), check_columns=Bool(flags[4]),
+        check_affected=Bool(flags[3]), check_columns=Bool(flags[4] | flags[12]),
         check_green=Bool(flags[5]), check_reject=Bool(flags[6]),
         force_pf=local_pf, force_sample_pf=sample_pf, force_inverse=inverse,
-        permute_labels=Bool(flags[9]))
+        permute_labels=Bool(flags[9]), pf_arguments=Bool(flags[10]),
+        inverse_arguments=Bool(flags[11]), column_arguments=Bool(flags[12]),
+        explicit_pf=Bool(flags[13]), explicit_inverse=Bool(flags[14]))
 end
 
 # The FSZ sampler selects particles by label. Reassign both the particle
@@ -99,6 +108,8 @@ bf_check_rows(opts) = opts.check_affected || opts.check_columns || opts.check_gr
 function bf_check_workspace(data, opts)
     opts === nothing && return nothing
     opts.check_pf || opts.check_inverse || opts.check_reject ||
+        opts.pf_arguments || opts.inverse_arguments || opts.column_arguments ||
+        opts.explicit_pf || opts.explicit_inverse ||
         bf_check_rows(opts) || !isempty(opts.dump) || return nothing
     return BFUpdateCheck(data, opts)
 end
@@ -141,6 +152,8 @@ mutable struct BFUpdateCheck
     old_slater::Vector{ComplexF64}
     selection::Union{Nothing,BFRowSelection}
     rebuild::BFRebuildStats
+    probed_pf::Bool
+    probed_inverse::Bool
 end
 
 function BFUpdateCheck(data, options)
@@ -157,7 +170,8 @@ function BFUpdateCheck(data, options)
         zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, k, k),
         zeros(ComplexF64, isempty(options.dump) && !bf_check_rows(options) ? 0 : nq*m*m),
-        isempty(options.dump) || k == 0 ? nothing : BFRowSelection(m÷2), BFRebuildStats())
+        isempty(options.dump) || k == 0 ? nothing : BFRowSelection(m÷2), BFRebuildStats(),
+        false, false)
 end
 
 function bf_check_snapshot!(check, u, cache, mask, hop)
@@ -409,3 +423,5 @@ function bf_check_fsz_inverse!(check, u, proposed)
     end
     return nothing
 end
+
+include("backflow_fsz_checks.jl")

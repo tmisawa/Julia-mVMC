@@ -208,6 +208,17 @@ checks add full evaluations and stop on a mismatch.
 | `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | Discard the inverse on acceptance and rebuild it on the next use. |
 | `MVMC_BF_FSZ_PERMUTE_PARTICLE_LABELS` | Swap the first particle label with the first opposite-spin label when starting a new chain. |
 | `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | Reject every trial and verify that the accepted state stays intact. |
+| `MVMC_BF_FSZ_PF_UPDATE_ARGUMENT_CHECK` | Probe affected labels, short scratch arrays and overlapping Pfaffian buffers. |
+| `MVMC_BF_FSZ_INV_UPDATE_ARGUMENT_CHECK` | Probe the accepted inverse workspace, including overlaps with the previous inverse. |
+| `MVMC_BF_FSZ_MATRIX_FREE_ARGUMENT_CHECK` | Check candidate column dimensions and enable the full matrix-free comparison. |
+| `MVMC_BF_FSZ_PF_UPDATE_EXPLICIT_STATE_CHECK` | Recompute using an explicit snapshot while the stored Pfaffian and inverse are poisoned with NaN. |
+| `MVMC_BF_FSZ_INV_UPDATE_EXPLICIT_STATE_CHECK` | Replay the accepted inverse update with a separate input and compare the result. |
+
+The argument checks use the number of changed columns in the current
+trial to test the lower bound on workspace size. The C 1.5.0 Pfaffian
+self-test subtracts one element from the maximum allocation. A smaller
+trial can still fit and trigger a spurious argument-check failure there.
+These checks are optional and leave the sampling decisions unchanged.
 
 Set `MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS` to 1 (exact zero), 2 (LAPACK
 failure) or 3 (nonfinite result) to test full recomputation following an

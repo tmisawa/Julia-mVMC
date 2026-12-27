@@ -135,9 +135,9 @@ function bf_trial_order!(u, basis, cfg, L)
 end
 
 # Keep W = [BV-E BE] and M for the inverse update on acceptance.
-function bf_pf_ratio!(u, q)
+function bf_pf_ratio!(u, q, inverse=u.inverse)
     k = length(u.affected)
-    B = view(u.inverse, :, :, q)
+    B = view(inverse, :, :, q)
     V = view(u.columns, :, 1:k, q)
     W = view(u.update, :, 1:2k, q)
     X = view(W, :, 1:k)
@@ -192,12 +192,12 @@ function bf_trial_columns!(u, cache, L)
     return nothing
 end
 
-function bf_try_pf!(u, cache, parity)
+function bf_try_pf!(u, cache, parity, old_pf=u.pf, inverse=u.inverse)
     envelope = 0.0
     psi = zero(ComplexF64)
     weights = gc_weights(cache)
     for q in eachindex(weights)
-        pf = parity * bf_pf_ratio!(u, q) * u.pf[q]
+        pf = parity * bf_pf_ratio!(u, q, inverse) * old_pf[q]
         isfinite(pf) && !iszero(pf) || return nothing
         u.candidate[q] = pf
         term = weights[q] * pf
@@ -224,11 +224,20 @@ function bf_low_rank!(u, cache, current, proposed, L, force_pf)
     parity = bf_trial_order!(u, cache.backflow, cfg, L)
     k = length(u.affected)
     0 < k < min(n, u.kfull) || return nothing
+    if u.pair === nothing && u.check !== nothing
+        opts = u.check.options
+        (opts.pf_arguments || opts.column_arguments) && bf_check_pf_arguments!(u.check, u)
+    end
     bf_trial_columns!(u, cache, L)
     timer = cache.backflow.timer
     ctimer_start!(timer, 61)
-    psi = u.pair === nothing ? bf_try_pf!(u, cache, parity) :
+    psi = if u.pair !== nothing
         bf_pair_trial!(u.pair, u, only(gc_weights(cache)))
+    elseif u.check !== nothing && u.check.options.explicit_pf
+        bf_explicit_pf!(u, cache, parity)
+    else
+        bf_try_pf!(u, cache, parity)
+    end
     ctimer_stop!(timer, 61)
     if !cache.anti && u.check !== nothing
         bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf)
@@ -260,10 +269,9 @@ end
 
 # Woodbury in the old label order. Verify the new columns before storing
 # the inverse in sorted order. A failed check invalidates the whole anchor.
-function bf_commit_component!(u, q)
+function bf_commit_component!(u, q, B=view(u.inverse, :, :, q))
     k = length(u.affected)
     n = length(u.labels)
-    B = view(u.inverse, :, :, q)
     W = view(u.update, :, 1:2k, q)
     M = view(u.small, 1:2k, 1:2k, q)
     tmp = view(u.work, :, 1:2k)
@@ -290,6 +298,11 @@ end
 
 function bf_commit!(u)
     u.pair === nothing || return bf_pair_accept!(u.pair, u)
+    if u.check !== nothing
+        opts = u.check.options
+        opts.inverse_arguments && bf_check_inv_arguments!(u.check, u)
+        opts.explicit_inverse && return all(q -> bf_explicit_inverse!(u, q), eachindex(u.pf))
+    end
     return all(q -> bf_commit_component!(u, q), eachindex(u.pf))
 end
 

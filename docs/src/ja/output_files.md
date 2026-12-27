@@ -197,6 +197,16 @@ Julia API では `MVMC_C_TIMER=1` も指定してください。ランク 0 の�
 | `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | 採択時に逆行列を破棄し、次に使うときに再計算 |
 | `MVMC_BF_FSZ_PERMUTE_PARTICLE_LABELS` | 連鎖の初期化時に先頭の粒子と最初の逆スピン粒子のラベルを交換 |
 | `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | 全提案を棄却して保存状態が変わらないか検査 |
+| `MVMC_BF_FSZ_PF_UPDATE_ARGUMENT_CHECK` | 変更粒子の番号、作業領域の不足、Pfaffian 配列の重複を検査 |
+| `MVMC_BF_FSZ_INV_UPDATE_ARGUMENT_CHECK` | 採択時の逆行列の作業領域と更新前の逆行列との重複を検査 |
+| `MVMC_BF_FSZ_MATRIX_FREE_ARGUMENT_CHECK` | 候補列の寸法を検査し、行列全体との比較も有効化 |
+| `MVMC_BF_FSZ_PF_UPDATE_EXPLICIT_STATE_CHECK` | 保存した Pfaffian と逆行列に NaN を入れ、明示的に渡したコピーから再計算 |
+| `MVMC_BF_FSZ_INV_UPDATE_EXPLICIT_STATE_CHECK` | 別の入力配列で採択時の逆行列更新を再実行し、結果を比較 |
+
+引数検査では、その提案で変更する列数から必要な作業領域の下限を求めます。
+C 1.5.0 の Pfaffian の自己検査では最大確保量から 1 要素を引くため、
+変更列が少ない場合には領域が足りていても検査に失敗することがあります。
+これらの検査は任意で、サンプリングの採否は変えません。
 
 `MVMC_BF_FSZ_PF_UPDATE_INJECT_STATUS` は 1（厳密なゼロ）、2（LAPACK
 の失敗）、3（非有限値）を指定して差分更新からの再計算を検査します。
