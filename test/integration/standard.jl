@@ -288,3 +288,64 @@ end
         end
     end
 end
+
+@testset "Standard spin tensors and transverse fields" begin
+    spin = standard_reference("spintensor"; mode=:fsz)
+    @test isempty(spin.exchange_terms)
+    @test length(spin.inter_all_terms) == 48
+    @test [t.value for t in spin.transfer_terms[1:4]] ==
+          [0.125, -0.125, 0.5 - 0.25im, 0.5 + 0.25im]
+    # Directly check the coefficients of Sz S+, S+ Sz, S+ S- and S+ S+.
+    @test [t.value for t in spin.inter_all_terms[1:2:7]] ==
+          [0.375 - 0.0625im, 0.125 + 0.125im, 0.125 + 0.03125im, 0.375 - 0.09375im]
+    for k in 1:2:length(spin.inter_all_terms)
+        a, b = spin.inter_all_terms[k], spin.inter_all_terms[k+1]
+        @test b.value == conj(a.value)
+        @test (b.site0, b.spin0, b.site1, b.spin1, b.site2, b.spin2, b.site3, b.spin3) ==
+              (a.site3, a.spin3, a.site2, a.spin2, a.site1, a.spin1, a.site0, a.spin0)
+    end
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        # On two sites the reversed bond coincides with the first one.
+        # The antisymmetric part of the exchange tensor cancels.
+        base = "model=SpinGC\nlattice=chain\nL=2\nJxy=-0.25\nJyx=0.125\nJz=-0.25\n"
+        write(input, base)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test [t.value for t in data.inter_all_terms] == [0.0625im, -0.0625im]
+
+        write(input, """
+            model=KondoGC
+            lattice=square
+            W=2
+            L=2
+            t=1
+            nelec=4
+            Jx=1
+            Jy=-1
+            Jz=2
+            Gamma=-0.5
+            ComplexType=0
+            """)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test length(data.inter_all_terms) == 8
+        @test all(t -> t.value == 0.5, data.inter_all_terms)
+        @test [t.site0 for t in data.inter_all_terms] == [4, 0, 5, 1, 6, 2, 7, 3]
+
+        write(input, "model=HubbardGC\nlattice=chain\nL=4\nt=1\nnelec=4\nGamma_y=-1\n")
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test [t.value for t in data.transfer_terms[1:2]] == [-0.5im, 0.5im]
+        for invalid in (base * "ComplexType=0", base * "J0xy=1",
+                        "model=Spin\nlattice=chain\nL=4\n2Sz=2\nJx=1\nJy=2",
+                        "model=Spin\nlattice=chain\nL=4\n2Sz=0\nJxy=1\nJyx=-1\nComplexType=1")
+            write(input, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end
