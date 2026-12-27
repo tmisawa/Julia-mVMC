@@ -1,6 +1,29 @@
 using MPI: mpiexec
 using Test
 
+@testset "MultiDef generates Standard inputs in each working directory" begin
+    root = normpath(joinpath(@__DIR__, "..", ".."))
+    cli = joinpath(root, "tool", "vmc.jl")
+    source = joinpath(root, "test", "integration", "reference", "mvmc150", "standard")
+    mktempdir() do dir
+        models = ("hubbard", "spin")
+        write(joinpath(dir, "dirs"), join(models, "\n"))
+        for model in models
+            mkdir(joinpath(dir, model))
+            cp(joinpath(source, "$model.in"), joinpath(dir, model, "stan.in"))
+        end
+        cmd = `$(mpiexec()) -n 2 $(Base.julia_cmd()) -t1 --project=$root $cli -sm2 dirs stan.in`
+        @test success(pipeline(Cmd(cmd; dir); stdout=devnull))
+        @test !isfile(joinpath(dir, "namelist.def"))
+        values(path) = parse.(Float64, split(read(path, String)))
+        for model in models
+            @test isfile(joinpath(dir, model, "namelist.def"))
+            actual = values(joinpath(dir, model, "output", "zvo_out_001.dat"))
+            @test actual ≈ values(joinpath(source, "$(model)_out.dat")) rtol=1e-8
+        end
+    end
+end
+
 @testset "MultiDef group isolation and failure before measurement" begin
     root = normpath(joinpath(@__DIR__, "..", ".."))
     cli = joinpath(root, "tool", "vmc.jl")
