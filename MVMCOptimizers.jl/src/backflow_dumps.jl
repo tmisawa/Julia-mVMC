@@ -6,6 +6,11 @@ function bf_dump_cache(::Type{K}, data; bare = false, bf_path = :canonical) wher
     L = d.modpara.nsite
     nq = length(d.qp_weights.qp_full_weight)
     bare && empty!(d.bf_params)
+    if bare && d.i_flg_orbital_general != 0
+        state = VMCOptimizationState(L, d.modpara.nelec, 0, 0, nq, 1, true, true)
+        update_slater_elm_fsz!(d, state)
+        return GrandCanonicalCache(K, d, state)
+    end
     state = (slater_matrix = (slater_elm = zeros(ComplexF64, nq*(2L)^2),),
              electron_config = (counter = Int[],))
     result = GrandCanonicalCache(K, d, state; bf_path)
@@ -21,7 +26,8 @@ function bf_dump_cache(::Type{K}, data; bare = false, bf_path = :canonical) wher
 end
 
 function bf_measurement_dumps(cache::GrandCanonicalCache{K}, ctx) where {K}
-    cache.anti && cache.backflow !== nothing && is_output_rank(ctx) || return nothing
+    cache.backflow !== nothing && is_output_rank(ctx) || return nothing
+    cache.anti || return bf_fsz_measurement_dump(cache)
     identity = get(ENV, "MVMC_BF_IDENTITY_DUMP", "")
     diff = get(ENV, "MVMC_BF_DIFF_DUMP", "")
     fd = get(ENV, "MVMC_BF_FD_DUMP", "")
@@ -71,13 +77,14 @@ function bf_complete_slater!(cache)
     b = cache.backflow
     num = cache.config.ele_num
     L = cache.data.modpara.nsite
-    bf_prepare_rows!(b, num, L, length(gc_weights(cache)), true)
+    bf_prepare_rows!(b, num, L, length(gc_weights(cache)), cache.anti)
     for u in 1:2L
         iszero(num[u]) && push!(b.rows[u], (mod1(u, L), 1, 1))
     end
-    for q in eachindex(gc_weights(cache)), i in 0:(L-1), j in L:(2L-1)
+    for q in eachindex(gc_weights(cache)), i in 0:(2L-2), j in (i+1):(2L-1)
+        cache.anti && !(i < L <= j) && continue
         offset = (q-1)*(2L)^2
-        value = bf_pair(b, L, i, j, q)
+        value = bf_trial_entry(b, L, i, j, q, cache.anti)
         cache.slater[offset+i*2L+j+1] = value
         cache.slater[offset+j*2L+i+1] = -value
     end
@@ -137,13 +144,16 @@ function bf_dump_observables(cache, mask, basis, legacy, base)
     nb = cache.backflow === nothing ? 0 : length(basis.params)
     no = length(basis.orbitals)
     first = 2np+3
-    o = zeros(ComplexF64, 2*(1+np+nb+no))
+    # The ordinary general-orbital gradient can also include a block
+    # for variational translations after the orbital derivatives.
+    nt = nb == 0 ? length(cache.data.opt_trans) : 0
+    o = zeros(ComplexF64, 2*(1+np+nb+no+nt))
     work = similar(cache.matrix)
     vt = Vector{ComplexF64}(undef, length(cache.config.ele_num))
     energy = zero(ComplexF64)
     if base.info == 0 && isfinite(base.ip) && !iszero(base.ip)
         amp = gc_amplitude!(cache, mask)
-        energy = gc_local_energy(cache, mask, amp)
+        cache.anti && (energy = gc_local_energy(cache, mask, amp))
         if nb == 0
             gc_gradient!(o, cache, mask, amp[1], basis.index, basis.sign, basis.trans,
                          basis.phases, cache.data.qp_weights, work, vt)
@@ -152,7 +162,7 @@ function bf_dump_observables(cache, mask, basis, legacy, base)
                          legacy_sr = legacy)
         end
     end
-    return (; energy, proj = o[first:first+2nb-1], orbital = o[first+2nb:end])
+    return (; energy, proj = o[first:first+2nb-1], orbital = o[first+2nb:end-2nt])
 end
 
 function bf_difference_dump(io, sample, plain, dressed, a, b)
@@ -260,7 +270,7 @@ function bf_perturbed_ip!(pf, cache, labels, param, k, value)
     return bf_dump_ip!(pf, cache, labels)
 end
 
-function bf_finite_differences!(cache, labels, base, param, analytic, h; fixed_first)
+function bf_finite_differences!(cache, labels, base, param, analytic, h; projection)
     errors = zeros(2)
     indices = fill(-1, 2)
     max_diff = max_value = 0.0
@@ -270,7 +280,8 @@ function bf_finite_differences!(cache, labels, base, param, analytic, h; fixed_f
     pf = similar(base.pf)
     if base.info == 0 && isfinite(base.ip) && !iszero(base.ip)
         for k in eachindex(param), part in 1:2
-            fixed_first && k == 1 && part == 2 && continue
+            # Only the non-FSZ checker skips the fixed imaginary direction.
+            cache.anti && projection && k == 1 && part == 2 && continue
             old = param[k]
             delta = part == 1 ? complex(h) : im*h
             (plus_info, plus), (minus_info, minus) = try
@@ -300,29 +311,15 @@ function bf_finite_differences!(cache, labels, base, param, analytic, h; fixed_f
                 at_max, fd_at_max = value, fd
             end
         end
-    elseif fixed_first
+    elseif projection
         failed += 1
     end
     return (; failed, invalid, nonzero, max_value, errors, indices, max_diff, index,
             imag_part, at_max, fd_at_max)
 end
 
-function bf_fd_dump(io, sample, cache, idx, labels, base, obs)
-    h = 1.0e-6
-    basis = cache.backflow
-    gc_config!(cache, base.mask)
-    bf_complete_slater!(cache)
-    bf_dump_configuration(io, sample, cache, idx, base, obs.energy)
-    proj = bf_finite_differences!(cache, labels, base, basis.params, obs.proj, h; fixed_first = true)
-    orb = bf_finite_differences!(cache, labels, base, basis.orbitals, obs.orbital, h; fixed_first = false)
-    summary = (; step = h, fd_fail_count = proj.failed+orb.failed,
-        nan_count = proj.invalid+orb.invalid, nonzero_fd_count = proj.nonzero,
-        nonzero_orbital_fd_count = orb.nonzero, max_abs_fd_value = proj.max_value,
-        max_abs_orbital_fd_value = orb.max_value)
-    for (key, x) in pairs(summary)
-        bf_dump_line(io, key, x)
-    end
-    for (key, prefix, x) in (("projbf", "", proj), ("orbital", "orbital_", orb))
+function bf_fd_extrema(io, proj, orb, bf_prefix)
+    for (key, prefix, x) in (("projbf", bf_prefix, proj), ("orbital", "orbital_", orb))
         for (part, name) in enumerate(("real", "imag"))
             bf_dump_line(io, "max_abs_$(key)_fd_$name", x.errors[part])
             bf_dump_line(io, "max_$prefix$(name)_idx", x.indices[part])
@@ -331,10 +328,28 @@ function bf_fd_dump(io, sample, cache, idx, labels, base, obs)
         bf_dump_line(io, "max_$(prefix)idx", x.index)
         bf_dump_line(io, "max_$(prefix)is_imag", x.imag_part)
     end
-    for (prefix, x) in (("", proj), ("orbital_", orb))
+    for (prefix, x) in ((bf_prefix, proj), ("orbital_", orb))
         bf_dump_line(io, "$(prefix)analytic_at_max", x.at_max)
         bf_dump_line(io, "$(prefix)fd_at_max", x.fd_at_max)
     end
+end
+
+function bf_fd_dump(io, sample, cache, idx, labels, base, obs)
+    h = 1.0e-6
+    basis = cache.backflow
+    gc_config!(cache, base.mask)
+    bf_complete_slater!(cache)
+    bf_dump_configuration(io, sample, cache, idx, base, obs.energy)
+    proj = bf_finite_differences!(cache, labels, base, basis.params, obs.proj, h; projection = true)
+    orb = bf_finite_differences!(cache, labels, base, basis.orbitals, obs.orbital, h; projection = false)
+    summary = (; step = h, fd_fail_count = proj.failed+orb.failed,
+        nan_count = proj.invalid+orb.invalid, nonzero_fd_count = proj.nonzero,
+        nonzero_orbital_fd_count = orb.nonzero, max_abs_fd_value = proj.max_value,
+        max_abs_orbital_fd_value = orb.max_value)
+    for (key, x) in pairs(summary)
+        bf_dump_line(io, key, x)
+    end
+    bf_fd_extrema(io, proj, orb, "")
     for (name, values) in (("projbf", obs.proj), ("orbital", obs.orbital))
         for k in 1:2:length(values)
             bf_dump_line(io, "$(name)_derivative_$(k÷2)", view(values, k:k+1))
@@ -357,15 +372,14 @@ function bf_dump_base!(cache, mask, labels, full)
     return (; mask, info, ip, pf)
 end
 
-function bf_dump_visit!(audit, mask, idx, sample)
+function bf_dump_visit!(audit, mask, idx, spin, sample)
     sample >= audit.limit && return
     identity = sample == 0 && !isempty(audit.identity)
     diff = !isempty(audit.diff)
     fd = !isempty(audit.fd)
     identity || diff || fd || audit.probe !== nothing || return
     d = audit.dressed
-    labels = copy(idx)
-    labels[d.data.modpara.nelec+1:end] .+= d.data.modpara.nsite
+    labels = idx .+ spin .* d.data.modpara.nsite
     dressed = bf_dump_base!(d, mask, labels, identity)
     if identity || diff
         plain = bf_dump_base!(audit.bare, mask, labels, false)
@@ -390,5 +404,86 @@ function bf_dump_visit!(audit, mask, idx, sample)
         bf_write_dump(audit.fd, sample) do io
             bf_fd_dump(io, sample, d, idx, labels, dressed, b)
         end
+    end
+end
+
+struct BFFSZSRDump{A,B}
+    path::String
+    fixed::Bool
+    bare::A
+    dressed::B
+end
+
+function bf_fsz_measurement_dump(cache::GrandCanonicalCache{K}) where {K}
+    p = cache.data.modpara
+    path = get(ENV, "MVMC_BF_FSZ_SR_DIFF_DUMP", "")
+    p.vmc_calc_mode == 1 && !isempty(path) || return nothing
+    fixed = haskey(ENV, "MVMC_BF_FSZ_SR_DIFF_FIXED_CONFIG")
+    if fixed && (p.nsite != 4 || p.nelec != 2 || length(first(cache.backflow.neighbors)) != 3)
+        println(stderr, "Error: BF-FSZ SR fixed configuration requires Nsite=4, Nsize=4, and Nrange=3.")
+        return nothing
+    end
+    return BFFSZSRDump(path, fixed, bf_dump_cache(K, cache.data; bare = true),
+                       bf_dump_cache(K, cache.data))
+end
+
+function bf_dump_visit!(audit::BFFSZSRDump, caller, idx, spin, sample)
+    sample == 0 || return
+    cache = audit.dressed
+    d = cache.data
+    b = cache.backflow
+    L = d.modpara.nsite
+    h = 1.0e-6
+    gc_config!(cache, caller)
+    bf_complete_slater!(cache)
+    initial = copy(cache.slater)
+    # The configuration field always lists the optional four-site fixture.
+    fixture = (0, 0, 1, 0, 1, 1, 3, 1)
+    if audit.fixed
+        labels = [fixture[k]+L*fixture[k+1] for k in 1:2:length(fixture)]
+        mask = sum(x -> one(caller) << x, labels)
+    else
+        labels = idx .+ spin .* L
+        mask = caller
+    end
+    plain = bf_dump_base!(audit.bare, mask, labels, false)
+    base = bf_dump_base!(cache, mask, labels, false)
+    a = bf_dump_observables(audit.bare, mask, b, false, plain)
+    obs = bf_dump_observables(cache, mask, b, false, base)
+    diff, index, invalid = if plain.info == 0 && !iszero(plain.ip) &&
+                             base.info == 0 && !iszero(base.ip)
+        bf_dump_max(a.orbital, obs.orbital)
+    else
+        (0.0, -1, 0)
+    end
+    cfg = gc_config!(cache, mask)
+    counts = bf_dump_counts(b, cfg.ele_num)
+    # FSZ counts the two forward spin channels only.
+    theta = count(!iszero, view(counts, 1:length(counts)÷2))
+    proj = bf_finite_differences!(cache, labels, base, b.params, obs.proj, h; projection = true)
+    orb = bf_finite_differences!(cache, labels, base, b.orbitals, obs.orbital, h; projection = false)
+    gc_config!(cache, caller)
+    bf_complete_slater!(cache)
+    restored, _, _ = bf_dump_max(cache.slater, initial)
+    nt = abs(d.modpara.nmp_trans)
+    nopt = max(1, d.n_qp_opt_trans)
+    _, _, signs, _, opt = build_qp_trans_matrices(d)
+    input_negative = sum(b.sign[i,j] < 0 for j in 2:2L for i in 1:j-1)
+    fields = (; sample, fixed_configuration = Int(audit.fixed), configuration = fixture,
+        info_no_bf = plain.info, info_bf = base.info, nprojbf = length(b.params),
+        nslater = length(b.orbitals), ap_flag = Int(d.modpara.nmp_trans < 0),
+        negative_qptrans_sign_count = sum(q -> count(<(0), signs[q]), 1:nt),
+        negative_qpopttrans_sign_count = sum(q -> count(<(0), opt[q]), 1:nopt),
+        negative_orbital_sign_count = count(<(0), b.sign),
+        negative_orbital_input_sign_count = input_negative, nonzero_theta_count = theta,
+        max_abs_caller_slater_restore_diff = restored, ip_bf = base.ip, step = h,
+        fd_fail_count = proj.failed + orb.failed, nan_count = invalid + proj.invalid + orb.invalid,
+        nonzero_projbf_fd_count = proj.nonzero, nonzero_orbital_fd_count = orb.nonzero,
+        max_abs_identity_orbital_diff = diff, max_identity_orbital_idx = index)
+    bf_write_dump(audit.path, sample) do io
+        for (key, row) in pairs(fields)
+            bf_dump_line(io, key, row)
+        end
+        bf_fd_extrema(io, proj, orb, "projbf_")
     end
 end

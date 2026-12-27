@@ -203,6 +203,14 @@ part of `ProjBF[0]`. Each perturbation rebuilds the occupied matrix, so use
 a short run. The index of the largest error can vary with rounding. Both
 Slater derivative comparisons use the same combined Julia traversal.
 
+For general-orbital BackFlow in PhysCal, set `MVMC_BF_FSZ_SR_DIFF_DUMP` to
+a path to check the derivatives on the first local sample. This report
+also checks restoration of the caller's Slater matrix. Setting
+`MVMC_BF_FSZ_SR_DIFF_FIXED_CONFIG` to any value selects the four-site
+fixture (four particles and `Nrange = 3`) for the diagnostic. The
+`configuration` row always describes the fixture. The
+`fixed_configuration` flag records whether it was used.
+
 ## Power-Lanczos diagnostics
 
 | File | Contents |

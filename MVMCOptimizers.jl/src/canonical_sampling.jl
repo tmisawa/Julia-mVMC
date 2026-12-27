@@ -239,7 +239,7 @@ function canonical_sample!(
             end
         end
         sweep<=warmup && continue
-        dumps === nothing || bf_dump_visit!(dumps, mask, idx, sweep-warmup-1)
+        dumps === nothing || bf_dump_visit!(dumps, mask, idx, spin, sweep-warmup-1)
         weight=1.0
         if p.reweight==1 || drift !== nothing
             # Re-evaluate the full amplitude for the drift and reweighting

@@ -196,6 +196,13 @@ SR の各ステップまたは PhysCal の各ビンの先頭でファイルを�
 最大誤差の添字は丸めの影響で変わることがあります。Julia では軌道微分の
 2 通りの比較で同じ計算順序を使います。
 
+一般軌道の BackFlow を使う PhysCal では、`MVMC_BF_FSZ_SR_DIFF_DUMP` に
+出力パスを指定すると、最初の担当サンプルで微分と呼び出し元の Slater 行列の
+復元を検査します。`MVMC_BF_FSZ_SR_DIFF_FIXED_CONFIG` に任意の値を設定すると、
+4 サイト、4 粒子、`Nrange = 3` の固定配置で診断します。`configuration` 行には
+常にこの固定配置を表示し、実際に使ったかどうかを `fixed_configuration` に
+記録します。
+
 ## Power-Lanczos の診断出力
 
 | File | Contents |

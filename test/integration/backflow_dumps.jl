@@ -144,3 +144,67 @@ end
         end
     end
 end
+
+@testset "General-orbital BackFlow SR derivative check" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        write(input, """
+            model = HubbardGC
+            lattice = chain
+            L = 4
+            t = 1
+            nelec = 4
+            ComplexType = 1
+            NVMCCalMode = 1
+            NMPTrans = 1
+            NVMCSample = 4
+            NDataQtySmp = 1
+            """)
+        list = MVMCExpertModeParsers.generate_standard_inputs(input; output_dir = dir)
+        lines = filter(line -> !startswith(strip(line), "Orbital"), readlines(list))
+        write(list, replace(join(lines, "\n"), "# OrbitalGeneral" => "OrbitalGeneral"),
+              "\nBFRange range.def\nBF bf.def\n")
+        ref = joinpath(@__DIR__, "reference", "mvmc150", "bf")
+        cp(joinpath(ref, "compact.def"), joinpath(dir, "bf.def"))
+        open(joinpath(dir, "range.def"), "w") do io
+            for line in readlines(joinpath(ref, "rangebf.def"))[1:10]
+                println(io, line)
+            end
+            for i in 0:3, offset in (0, -1, 1)
+                println(io, i, " ", mod(i+offset, 4), " ", abs(offset), " 1")
+            end
+        end
+        outputs = Vector{UInt8}[]
+        for fixed in (nothing, "0")
+            path = joinpath(dir, "sr.dat")
+            output_dir = mktempdir(dir)
+            withenv("MVMC_BF_FSZ_SR_DIFF_DUMP" => path,
+                    "MVMC_BF_FSZ_SR_DIFF_FIXED_CONFIG" => fixed) do
+                @test run_phys_cal_from_namelist(list; mode = :fsz, opt_para = nothing, output_dir).status == 0
+                push!(outputs, read(joinpath(output_dir, "zvo_out_001.dat")))
+                row = only(bf_dump_blocks(path))
+                @test row["sample"] == [0]
+                @test row["fixed_configuration"] == [Int(fixed !== nothing)]
+                @test row["configuration"] == [0, 0, 1, 0, 1, 1, 3, 1]
+                @test row["info_no_bf"] == row["info_bf"] == row["fd_fail_count"] == row["nan_count"] == [0]
+                @test row["max_abs_caller_slater_restore_diff"] == [0]
+                @test only(row["nonzero_theta_count"]) > 0
+                for block in ("projbf", "orbital")
+                    @test only(row["nonzero_$(block)_fd_count"]) > 0
+                    @test only(row["max_abs_$(block)_fd_diff"]) < 1e-6
+                end
+                if haskey(ENV, "MVMC_150_BIN")
+                    rm(path)
+                    run_mvmc_150(list)
+                    expected = only(bf_dump_blocks(path))
+                    @test keys(row) == keys(expected)
+                    for (key, values) in expected
+                        (startswith(key, "max_") || endswith(key, "_at_max")) && continue
+                        @test row[key] ≈ values atol=1e-9 rtol=1e-9
+                    end
+                end
+            end
+        end
+        @test first(outputs) == last(outputs)
+    end
+end
