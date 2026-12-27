@@ -57,7 +57,9 @@ For a spin-1/2 chain set `model = "Spin"`, specify `2Sz` and omit
 `nelec`. Use `J`, `J'` and `J''` for exchange through third neighbors.
 For a Kondo chain set `model = "Kondo"`, use `J` for the on-site coupling
 and set `nelec` to the conduction electron count. The sum of `L` and
-`nelec` must be even. Both models accept XXZ couplings with equal `Jx`
+`nelec` must be even. A single Kondo cell with `L = 1` and `nelec = 1`
+has two sites in the generated input, a local spin at site 0 and an
+itinerant site at 1. Both models accept XXZ couplings with equal `Jx`
 and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
 
 A `ladder` has `W` legs and `L` rungs. The width is open. Use `phase0`

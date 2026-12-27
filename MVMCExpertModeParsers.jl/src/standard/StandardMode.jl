@@ -132,6 +132,8 @@ function settings(options, input_dir)
         throw(ArgumentError("Nsite² exceeds C index range"))
     n = ncells * grid.basis
     nsite = layers * n
+    # One Kondo cell already contains a local spin and an itinerant site.
+    nsite >= 2 || throw(ArgumentError("Expected at least two sites"))
     nlocal = model == :hubbard ? 0 : n
     electrons = model == :spin ? 0 : take("Ncond", -1)
     if model != :spin && !(0 < electrons <= 2n)

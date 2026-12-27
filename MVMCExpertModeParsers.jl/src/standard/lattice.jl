@@ -159,7 +159,6 @@ function lattice_settings!(options, input_dir)
     else
         read_box!(options, "", UNIT_CELL; three_dimensional)
     end
-    box.count * basis >= 2 || throw(ArgumentError("Expected at least two sites"))
     box.count <= isqrt(typemax(Cint)) ÷ basis || throw(ArgumentError("Nsite² exceeds C index range"))
     subbox = read_box!(options, "sub", box.vectors; three_dimensional)
     mapping = cell_map(box, subbox)

@@ -88,7 +88,8 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 [近藤格子鎖](../test/integration/reference/mvmc150/standard/kondo.in)は
 `model = "Kondo"` または `"KondoLattice"` とし、`J` は各サイトの局在スピンと
 伝導電子の結合、`nelec` は伝導電子数を表す。`L + nelec` は偶数でなければならない。
-出力は先頭の `L` サイトが局在スピン、後半が伝導電子となる。両模型で
+出力は先頭の `L` サイトが局在スピン、後半が伝導電子となる。
+`L = 1`、`nelec = 1` の近藤格子も 2 サイト系として生成できる。両模型で
 等方的な `J` の代わりに `Jx`、`Jy`、`Jz`（`Jx = Jy`）を指定できる。
 全模型で縦磁場 `h` に対応する。未対応の模型や設定には C 版を使う。
 

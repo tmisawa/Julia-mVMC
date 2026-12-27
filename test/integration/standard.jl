@@ -203,6 +203,48 @@ end
     end
 end
 
+@testset "One-cell Standard Kondo models" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        for (model, lattice) in (("Kondo", "chain"), ("KondoGC", "square\nW=1"))
+            write(input, """
+                Model=$model
+                Lattice=$lattice
+                L=1
+                Ncond=1
+                t=1
+                U=3
+                mu=0.75
+                h=-0.03
+                J=1.7
+                NVMCCalMode=1
+                NVMCSample=64
+                NVMCWarmUp=8
+                RndSeed=4142023
+                """)
+            out = mktempdir(dir)
+            list = generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            data = parse_expert_mode_files(list)
+            @test data.modpara.nsite == 2
+            @test data.modpara.nlocspin == data.modpara.nelec == 1
+            @test only(data.qp_trans) == [0, 1]
+            if model == "Kondo"
+                output_dir = mktempdir(dir)
+                result = run_phys_cal_from_namelist(list; mode=:real, opt_para=nothing, output_dir)
+                @test result.status == 0
+                # The two periodic hops are on-site. The spin singlet
+                # has exchange energy -3J/4 and no Zeeman contribution.
+                path = joinpath(output_dir, "zvo_out_001.dat")
+                energy = parse(Float64, first(split(read(path, String))))
+                @test energy ≈ -2 - 0.75 - 3*1.7/4 atol=1e-11
+            end
+        end
+        write(input, "Model=Hubbard\nLattice=chain\nL=1\nNcond=2\n")
+        @test_throws "at least two sites" generate_standard_inputs(input; output_dir=mktempdir(dir))
+    end
+end
+
 @testset "Standard parallel pairing" begin
     fixed = standard_reference("hubmz"; mode=:fsz)
     @test fixed.modpara.two_sz == 2
