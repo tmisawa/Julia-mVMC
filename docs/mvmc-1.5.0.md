@@ -91,6 +91,15 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 W 方向の境界条件は `phase0`、L 方向は `phase1` で指定する。
 サイトは W 方向を先に数える。射影時の Jastrow パラメータは変位の順に並ぶ。
 
+### ハニカム格子とかごめ格子
+
+[ハニカム格子の Kitaev 模型](../test/integration/reference/mvmc150/standard/kitaev.in)は
+`lattice = "Honeycomb"`、`model = "SpinGC"` とし、`J0x`、`J1y`、`J2z` に
+結合を指定する。[かごめ格子の Hubbard 模型](../test/integration/reference/mvmc150/standard/kagome.in)では
+`lattice = "Kagome"` とする。両格子で `W`、`L`、`Wsub`、`Lsub` は単位胞の数。
+単位胞内のサイト数は順に 2、3 であり、単位胞内の各サイトを始点とした相関関数を出力する。
+近藤模型では全単位胞の局在スピンの後に伝導電子のサイトが続く。
+
 ### 磁化と平行スピン軌道
 
 `2Sz` に系が取り得る偶数を指定すると磁化を固定する。

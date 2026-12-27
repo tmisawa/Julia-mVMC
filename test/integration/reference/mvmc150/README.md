@@ -132,8 +132,10 @@ separate parameter file when `MVMC_150_BIN` is set.
 
 For the [native input generator](../../standard.jl), run
 `OMP_NUM_THREADS=1 vmc.out -s MODEL.in` for each of `hubbard`, `spin`,
-`kondo`, `hubmz`, `kondogc`, `square`, `triangular` and `spintensor` in a separate clean copy of
-`standard/`. Save
-`output/zvo_out_001.dat` as `MODEL_out.dat`.
+`kondo`, `hubmz`, `kondogc`, `square`, `triangular`, `spintensor`, `kitaev`
+and `kagome` in a separate clean copy of `standard/`. Save
+`output/zvo_out_001.dat` as `MODEL_out.dat`. The Kitaev case uses the
+couplings of the upstream Standard sample with three optimization steps
+and 100 samples per step.
 Set `MVMC_150_DRY_BIN` to the absolute path of the corresponding
 `vmcdry.out` to compare generated definitions during testing.

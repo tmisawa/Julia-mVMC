@@ -34,7 +34,8 @@ include("spin.jl")
 # Each neighbor shell accepts either a shared coefficient or individual
 # directions. Consume shared values once and reject conflicting names.
 function bond_parameters!(read!, options, bonds, prefix)
-    names = map(bonds) do (suffix, _)
+    names = map(bonds) do bond
+        suffix = bond.suffix
         key = prefix * suffix[2:end]
         shared = haskey(options, key) ||
                  (prefix == "j" && any(axis -> haskey(options, key * axis), SPIN_COMPONENTS))
@@ -76,10 +77,12 @@ function settings(options)
         throw(ArgumentError("Expected model Hubbard, Spin or Kondo"))
     end
     grid = lattice_settings!(options)
-    n, sub = prod(grid.dims), prod(grid.subdims)
+    ncells, sub = prod(grid.dims), prod(grid.subdims)
     # Kondo places all localized spins before the itinerant sites.
     layers = model == :kondo ? 2 : 1
-    n <= isqrt(typemax(Cint)) ÷ layers || throw(ArgumentError("Nsite² exceeds C index range"))
+    ncells <= isqrt(typemax(Cint)) ÷ layers ÷ grid.basis ||
+        throw(ArgumentError("Nsite² exceeds C index range"))
+    n = ncells * grid.basis
     nsite = layers * n
     nlocal = model == :hubbard ? 0 : n
     electrons = model == :spin ? 0 : take("Ncond", -1)
@@ -133,7 +136,7 @@ function settings(options)
     couplings = model_parameters!(options, model, grid.bonds)
     isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
                                              join(sort!(collect(keys(options))), ", ")))
-    return (; model, n, sub, nsite, nlocal, layers, parallel, grid, complex_type, correlations,
+    return (; model, n, ncells, sub, nsite, nlocal, layers, parallel, grid, complex_type, correlations,
             parameters, couplings)
 end
 
@@ -169,7 +172,7 @@ include("parallel_orbitals.jl")
     generate_standard_inputs(path; output_dir=pwd())
 
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
-spin or Kondo model on a chain, square or triangular lattice.
+spin or Kondo model on a chain, square, triangular, honeycomb or kagome lattice.
 For nonzero 2Sz or a GC model suffix, include parallel
 orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.

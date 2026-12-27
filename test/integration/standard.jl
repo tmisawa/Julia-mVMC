@@ -349,3 +349,63 @@ end
         end
     end
 end
+
+@testset "Standard honeycomb and kagome lattices" begin
+    kitaev = standard_reference("kitaev"; mode=:fsz)
+    @test kitaev.modpara.nsite == kitaev.modpara.nlocspin == 12
+    @test [t[1] for t in kitaev.qp_trans] == [0, 2, 4, 6, 8, 10]
+    @test length(kitaev.inter_all_terms) == 48
+    @test [t.value for t in kitaev.inter_all_terms[1:2:7]] == [-0.25, -0.25, -0.25, 0.25]
+    @test [t.site1 for t in kitaev.green_one_terms] == [0, 0, 1, 1]
+    @test length(kitaev.green_two_terms) == 144
+
+    kagome = standard_reference("kagome")
+    @test kagome.modpara.nsite == 12
+    @test length(kagome.transfer_terms) == 192
+    @test kagome.qp_trans[2] == [6:11; 0:5]
+    @test kagome.orbital_idx_matrix[1, :] == [0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 28, 29]
+    @test length(kagome.green_one_terms) == 72
+    @test length(kagome.green_two_terms) == 216
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = """
+            model=KondoGC
+            lattice=Honeycomb
+            W=2
+            L=2
+            Wsub=1
+            Lsub=2
+            NMPTrans=-2
+            t=1
+            U=4
+            phase0=180
+            Ncond=6
+            J=1
+            h=0.25
+            Gamma=0.25
+            """
+        write(input, base)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test data.modpara.nlocspin == 8
+        @test data.qp_trans[2] == [4:7; 0:3; 12:15; 8:11]
+        @test unique(t.site1 for t in data.green_one_terms) == [0, 1, 8, 9]
+        @test length(data.green_one_terms) == 100
+        @test length(data.green_two_terms) == 384
+        @test last.(standard_rows(joinpath(out, "geometry.dat"))[8:end]) ==
+              [repeat([0, 1], 4); repeat([2, 3], 4)]
+
+        kagome_input = joinpath(@__DIR__, "reference", "mvmc150", "standard", "kagome.in")
+        out = mktempdir(dir)
+        generate_standard_inputs(kagome_input; output_dir=out)
+        @test last.(standard_rows(joinpath(out, "jastrowidx.def"))[6:16]) ==
+              [0, 1, 3, 4, 6, 9, 10, 12, 15, 16, 18]
+        for extra in ("NMPTrans=-3", "t''=0.5", "Lsub=3")
+            write(input, replace(base, "Honeycomb"=>"Kagome", "NMPTrans=-2"=>"", "Lsub=2"=>""),
+                  extra)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end

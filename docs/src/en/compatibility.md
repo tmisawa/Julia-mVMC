@@ -53,7 +53,8 @@ Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The fir
 `MVMC_150_BIN` pointing to the external 1.5.0 executable.
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs
-for Hubbard, spin and Kondo chains. See [Input files](input_files.md).
+for Hubbard, spin and Kondo models on supported lattices.
+See [Input files](input_files.md).
 
 The previous regression baseline is mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
 BLIS `a32257ee`, PFAPACK `ebaa11b7`, the same pins as 1.3.0). C-native fixtures

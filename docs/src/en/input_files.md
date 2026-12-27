@@ -46,6 +46,14 @@ uniform nearest-neighbor hopping or specify `t0` (W), `t1` (L) and, for
 triangular lattices, `t2` (W minus L) individually. The same convention
 applies to `V` and the spin model's `J`. Use primes for more distant bonds.
 
+For `honeycomb` and `kagome`, `W` and `L` count unit cells. Each cell has
+two or three sites, respectively. Number sites within each cell first,
+then advance along W and finally L. For example, a `2 × 3` honeycomb
+lattice has 12 spins. Use `model = "SpinGC"` with `J0x = -1`, `J1y = -1`
+and `J2z = -1` for the isotropic Kitaev model. Honeycomb supports bonds
+through the third neighbor and kagome through the second. Momentum
+projection translates whole cells, preserving the site within the cell.
+
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and
 `KondoGC`, omit `2Sz` to allow spin changes at fixed particle number.
