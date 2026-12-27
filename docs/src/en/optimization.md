@@ -67,7 +67,10 @@ Roundoff can affect parameter selection near a cutoff. SR-CG always uses
 stored columns and requires `NSplitSize = 1`.
 
 Real single-hop Pfaffian ratios use the four partial sums per spin of the
-x86-64 GCC/OpenMP reference build. Complex Green functions and orbital
+x86-64 GCC/OpenMP reference build. For Gutzwiller and Jastrow factors,
+the real hopping kernel sums integer changes for each parameter before
+multiplying by its value. It adds transfer terms to the diagonal energy in
+file order. Complex Green functions and orbital
 derivatives follow the platform's C division order. Differences in the
 math library or BLAS can still change rounding and affect a long SR-CG run.
 

@@ -169,153 +169,44 @@ end
     return true
 end
 
-@inline function _calh1_gutz_param(data::ExpertModeData, idx0::Int)::Float64
-    if 0 <= idx0 < data.n_gutzwiller_idx && idx0 < length(data.gutzwiller_terms)
-        @inbounds return real(data.gutzwiller_terms[idx0+1].value)
-    end
-    return 0.0
-end
-
-@inline function _calh1_jastrow_param(data::ExpertModeData, idx0::Int)::Float64
-    if 0 <= idx0 < data.n_jastrow_idx && idx0 < length(data.jastrow_terms)
-        @inbounds return real(data.jastrow_terms[idx0+1].value)
-    end
-    return 0.0
-end
-
-@inline function _calh1_site_charge_minus_one(ele_num::Vector{Int}, n_site::Int, r::Int)::Int
-    @inbounds return ele_num[r+1] + ele_num[n_site+r+1] - 1
-end
-
-function calh1_proj_ratio_no_dh_after_move(
-    source::Int,
-    dest::Int,
-    ele_num::Vector{Int},
-    data::ExpertModeData,
-)::Float64
-    n_site = data.modpara.nsite
-    z = 0.0
-
-    if data.n_gutzwiller_idx > 0
-        @inbounds begin
-            source_idx = data.gutzwiller_idx[source+1]
-            dest_idx = data.gutzwiller_idx[dest+1]
-            source_occ = ele_num[source+1] + ele_num[n_site+source+1]
-            dest_double = ele_num[dest+1] * ele_num[n_site+dest+1]
-            z -= _calh1_gutz_param(data, source_idx) * source_occ
-            z += _calh1_gutz_param(data, dest_idx) * dest_double
-        end
-    end
-
-    if data.n_jastrow_idx > 0
-        jastrow_idx = data.jastrow_idx
-        @inbounds begin
-            source_dest_idx = _symmetric_site_pair_idx(jastrow_idx, source, dest)
-            source_dest_delta =
-                _calh1_site_charge_minus_one(ele_num, n_site, source) -
-                _calh1_site_charge_minus_one(ele_num, n_site, dest) + 1
-            z += _calh1_jastrow_param(data, source_dest_idx) * source_dest_delta
-        end
-
-        @inbounds for rk = 0:(n_site-1)
-            if rk == source || rk == dest
-                continue
-            end
-            occ_shift = _calh1_site_charge_minus_one(ele_num, n_site, rk)
-            source_idx = _symmetric_site_pair_idx(jastrow_idx, source, rk)
-            dest_idx = _symmetric_site_pair_idx(jastrow_idx, dest, rk)
-            z -= _calh1_jastrow_param(data, source_idx) * occ_shift
-            z += _calh1_jastrow_param(data, dest_idx) * occ_shift
-        end
-    end
-
-    return reference_exp(z)
-end
-
 function _prepare_calh1_direct_projection_cache!(
     scratch::VMCMainCalScratch,
     data::ExpertModeData,
     diag_timer::CTimer = CTIMER_DISABLED,
 )::Bool
     _calh1_direct_projection_supported(data) || return false
-
-    n_site = data.modpara.nsite
-    n_site2 = n_site * n_site
     ctimer_start!(diag_timer, 925)
-    length(scratch.calh1_gutz_site_value) == n_site ||
-        resize!(scratch.calh1_gutz_site_value, n_site)
-    length(scratch.calh1_jastrow_pair_value) == n_site2 ||
-        resize!(scratch.calh1_jastrow_pair_value, n_site2)
-
-    if data.n_gutzwiller_idx > 0
-        @inbounds for r = 0:(n_site-1)
-            scratch.calh1_gutz_site_value[r+1] =
-                _calh1_gutz_param(data, data.gutzwiller_idx[r+1])
-        end
-    else
-        fill!(scratch.calh1_gutz_site_value, 0.0)
+    layout = MVMCExpertModeParsers.projection_layout(data)
+    values = resize!(scratch.calh1_projection_values, layout.n_proj)
+    for k in eachindex(values)
+        values[k] = _projection_parameter_real(data, layout, k)
     end
-
-    if data.n_jastrow_idx > 0
-        jastrow_idx = data.jastrow_idx
-        @inbounds for r = 0:(n_site-1)
-            row = r * n_site
-            for c = 0:(n_site-1)
-                scratch.calh1_jastrow_pair_value[row+c+1] =
-                    r == c ? 0.0 : _calh1_jastrow_param(
-                        data,
-                        _symmetric_site_pair_idx(jastrow_idx, r, c),
-                    )
-            end
-        end
-    else
-        fill!(scratch.calh1_jastrow_pair_value, 0.0)
-    end
-
-    scratch.calh1_projection_n_site = n_site
-    scratch.calh1_projection_n_gutzwiller = data.n_gutzwiller_idx
-    scratch.calh1_projection_n_jastrow = data.n_jastrow_idx
     ctimer_stop!(diag_timer, 925)
     return true
 end
 
+# Several sites can map to the same class. Accumulate integer changes
+# first, then multiply each parameter once in file order, as in ProjRatio.
+# The scratch vector belongs to this worker. Both supported layers depend
+# only on the final occupations, so the spin argument is immaterial.
 function calh1_proj_ratio_no_dh_after_move(
     source::Int,
     dest::Int,
     ele_num::Vector{Int},
     data::ExpertModeData,
-    scratch::VMCMainCalScratch,
+    scratch::Union{Nothing,VMCMainCalScratch} = nothing,
+    delta::Vector{Int} = Int[],
 )::Float64
-    n_site = data.modpara.nsite
-    gutz_site_value = scratch.calh1_gutz_site_value
-    jastrow_pair_value = scratch.calh1_jastrow_pair_value
+    layout = MVMCExpertModeParsers.projection_layout(data)
+    layout.n_proj == 0 && return 1.0
+    fill!(resize!(delta, layout.n_proj), 0)
+    update_proj_cnt!(source, dest, 0, delta, delta, ele_num, data)
     z = 0.0
-
-    @inbounds begin
-        source_occ = ele_num[source+1] + ele_num[n_site+source+1]
-        dest_double = ele_num[dest+1] * ele_num[n_site+dest+1]
-        z -= gutz_site_value[source+1] * source_occ
-        z += gutz_site_value[dest+1] * dest_double
+    for k in eachindex(delta)
+        param = scratch === nothing ? _projection_parameter_real(data, layout, k) :
+                scratch.calh1_projection_values[k]
+        z += param * delta[k]
     end
-
-    source_base = source * n_site
-    dest_base = dest * n_site
-    @inbounds begin
-        source_dest_delta =
-            _calh1_site_charge_minus_one(ele_num, n_site, source) -
-            _calh1_site_charge_minus_one(ele_num, n_site, dest) + 1
-        z += jastrow_pair_value[source_base+dest+1] * source_dest_delta
-    end
-
-    @inbounds for rk = 0:(n_site-1)
-        if rk == source || rk == dest
-            continue
-        end
-        occ_shift = _calh1_site_charge_minus_one(ele_num, n_site, rk)
-        z += (jastrow_pair_value[dest_base+rk+1] -
-              jastrow_pair_value[source_base+rk+1]) * occ_shift
-    end
-
     return reference_exp(z)
 end
 
@@ -536,11 +427,9 @@ function green_func1_real_value!(
     try
         z = if direct_projection
             ctimer_start!(c_timer, 935)
-            ratio = if calh1_scratch === nothing
-                calh1_proj_ratio_no_dh_after_move(rj, ri, ele_num, data)
-            else
-                calh1_proj_ratio_no_dh_after_move(rj, ri, ele_num, data, calh1_scratch)
-            end
+            ratio = calh1_proj_ratio_no_dh_after_move(
+                rj, ri, ele_num, data, calh1_scratch, proj_cnt_new,
+            )
             ctimer_stop!(c_timer, 935)
             ratio
         else
@@ -1648,8 +1537,10 @@ function _calculate_hamiltonian1_real_fast_seq!(
     n_terms::Int,
     direct_projection::Bool,
     diag_timer::CTimer,
+    diagonal::Float64,
 )::Float64
-    energy = 0.0
+    # C adds each transfer to the running diagonal energy.
+    energy = diagonal
     ctimer_start!(diag_timer, 926)
     @inbounds for k = 1:n_terms
         ctimer_start!(diag_timer, 920)
@@ -1749,10 +1640,11 @@ function calculate_hamiltonian1_real_fast!(
     scratch::VMCMainCalScratch,
     diag_timer::CTimer = CTIMER_DISABLED;
     threaded::Bool = false,
+    diagonal::Float64 = 0.0,
 )::Union{Nothing,Float64}
     n_terms = _prepare_calham1_real_transfer_cache!(scratch, data, data.modpara.nsite, diag_timer)
     n_terms < 0 && return nothing
-    n_terms == 0 && return 0.0
+    n_terms == 0 && return diagonal
     direct_projection = _prepare_calh1_direct_projection_cache!(scratch, data, diag_timer)
 
     # Direct projection makes small transfer loops cheaper than task dispatch.
@@ -1777,7 +1669,7 @@ function calculate_hamiltonian1_real_fast!(
         ctimer_start!(diag_timer, 929)
         ctimer_stop!(diag_timer, 929)
         ctimer_stop!(diag_timer, 926)
-        return energy
+        return diagonal + energy
     end
 
     return _calculate_hamiltonian1_real_fast_seq!(
@@ -1792,6 +1684,7 @@ function calculate_hamiltonian1_real_fast!(
         n_terms,
         direct_projection,
         diag_timer,
+        diagonal,
     )
 end
 
@@ -1833,7 +1726,6 @@ function calculate_hamiltonian(
     e_coulomb_intra = 0.0 + 0.0im
     e_coulomb_inter = 0.0 + 0.0im
     e_hund = 0.0 + 0.0im
-    e_transfer = 0.0 + 0.0im
     e_pair_hop = 0.0 + 0.0im
     e_exchange = 0.0 + 0.0im
 
@@ -1884,6 +1776,7 @@ function calculate_hamiltonian(
             main_cal_scratch,
             calham1_diag_timer;
             threaded = allow_inner_threads,
+            diagonal = real(e),
         )
     else
         nothing
@@ -1931,7 +1824,6 @@ function calculate_hamiltonian(
                         )
                     end
                     contrib = -term.value * green
-                    e_transfer += contrib
                     e += contrib
                 end
                 if term.spin == :down || term.spin == :both
@@ -1970,14 +1862,12 @@ function calculate_hamiltonian(
                         )
                     end
                     contrib = -term.value * green
-                    e_transfer += contrib
                     e += contrib
                 end
             end
         end
     else
-        e_transfer = ComplexF64(fast_calham1::Float64, 0.0)
-        e += e_transfer
+        e = ComplexF64(fast_calham1::Float64, imag(e))
     end
     ctimer_stop!(c_timer, 71)
 

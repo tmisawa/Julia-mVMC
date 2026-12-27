@@ -837,3 +837,55 @@ end
     MVMCOptimizers.finalize_oo_store_real!(overlap, padded, n, samples; sample_start = 1)
     @test overlap == vec(expected)
 end
+
+@testset "Real transfer accumulation keeps the diagonal and combines shared indices" begin
+    M = MVMCOptimizers
+    big = 2.0^54
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite = 2, nelec = 1)
+    data.qp_weights = MVMCExpertModeParsers.QuantumProjectionWeights()
+    data.qp_weights.qp_full_weight = ComplexF64[1]
+    data.coulomb_intra_terms = [MVMCExpertModeParsers.CoulombIntraTerm(0, big)]
+    data.transfer_terms = [
+        TransferTerm(0, 0, ComplexF64(big), :up),
+        TransferTerm(0, 0, -1.0 + 0im, :down),
+    ]
+    state = M.VMCOptimizationState(2, 1, 0, 0, 1, 1, false, false)
+    # (big - big) + 1 retains the unit transfer. Adding the diagonal to
+    # the independently accumulated transfer terms would lose it.
+    for scratch in (nothing, M.VMCMainCalScratch(state))
+        energy = M.calculate_hamiltonian(
+            1.0 + 0im, [0, 0], [0, -1, 0, -1], [1, 0, 1, 0], Int[], data, state;
+            all_complex = false, main_cal_scratch = scratch,
+        )
+        @test energy == 1.0
+    end
+
+    data.modpara = ModParaParameters(nsite = 4, nelec = 2)
+    data.n_gutzwiller_idx = 1
+    data.gutzwiller_idx = zeros(Int, 4)
+    data.gutzwiller_terms = [GutzwillerTerm(0, 0.25 + 0im, false)]
+    data.n_jastrow_idx = 2
+    data.jastrow_idx = [-1 0 1 1; 0 -1 0 1; 1 0 -1 1; 1 1 1 -1]
+    data.jastrow_terms = [
+        JastrowTerm(0, 1, ComplexF64(big), false),
+        JastrowTerm(0, 2, 0.0 + 0im, false),
+    ]
+    # One hop 0 -> 1. Pairs (0,1) and (1,2) make opposite contributions
+    # to class 0 and cancel before the weight is applied.
+    num = [0, 1, 1, 0, 0, 1, 1, 0]
+    scratch = M.VMCMainCalScratch(M.VMCOptimizationState(4, 2, 3, 3, 1, 1, false, false))
+    @test M._prepare_calh1_direct_projection_cache!(scratch, data)
+    @test length(scratch.calh1_projection_values) == 3
+    for cache in (nothing, scratch)
+        delta = fill(99, 3)
+        @test M.calh1_proj_ratio_no_dh_after_move(0, 1, num, data, cache, delta) ≈ exp(0.25)
+        @test delta == [1, 0, -1]
+    end
+    # Missing entries use -1. Do not spill into the preceding layer.
+    data.jastrow_idx[1, 2] = -1
+    data.gutzwiller_idx[2] = -1
+    delta = zeros(Int, 3)
+    M.update_proj_cnt!(0, 1, 0, delta, delta, num, data)
+    @test delta == [0, 1, -1]
+end

@@ -397,10 +397,10 @@ function update_proj_cnt!(
            rj + 1 <= length(gutzwiller_idx)
             idx_ri = gutzwiller_idx[ri+1]  # 0-based idx value
             idx_rj = gutzwiller_idx[rj+1]
-            if idx_ri + 1 <= n_proj
+            if 0 <= idx_ri < min(n_gutzwiller_idx, n_proj)
                 @inbounds proj_cnt_new[idx_ri+1] -= ele_num[ri+1] + ele_num[n_site+ri+1]
             end
-            if idx_rj + 1 <= n_proj
+            if 0 <= idx_rj < min(n_gutzwiller_idx, n_proj)
                 @inbounds proj_cnt_new[idx_rj+1] += ele_num[rj+1] * ele_num[n_site+rj+1]
             end
         else
@@ -423,7 +423,7 @@ function update_proj_cnt!(
         # C: projCntNew[idx] += n0[ri]+n1[ri]-n0[rj]-n1[rj]+1;
         idx = _symmetric_site_pair_idx(jastrow_idx_matrix, ri, rj)
         proj_idx = offset + idx + 1
-        if proj_idx <= n_proj
+        if 0 <= idx < data.n_jastrow_idx && proj_idx <= n_proj
             @inbounds proj_cnt_new[proj_idx] +=
                 (ele_num[ri+1] + ele_num[n_site+ri+1]) -
                 (ele_num[rj+1] + ele_num[n_site+rj+1]) + 1
@@ -437,7 +437,7 @@ function update_proj_cnt!(
             end
             idx = _symmetric_site_pair_idx(jastrow_idx_matrix, ri, rk)
             proj_idx = offset + idx + 1
-            if proj_idx <= n_proj
+            if 0 <= idx < data.n_jastrow_idx && proj_idx <= n_proj
                 @inbounds proj_cnt_new[proj_idx] -=
                     ele_num[rk+1] + ele_num[n_site+rk+1] - 1
             end
@@ -451,7 +451,7 @@ function update_proj_cnt!(
             end
             idx = _symmetric_site_pair_idx(jastrow_idx_matrix, rj, rk)
             proj_idx = offset + idx + 1
-            if proj_idx <= n_proj
+            if 0 <= idx < data.n_jastrow_idx && proj_idx <= n_proj
                 @inbounds proj_cnt_new[proj_idx] +=
                     ele_num[rk+1] + ele_num[n_site+rk+1] - 1
             end
