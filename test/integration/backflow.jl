@@ -3,6 +3,7 @@ using MVMCOptimizers
 using MVMCExpertModeParsers
 
 include("backflow_inputs.jl")
+include("backflow_dumps.jl")
 
 @testset "BackFlow affected rows across configuration changes" begin
     M = MVMCOptimizers

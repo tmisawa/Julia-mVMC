@@ -118,6 +118,7 @@ function canonical_sample!(
     burn,
     samples = nothing,
     drift = nothing,
+    dumps = nothing,
 ) where {K}
     p=cache.data.modpara
     L, m=p.nsite, p.nelec
@@ -238,6 +239,7 @@ function canonical_sample!(
             end
         end
         sweep<=warmup && continue
+        dumps === nothing || bf_dump_visit!(dumps, mask, idx, sweep-warmup-1)
         weight=1.0
         if p.reweight==1 || drift !== nothing
             # Re-evaluate the full amplitude for the drift and reweighting
@@ -271,7 +273,8 @@ function canonical_sample_chain!(cache::GrandCanonicalCache{K}, state, rng, ctx,
                                  samples=nothing, drift=nothing) where {K}
     result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
-        canonical_sample!(cache, state, rng, step, burn, samples, drift)
+        dumps = bf_measurement_dumps(cache, ctx)
+        canonical_sample!(cache, state, rng, step, burn, samples, drift, dumps)
     end
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
     if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)

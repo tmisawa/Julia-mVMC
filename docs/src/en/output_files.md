@@ -177,6 +177,25 @@ The counters measure work done in Julia. Cached amplitudes can skip matrix
 builds, and a split chain can run proposals on one rank. Julia counts complex
 hops even where C 1.5.0 leaves `[940]`–`[944]` at zero.
 
+## BackFlow derivative diagnostics
+
+For antiparallel BackFlow, set one or more variables below to distinct file
+paths. Rank zero writes its local samples in particle-label order. The first
+sample replaces any previous contents at each SR step or PhysCal bin, so
+the files describe the last step or bin.
+
+| Variable | Contents |
+|---|---|
+| `MVMC_BF_IDENTITY_DUMP` | Maximum changes in Slater entries and Pfaffians for the first sample when BackFlow is enabled. |
+| `MVMC_BF_DIFF_DUMP` | Local energies and maximum differences between orbital log derivatives with and without BackFlow. |
+| `MVMC_BF_FD_DUMP` | Configuration, channel counts, signed transformations, Slater matrices, analytic derivatives and central-difference errors. |
+
+The finite-difference check perturbs a private copy of each parameter by
+`1e-6` in the real and imaginary directions. It skips the fixed imaginary
+part of `ProjBF[0]`. Each perturbation rebuilds the occupied matrix, so use
+a short run. The index of the largest error can vary with rounding. Both
+Slater derivative comparisons use the same combined Julia traversal.
+
 ## Power-Lanczos diagnostics
 
 | File | Contents |

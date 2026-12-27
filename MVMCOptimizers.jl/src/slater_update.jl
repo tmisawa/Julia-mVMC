@@ -190,7 +190,7 @@ function _update_slater_elm_fcmp_reference!(data::ExpertModeData, state::VMCOpti
     n_site = data.modpara.nsite
     n_site2 = 2 * n_site
     n_sp_gauss_leg = max(1, data.modpara.nsp_gauss_leg)
-    n_mp_trans = max(1, data.modpara.nmp_trans)
+    n_mp_trans = max(1, abs(data.modpara.nmp_trans))
     n_qp_opt_trans = max(1, data.n_qp_opt_trans)
 
     # Counter for missing orbital indices (for debugging)
@@ -572,7 +572,7 @@ function update_slater_elm_fsz!(data::ExpertModeData, state::VMCOptimizationStat
     n_site = data.modpara.nsite
     n_site2 = 2 * n_site
     n_sp_gauss_leg = max(1, data.modpara.nsp_gauss_leg)
-    n_mp_trans = max(1, data.modpara.nmp_trans)
+    n_mp_trans = max(1, abs(data.modpara.nmp_trans))
     n_qp_opt_trans = max(1, data.n_qp_opt_trans)
 
     # FSZ mode requires NSPGaussLeg = 1 (no spin projection)
@@ -812,7 +812,7 @@ function update_slater_elm_fcmp!(data::ExpertModeData, state::VMCOptimizationSta
     weights isa MVMCExpertModeParsers.QuantumProjectionWeights ||
         return _update_slater_elm_fcmp_reference!(data,state)
     n=data.modpara.nsite; ns=max(1,data.modpara.nsp_gauss_leg)
-    nm=max(1,data.modpara.nmp_trans); no=max(1,data.n_qp_opt_trans)
+    nm=max(1,abs(data.modpara.nmp_trans)); no=max(1,data.n_qp_opt_trans)
     length(weights.spgl_cos) >= ns || return _update_slater_elm_fcmp_reference!(data,state)
     # Builders, duplicate/nonzero filtering, and their validation stay unchanged.
     oi,os,sl=build_orbital_idx_sgn_matrices(data)
