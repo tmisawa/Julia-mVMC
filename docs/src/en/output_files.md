@@ -70,6 +70,14 @@ Keep the center and each shell in the same positions at every site in
 `BFRange`. Changing that order at just a few sites can change the SR update
 even if the set of bonds is unchanged.
 
+With general orbitals (FSZ), SR uses a separate LU inverse for each
+projection. The one- and two-body Green functions keep the sampled labels,
+including for spin changes. The solver cross-checks a column update against
+a full Pfaffian when at least a third of the particles are affected, when
+projection terms nearly cancel, or when the inverse contraction loses skew
+symmetry. It uses the rebuilt value if the comparison fails. This can change
+the last digits from the unguarded update in mVMC 1.5.0.
+
 ## PhysCal Green output
 
 | File | Input |

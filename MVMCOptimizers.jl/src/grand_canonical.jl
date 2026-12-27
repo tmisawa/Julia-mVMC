@@ -565,28 +565,30 @@ function gc_nbody(cache, mask, amplitude, term, index = -1, kind = :NBodyG)
 end
 
 function gc_local_energy(cache, mask, amplitude)
+    green(ops) = gc_green(cache, mask, amplitude, ops)
+    nbody(t, k) = gc_nbody(cache, mask, amplitude, t, k, :NBodyInterAll)
+    return gc_hamiltonian(cache, mask, green, nbody)
+end
+
+# Keep the Hamiltonian term order the same for sorted Fock amplitudes
+# and for measurements with explicitly labelled particles.
+function gc_hamiltonian(cache, mask, green, nbody)
     d = cache.data
     n = d.modpara.nsite
     energy = _lanczos_hamiltonian0(d, gc_config!(cache, mask))
     for t in d.transfer_terms
-        energy -=
-            t.value*gc_green(
-                cache,
-                mask,
-                amplitude,
-                gc_pair(n, t.site1, t.spin1, t.site2, t.spin2),
-            )
+        energy -= t.value*green(gc_pair(n, t.site1, t.spin1, t.site2, t.spin2))
     end
     for t in d.pair_hop_terms
         i, j = t.site1+1, t.site2+1
-        energy += t.value*gc_green(cache, mask, amplitude, (i, -j, i+n, -j-n))
+        energy += t.value*green((i, -j, i+n, -j-n))
     end
     for t in d.exchange_terms
         i, j = t.site1+1, t.site2+1
         energy +=
             t.value*(
-                gc_green(cache, mask, amplitude, (i, -j, j+n, -i-n)) +
-                gc_green(cache, mask, amplitude, (i+n, -j-n, j, -i))
+                green((i, -j, j+n, -i-n)) +
+                green((i+n, -j-n, j, -i))
             )
     end
     for t in d.inter_all_terms
@@ -594,13 +596,13 @@ function gc_local_energy(cache, mask, amplitude)
             gc_pair(n, t.site0, t.spin0, t.site1, t.spin1)...,
             gc_pair(n, t.site2, t.spin2, t.site3, t.spin3)...,
         )
-        energy += t.value*gc_green(cache, mask, amplitude, ops)
+        energy += t.value*green(ops)
     end
     for (k, t) in enumerate(d.nbody_inter_all)
-        energy += t.value*gc_nbody(cache, mask, amplitude, t, k-1, :NBodyInterAll)
+        energy += t.value*nbody(t, k-1)
     end
     for t in d.anomalous_terms
-        energy += t.value*gc_green(cache, mask, amplitude, gc_anomalous(n, t))
+        energy += t.value*green(gc_anomalous(n, t))
     end
     return energy
 end

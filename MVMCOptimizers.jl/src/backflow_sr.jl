@@ -264,7 +264,7 @@ function bf_transfer_energy!(work, cache, visit, ip, complex)
     return energy
 end
 
-function bf_pair_measure!(cache, state, visit, work, complex)
+function bf_sr_setup!(work, cache, visit)
     d = cache.data
     L = d.modpara.nsite
     labels = visit.orbitals
@@ -275,6 +275,35 @@ function bf_pair_measure!(cache, state, visit, work, complex)
         work.positions[a+1] = i
     end
     bf_slater!(cache, cfg, length(labels), L)
+    return nothing
+end
+
+function bf_sr_weight(d, counts, ip, stored)
+    d.modpara.reweight == 1 || return 1.0
+    logip = reference_log(reference_abs(ip)) + log_proj_val(counts, d)
+    w = reference_exp(2*(logip-stored))
+    isfinite(w) || error("Nonfinite BackFlow measurement weight")
+    return w
+end
+
+function bf_set_sr_sample!(o, counts, g, legacy)
+    fill!(o, 0)
+    np = length(counts)
+    set_projection_diff!(o, counts, np)
+    for (k, val) in enumerate(g)
+        o[2*(np+k)+1] = val
+        if k != 1 || legacy
+            o[2*(np+k)+2] = im*val
+        end
+    end
+    return nothing
+end
+
+function bf_pair_measure!(cache, state, visit, work, complex)
+    d = cache.data
+    L = d.modpara.nsite
+    labels = visit.orbitals
+    bf_sr_setup!(work, cache, visit)
     ip = zero(ComplexF64)
     for (q, weight) in enumerate(gc_weights(cache))
         inv = view(work.inverse, :, :, q)
@@ -285,24 +314,11 @@ function bf_pair_measure!(cache, state, visit, work, complex)
         ip += weight*pf
     end
     isfinite(ip) && !iszero(ip) || return nothing
-    w = 1.0
-    if d.modpara.reweight == 1
-        logip = reference_log(reference_abs(ip)) + log_proj_val(work.counts, d)
-        w = reference_exp(2*(logip-visit.log_amplitude))
-        isfinite(w) || error("Nonfinite BackFlow measurement weight")
-    end
+    w = bf_sr_weight(d, work.counts, ip, visit.log_amplitude)
     legacy = work.selection !== nothing
     g = legacy ? bf_legacy_gradient!(work, cache, labels, ip) :
         bf_projected_gradient!(work, cache, labels, ip)
-    o = fill!(state.sr_opt.sr_opt_o, 0)
-    np = length(work.counts)
-    set_projection_diff!(o, work.counts, np)
-    for (k, val) in enumerate(g)
-        o[2*(np+k)+1] = val
-        if k != 1 || legacy
-            o[2*(np+k)+2] = im*val
-        end
-    end
+    bf_set_sr_sample!(state.sr_opt.sr_opt_o, work.counts, g, legacy)
     if isempty(d.pair_hop_terms) && isempty(d.exchange_terms) && isempty(d.inter_all_terms) &&
        isempty(d.nbody_inter_all) && isempty(d.anomalous_terms) &&
        all(t -> t.spin1 == t.spin2, d.transfer_terms)

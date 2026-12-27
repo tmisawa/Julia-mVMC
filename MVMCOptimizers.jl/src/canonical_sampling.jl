@@ -377,8 +377,8 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
                              legacy_bf_sr = false) where {K}
     d = cache.data
     p = d.modpara
-    if p.nsrcg != 0 || p.nstore_o != 0 || (cache.backflow !== nothing && cache.anti)
-        visits = cache.backflow === nothing || cache.anti ? SectorVisit{K}[] : Pair{K,Float64}[]
+    if p.nsrcg != 0 || p.nstore_o != 0 || cache.backflow !== nothing
+        visits = SectorVisit{K}[]
         ctx.rank1 == 0 && sizehint!(visits, p.nvmc_sample)
         _, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn, visits)
     else
@@ -403,7 +403,13 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
     all_complex = get_all_complex_flag(d)
     labelled = eltype(samples) <: SectorVisit
     workspace = if labelled
-        cache.backflow === nothing ? sector_scratch(d, state, all_complex) : BFPairSR(cache, legacy_bf_sr)
+        if cache.backflow === nothing
+            sector_scratch(d, state, all_complex)
+        elseif cache.anti
+            BFPairSR(cache, legacy_bf_sr)
+        else
+            BFFSZSR(cache)
+        end
     end
     Key = labelled ? Vector{Int} : K
     previous = Dict{Key,Tuple{Int,ComplexF64}}()
@@ -434,8 +440,13 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
             continue
         end
         result = if labelled
-            cache.backflow === nothing ? sector_measure!(cache, state, visit, workspace, all_complex) :
+            if cache.backflow === nothing
+                sector_measure!(cache, state, visit, workspace, all_complex)
+            elseif cache.anti
                 bf_pair_measure!(cache, state, visit, workspace, all_complex)
+            else
+                bf_fsz_measure!(cache, state, visit, workspace)
+            end
         end
         if result !== nothing
             energy, w = result

@@ -89,3 +89,71 @@ end
         end
     end
 end
+
+@testset "Ordered general-orbital BackFlow SR and reduced two-body terms" begin
+    M = MVMCOptimizers
+    mktempdir() do dir
+        (; input, list, initial) = prepare_backflow(dir, "fsz", 0)
+        params = joinpath(input, "modpara.def")
+        write(params, replace(read(params, String), "NMPTrans -1" => "NMPTrans -2"))
+        trans = joinpath(input, "qptransidx.def")
+        write(trans, replace(read(trans, String), r"(?m)^ *1 +5 +0 +1 *$" => "1 5 0 -1"))
+        d = MVMCExpertModeParsers.parse_expert_mode_files(list)
+        M.read_opt_para_file!(d, initial)
+        MVMCExpertModeParsers.init_qp_weight!(d)
+        L = d.modpara.nsite
+        d.modpara.nelec = L÷2
+        function setup(path, threshold=32)
+            slater_matrix = (; slater_elm=zeros(ComplexF64, 2*(2L)^2))
+            state = (; slater_matrix, electron_config=(;counter=zeros(Int, 6)))
+            bf_checks = path === :fsz ? M.BFCheckOptions(check_green=true) : nothing
+            return M.GrandCanonicalCache(UInt64, d, state; bf_path=path, kfull=threshold, bf_checks)
+        end
+        direct = setup(:canonical)
+        masks = [UInt64(k) for k in 0:(1 << 2L)-1 if count_ones(k) == L]
+        for threshold in (1, 32)
+            cache = setup(:fsz, threshold)
+            work = M.BFFSZSR(cache)
+            g = similar(work.gradient)
+            o = zeros(ComplexF64, 2*(1+length(work.counts)+length(g)))
+            state = (; sr_opt=(; sr_opt_o=o))
+            ref = similar(o)
+            matrix, vt = similar(cache.matrix), zeros(ComplexF64, 2L)
+            checked = 0
+            for mask in masks[34:39:end]
+                amp = M.gc_amplitude!(direct, mask)
+                abs(first(amp)) > 1e-8 || continue
+                labels = [i for i in 0:2L-1 if M.fock_occupied(mask, i)]
+                labels[1], labels[end] = labels[end], labels[1]
+                visit = M.SectorVisit(mask, labels, 0.0)
+                result = M.bf_fsz_measure!(cache, state, visit, work)
+                result === nothing && continue
+                e, weight = result
+                @test weight == 1
+                @test e ≈ M.gc_local_energy(direct, mask, amp) rtol=1e-10 atol=1e-11
+                M.bf_gradient!(ref, direct, mask, first(amp), g, matrix, vt)
+                @test o ≈ ref rtol=1e-10 atol=1e-11
+                u = cache.backflow.updates
+                ip = sum(u.pf .* M.gc_weights(cache))
+                @test ip ≈ -first(amp) rtol=1e-10 atol=1e-11
+                if checked == 0
+                    # All coincidences of the four indices, including the
+                    # negative one-hop contraction and two disjoint moves.
+                    vacant = [i for i in 0:2L-1 if !M.fock_occupied(mask, i)]
+                    sites = [labels[1], labels[2], vacant[1], vacant[2]] .+ 1
+                    before = copy(u.inverse)
+                    for i in sites, j in sites, k in sites, l in sites
+                        ops = (i, -j, k, -l)
+                        value = M.bf_fsz_sr_green!(work, cache, mask, ip, ops)
+                        expected = M.gc_green(direct, mask, amp, ops)
+                        @test value ≈ expected rtol=1e-10 atol=1e-11
+                    end
+                    @test u.inverse == before
+                    @test u.labels == labels
+                end
+                checked += 1
+            end
+            @test checked >= 15
+        end
+    end
+end
