@@ -656,19 +656,42 @@ end
     end
 end
 
+@testset "General BackFlow particle labels" begin
+    M = MVMCOptimizers
+    for site in (1, 3)
+        idx = [1, 0, site, 2]
+        spin = [0, 0, 1, 1]
+        cfg = fill(-1, 8)
+        for a in eachindex(idx)
+            cfg[idx[a]+4spin[a]+1] = a-1
+        end
+        occupied = cfg .>= 0
+        M.bf_permute_particle_labels!(idx, cfg, spin, 4)
+        @test idx == [site, 0, 1, 2]
+        @test spin == [1, 0, 0, 1]
+        @test (cfg .>= 0) == occupied
+        @test [cfg[idx[a]+4spin[a]+1] for a in eachindex(idx)] == 0:3
+        M.bf_permute_particle_labels!(idx, cfg, spin, 4)
+        # After the first swap, label 1 is the first opposite spin.
+        @test spin == [0, 1, 0, 1]
+        @test [cfg[idx[a]+4spin[a]+1] for a in eachindex(idx)] == 0:3
+    end
+    @test_throws ErrorException M.bf_permute_particle_labels!([0, 1], [0, 1, -1, -1], [1, 1], 2)
+end
+
 @testset "General BackFlow update controls" begin
     M = MVMCOptimizers
     ctx = M.serial_context()
     flags = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK", "MATRIX_FREE_CHECK",
              "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK", "PF_UPDATE_FORCE_FALLBACK",
-             "INV_UPDATE_FORCE_FALLBACK")
+             "INV_UPDATE_FORCE_FALLBACK", "PERMUTE_PARTICLE_LABELS")
     for flag in flags
         withenv("MVMC_BF_FSZ_" * flag => " -10foo") do
             @test M.bf_check_options(ctx, :fsz) !== nothing
         end
     end
     for option in ("checks", "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK",
-                   "SAMPLING_REJECT_CHECK")
+                   "SAMPLING_REJECT_CHECK", "PERMUTE_PARTICLE_LABELS")
         controls = ["MVMC_BF_FSZ_" * flag => (flag == option || flag in flags[1:5] ? "1" : "0")
                     for flag in flags]
         withenv(controls..., "MVMC_BF_PROFILE"=>"1", "MVMC_C_TIMER"=>"1",

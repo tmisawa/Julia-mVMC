@@ -161,7 +161,12 @@ checks add full evaluations and stop on a mismatch.
 | `MVMC_BF_FSZ_INV_UPDATE_CHECK` | Check the accepted Pfaffians and the inverse entries, with an inverse tolerance of `1e-9`. |
 | `MVMC_BF_FSZ_PF_UPDATE_FORCE_FALLBACK` | Force a full evaluation after trying the Pfaffian update. |
 | `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | Discard the inverse on acceptance and rebuild it on the next use. |
+| `MVMC_BF_FSZ_PERMUTE_PARTICLE_LABELS` | Swap the first particle label with the first opposite-spin label when starting a new chain. |
 | `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | Reject every trial and verify that the accepted state stays intact. |
+
+The label check requires both spin species. It preserves the starting occupations
+but can change which particles a fixed random seed selects later. A chain resumed
+from the preceding bin keeps its labels.
 
 The last switch changes sampling. Do not use results from a forced-rejection
 run for physical estimates. The scaled comparisons divide each absolute

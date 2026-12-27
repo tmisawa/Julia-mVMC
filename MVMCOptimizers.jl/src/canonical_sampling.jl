@@ -62,6 +62,10 @@ function canonical_chain(cache::GrandCanonicalCache{K}, rng) where {K}
             num[i+s*L+1]=1
             mask|=one(K)<<(i+s*L)
         end
+        updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+        if updates !== nothing && updates.permute_labels
+            bf_permute_particle_labels!(idx, cfg, spin, L)
+        end
         !iszero(first(gc_amplitude!(cache, mask))) &&
             return mask, (idx, cfg, num, loc, spin)
     end

@@ -19,6 +19,7 @@ Base.@kwdef struct BFCheckOptions
     check_reject::Bool = false
     force_pf::Bool = false
     force_inverse::Bool = false
+    permute_labels::Bool = false
     dump::String = ""
     hopping::BFPfCounts = BFPfCounts()
     exchange::BFPfCounts = BFPfCounts()
@@ -29,14 +30,27 @@ bf_debug_switch(name) = occursin(r"^\s*[+-]?0*[1-9]", get(ENV, name, ""))
 function bf_fsz_check_options(ctx)
     names = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK",
              "MATRIX_FREE_CHECK", "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK",
-             "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK")
+             "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK",
+             "PERMUTE_PARTICLE_LABELS")
     flags = Int[bf_debug_switch("MVMC_BF_FSZ_" * name) for name in names]
     bcast!(ctx, flags)
     all(iszero, flags) && return nothing
     return BFCheckOptions(check_pf=Bool(flags[1]), check_inverse=Bool(flags[2]),
         check_affected=Bool(flags[3]), check_columns=Bool(flags[4]),
         check_green=Bool(flags[5]), check_reject=Bool(flags[6]),
-        force_pf=Bool(flags[7]), force_inverse=Bool(flags[8]))
+        force_pf=Bool(flags[7]), force_inverse=Bool(flags[8]), permute_labels=Bool(flags[9]))
+end
+
+# The FSZ sampler selects particles by label. Reassign both the particle
+# records and their zero-based inverse map, leaving all occupations intact.
+function bf_permute_particle_labels!(idx, cfg, spin, L)
+    other = isempty(spin) ? nothing : findfirst(!=(spin[1]), spin)
+    isnothing(other) && error("failed to permute BF-FSZ particle labels for check")
+    idx[1], idx[other] = idx[other], idx[1]
+    spin[1], spin[other] = spin[other], spin[1]
+    cfg[idx[1]+spin[1]*L+1] = 0
+    cfg[idx[other]+spin[other]*L+1] = other-1
+    return nothing
 end
 
 function bf_check_options(ctx, path)
