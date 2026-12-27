@@ -77,7 +77,7 @@ function settings(options)
         throw(ArgumentError("Expected model Hubbard, Spin or Kondo"))
     end
     grid = lattice_settings!(options)
-    ncells, sub = prod(grid.dims), prod(grid.subdims)
+    ncells, sub = length(grid.cells), length(grid.translations)
     # Kondo places all localized spins before the itinerant sites.
     layers = model == :kondo ? 2 : 1
     ncells <= isqrt(typemax(Cint)) ÷ layers ÷ grid.basis ||
