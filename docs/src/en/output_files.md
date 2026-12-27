@@ -344,6 +344,13 @@ part of `ProjBF[0]`. Each perturbation rebuilds the occupied matrix, so use
 a short run. The index of the largest error can vary with rounding. Both
 Slater derivative comparisons use the same combined Julia traversal.
 
+With `MVMC_BF_FD_DUMP`, set `MVMC_BF_TEST_FD_STEP` to change the
+step size (positive and at most `0.01`). Defining
+`MVMC_BF_TEST_COEFFICIENT_DUMP` also writes six `coef_*` rows for every
+translation and ordered pair of sites. Each direction has a vector of
+orbital coefficients and vectors for real and imaginary changes of the
+BackFlow parameters. The first imaginary coefficient is zero.
+
 For general-orbital BackFlow in PhysCal, set `MVMC_BF_FSZ_SR_DIFF_DUMP` to
 a path to check the derivatives on the first local sample. This report
 also checks restoration of the caller's Slater matrix. Setting

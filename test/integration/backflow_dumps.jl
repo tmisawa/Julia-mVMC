@@ -208,3 +208,52 @@ end
         @test first(outputs) == last(outputs)
     end
 end
+
+@testset "Directed BackFlow coefficients and central-difference step" begin
+    for text in ("0", "1e-400", "-1e-7", "0.0101", "Inf", "NaN", "7e-5x", "0.01 ")
+        withenv("MVMC_BF_TEST_FD_STEP"=>text) do
+            @test_throws ErrorException MVMCOptimizers.bf_fd_step()
+        end
+    end
+    for (text, expected) in (("0.01", 0.01), ("", 1e-6))
+        withenv("MVMC_BF_TEST_FD_STEP"=>text) do
+            @test MVMCOptimizers.bf_fd_step() == expected
+        end
+    end
+    for name in ("real", "mom")
+        mktempdir() do dir
+            (; input, list, initial, mode) = prepare_backflow(dir, name, 1)
+            params = joinpath(input, "modpara.def")
+            write(params, replace(read(params, String), "NVMCSample 256"=>"NVMCSample 2"))
+            dump = joinpath(dir, "coefficients")
+            withenv("MVMC_BF_TEST_FD_STEP"=>"3e-6", "MVMC_BF_TEST_COEFFICIENT_DUMP"=>"1",
+                    "MVMC_BF_FD_DUMP"=>dump) do
+                run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir=dir)
+            end
+            blocks = bf_dump_blocks(dump)
+            @test length(blocks) == 2
+            for block in blocks
+                @test block["step"] == [3e-6]
+                @test block["fd_fail_count"] == [0]
+                L = Int(only(block["nsite"]))
+                nq = Int(only(block["nqpfull"]))
+                ns = Int(only(block["nslater"]))
+                @test count(startswith("coef_"), keys(block)) == 6nq*L^2
+                row(k) = reinterpret(ComplexF64, block[k])
+                orbital = [only(row("slater_param_$k")) for k in 0:ns-1]
+                for q in 0:nq-1, i in 0:L-1, j in 0:L-1
+                    for (tag, x, y, sign) in (("a", i, j+L, 1), ("b", i+L, j, -1))
+                        suffix = "$(tag)_$(q)_$(i)_$j"
+                        coef = row("coef_orbital_"*suffix)
+                        value = row("slater_elm_$(q)_$x")[y+1]
+                        @test sum(coef .* orbital) ≈ sign*value atol=1e-12
+                        re = row("coef_proj_real_"*suffix)
+                        im_part = row("coef_proj_imag_"*suffix)
+                        @test iszero(im_part[1])
+                        @test im_part[2:end] == im .* re[2:end]
+                    end
+                end
+            end
+        end
+    end
+end
