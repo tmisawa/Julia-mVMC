@@ -4,6 +4,52 @@ using MVMCExpertModeParsers
 
 include("backflow_inputs.jl")
 
+@testset "BackFlow affected rows across configuration changes" begin
+    M = MVMCOptimizers
+    for name in ("real", "cmp", "mom", "fsz")
+        mktempdir() do dir
+            (; list, initial) = prepare_backflow(dir, name, 1)
+            data = MVMCExpertModeParsers.parse_expert_mode_files(list)
+            M.read_opt_para_file!(data, initial)
+            MVMCExpertModeParsers.init_qp_weight!(data)
+            anti = data.i_flg_orbital_general == 0
+            L = data.modpara.nsite
+            nq = length(data.qp_weights.qp_full_weight)
+            withenv("MVMC_BF_FORCE_CANONICAL_NONFSZ" => nothing) do
+                expected = name == "fsz" ? :fsz : name == "mom" ? :canonical : :legacy
+                @test M.init_backflow_path(data, M.serial_context()) == expected
+            end
+            function setup(update_rows)
+                backflow = M.BackflowBasis(data; update_rows, timer=M.CTimer(update_rows))
+                slater = zeros(ComplexF64, nq * (2L)^2)
+                return (; data, backflow, slater, anti)
+            end
+            rows, full = setup(true), setup(false)
+            # Include jumps between unrelated configurations, reversal to a
+            # prior state, and a repeated evaluation with no changed sites.
+            masks = [bits for bits in 0:(1 << 2L)-1 if count_ones(bits) == L &&
+                     (!anti || count_ones(bits >> L) == L÷2)]
+            append!(masks, [masks[1], masks[2], masks[1], masks[1]])
+            for bits in masks
+                ele_num = [Int(isodd(bits >> i)) for i in 0:2L-1]
+                ele_idx = findall(==(1), ele_num) .- 1
+                cfg = (; ele_num, ele_idx)
+                M.bf_slater!(rows, cfg, L, L)
+                M.bf_slater!(full, cfg, L, L)
+                @test all(M.gc_slater(rows, q, i, j) == M.gc_slater(full, q, i, j)
+                          for q in 1:nq, i in ele_idx, j in ele_idx)
+            end
+            @test !any(rows.backflow.affected)
+            @test all(full.backflow.affected)
+            @test any(!iszero, rows.slater)
+            for id in (91, 92)
+                @test rows.backflow.timer.elapsed_ns[id+1] > 0
+                @test full.backflow.timer.elapsed_ns[id+1] == 0
+            end
+        end
+    end
+end
+
 @testset "General-orbital BackFlow optimization flags" begin
     for cal in (0, 1)
         mktempdir() do dir

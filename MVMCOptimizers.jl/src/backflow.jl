@@ -49,7 +49,7 @@ function validate_backflow(data)
     return nothing
 end
 
-struct BackflowBasis
+struct BackflowBasis{T<:CTimer}
     index::Matrix{Int}
     sign::Matrix{Int}
     orbitals::Vector{ComplexF64}
@@ -59,9 +59,16 @@ struct BackflowBasis
     active::BitVector
     neighbors::Vector{Vector{NTuple{3,Int}}}
     params::Vector{ComplexF64}
+    # Occupations of the last materialized matrix, including rejected moves.
+    previous::Vector{Int}
+    affected::BitVector
+    # Nonzero (neighbor, channel, seam phase) entries per spin-orbital.
+    rows::Vector{Vector{NTuple{3,Int}}}
+    update_rows::Bool
+    timer::T
 end
 
-function BackflowBasis(data)
+function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED)
     if data.i_flg_orbital_general == 0
         idx, sgn, v=build_orbital_idx_sgn_matrices(data)
     else
@@ -79,6 +86,8 @@ function BackflowBasis(data)
         k+=1
         channels[i, j]=channels[j, i]=k
     end
+    L = data.modpara.nsite
+    rows = [sizehint!(NTuple{3,Int}[], length(data.bf_neighbors[i])) for _ in 0:1 for i in 1:L]
     return BackflowBasis(
         idx,
         sgn,
@@ -86,18 +95,15 @@ function BackflowBasis(data)
         trans,
         phase,
         channels,
-        falses(data.modpara.nsite),
+        falses(L),
         data.bf_neighbors,
         data.bf_params,
+        fill(-1, 2L),
+        falses(L),
+        rows,
+        update_rows,
+        timer,
     )
-end
-
-function bf_activate!(basis, num, L)
-    for i = 1:L
-        basis.active[i] =
-            num[i]==num[i+L]==1 &&
-            any(b -> num[b[1]+1]==num[b[1]+1+L]==0, basis.neighbors[i])
-    end
 end
 
 # Each occupied endpoint activates at most one of the three nonlocal
@@ -110,7 +116,41 @@ end
     return 3*(shell-1) + (double==opposite ? 4 : double ? 2 : 3)
 end
 
-function bf_pair(basis, num, L, u, v, q, gradient = nothing, weight = zero(ComplexF64))
+# A pair depends only on the two centers and their BFRange neighbors.
+# Compare to the matrix actually in memory, since a rejected proposal or
+# a cached amplitude can separate successive calls by several moves.
+function bf_prepare_rows!(basis, num, L)
+    old = basis.previous
+    for i in 1:L
+        changed = !basis.update_rows
+        if !changed
+            # BFRange includes the center itself.
+            for (k0, _, _) in basis.neighbors[i]
+                k = k0 + 1
+                if num[k] != old[k] || num[k+L] != old[k+L]
+                    changed = true
+                    break
+                end
+            end
+        end
+        basis.affected[i] = changed
+        changed || continue
+        basis.active[i] = num[i] == num[i+L] == 1 &&
+            any(b -> num[b[1]+1] == num[b[1]+1+L] == 0, basis.neighbors[i])
+        for s in 0:1
+            row = empty!(basis.rows[i+s*L])
+            num[i+s*L] == 1 || continue
+            for (k0, shell, phase) in basis.neighbors[i]
+                k = k0 + 1
+                channel = bf_channel(num, i, k, shell, s, L)
+                channel == 0 || push!(row, (k, channel, phase))
+            end
+        end
+    end
+    copyto!(old, num)
+end
+
+function bf_pair(basis, L, u, v, q, gradient = nothing, weight = zero(ComplexF64))
     s, i0=divrem(u, L)
     t, j0=divrem(v, L)
     i, j=i0+1, j0+1
@@ -118,14 +158,9 @@ function bf_pair(basis, num, L, u, v, q, gradient = nothing, weight = zero(Compl
     trans=basis.trans[q]
     phase=basis.phases[q]
     result=zero(ComplexF64)
-    for (k0, sk, pk) in basis.neighbors[i]
-        k=k0+1
-        a=bf_channel(num, i, k, sk, s, L)
-        a==0 && continue
-        for (l0, sl, pl) in basis.neighbors[j]
-            l=l0+1
-            b=bf_channel(num, j, l, sl, t, L)
-            b==0 && continue
+    use_base=basis.active[i] || basis.active[j]
+    for (k, a, pk) in basis.rows[u+1]
+        for (l, b, pl) in basis.rows[v+1]
             p=basis.channels[a, b]
             x, y=trans[k]+1, trans[l]+1
             if general
@@ -137,7 +172,6 @@ function bf_pair(basis, num, L, u, v, q, gradient = nothing, weight = zero(Compl
             # Covariance of signed bonds reduces the product of transformed
             # phases and center signs to the original phases and neighbor signs.
             sign=pk*pl*phase[k]*phase[l]*basis.sign[x, y]
-            use_base=basis.active[i] || basis.active[j]
             eta=p==1 ? (use_base ? real(basis.params[1]) : 1.0) : -basis.params[p]
             result+=sign*eta*basis.orbitals[r]
             if gradient !== nothing
@@ -153,28 +187,30 @@ end
 
 function bf_slater!(cache, cfg, n, L)
     basis=cache.backflow
-    bf_activate!(basis, cfg.ele_num, L)
-    for q in eachindex(cache.data.qp_weights.qp_full_weight)
+    ctimer_start!(basis.timer, 91)
+    bf_prepare_rows!(basis, cfg.ele_num, L)
+    ctimer_stop!(basis.timer, 91)
+    ctimer_start!(basis.timer, 92)
+    for q in eachindex(gc_weights(cache))
         offset=(q-1)*(2L)^2
-        for b = 2:n, a = 1:(b-1)
-            i, j=cfg.ele_idx[a], cfg.ele_idx[b]
-            if cache.anti
-                (i>=L || j<L) && continue
-                value=bf_pair(basis, cfg.ele_num, L, i, j, q)
-            else
-                value=bf_pair(basis, cfg.ele_num, L, i, j, q)-bf_pair(
-                    basis,
-                    cfg.ele_num,
-                    L,
-                    j,
-                    i,
-                    q,
-                )
+        for a in 1:n
+            u = cfg.ele_idx[a]
+            basis.affected[u%L+1] || continue
+            for b in 1:n
+                v = cfg.ele_idx[b]
+                # If both endpoints changed, write the pair only once.
+                (u == v || (u > v && basis.affected[v%L+1])) && continue
+                i, j = minmax(u, v)
+                cache.anti && (i >= L || j < L) && continue
+                value = bf_pair(basis, L, i, j, q)
+                cache.anti || (value -= bf_pair(basis, L, j, i, q))
+                cache.slater[offset+i*2L+j+1] = value
+                cache.slater[offset+j*2L+i+1] = -value
             end
-            cache.slater[offset+i*2L+j+1]=value
-            cache.slater[offset+j*2L+i+1]=-value
         end
     end
+    ctimer_stop!(basis.timer, 92)
+    return nothing
 end
 
 function bf_gradient!(o, cache, mask, psi, gradient, work, vt; legacy_sr = false)
@@ -189,7 +225,7 @@ function bf_gradient!(o, cache, mask, psi, gradient, work, vt; legacy_sr = false
     set_projection_diff!(o, cfg.ele_proj_cnt, np)
     fill!(gradient, 0)
     bf_slater!(cache, cfg, n, L)
-    for (q, w) in enumerate(d.qp_weights.qp_full_weight)
+    for (q, w) in enumerate(gc_weights(cache))
         pf = gc_inverse_component!(cache, cfg.ele_idx, n, q, L, work, vt)
         for j = 2:n, i = 1:(j-1)
             cache.anti && !(i<=m<j) && continue
@@ -197,9 +233,9 @@ function bf_gradient!(o, cache, mask, psi, gradient, work, vt; legacy_sr = false
                 pf === nothing ? gc_cofactor!(cache, cfg.ele_idx, n, i, j, q, L) :
                 pf*cache.matrix[j, i]
             u, v=cfg.ele_idx[i], cfg.ele_idx[j]
-            bf_pair(cache.backflow, cfg.ele_num, L, u, v, q, gradient, w*cofactor/psi)
+            bf_pair(cache.backflow, L, u, v, q, gradient, w*cofactor/psi)
             cache.anti ||
-                bf_pair(cache.backflow, cfg.ele_num, L, v, u, q, gradient, -w*cofactor/psi)
+                bf_pair(cache.backflow, L, v, u, q, gradient, -w*cofactor/psi)
         end
     end
     for (k, val) in enumerate(gradient)
@@ -213,18 +249,27 @@ function bf_gradient!(o, cache, mask, psi, gradient, work, vt; legacy_sr = false
     end
 end
 
-# The native sampler rebuilds the Slater matrix on each cache miss.
-# Select the upstream SR convention independently of that implementation.
+# Match BFComputeCanonicalNonFszPath using the effective translation, even
+# when the input file contains more rows than NMPTrans selects.
 function init_backflow_path(data, ctx)
-    isempty(data.bf_params) && return false
+    isempty(data.bf_params) && return :none
     force = sampler_switch("MVMC_BF_FORCE_CANONICAL_NONFSZ", ctx) == 1
-    if is_output_rank(ctx) && data.i_flg_orbital_general == 0
-        reason = force ? "forced_canonical" : "full_rebuild"
-        ap = Int(data.modpara.nmp_trans < 0)
-        println("BackFlow non-FSZ path: canonical (reason=$reason, force_canonical=$(Int(force)), APFlag=$ap)")
+    data.i_flg_orbital_general != 0 && return :fsz
+    reason = if force
+        :forced_canonical
+    elseif abs(data.modpara.nmp_trans) != 1
+        :multiple_transformations
+    elseif first(data.qp_trans) != 0:(data.modpara.nsite - 1)
+        :nonidentity_transformation
+    elseif !all(==(1), first(data.qp_trans_sgn))
+        :nonpositive_transformation_sign
+    else
+        :identity_all_positive
     end
-    return !force && data.i_flg_orbital_general == 0 &&
-           abs(data.modpara.nmp_trans) == 1 &&
-           first(data.qp_trans) == 0:(data.modpara.nsite - 1) &&
-           all(==(1), first(data.qp_trans_sgn))
+    path = reason === :identity_all_positive ? :legacy : :canonical
+    if is_output_rank(ctx)
+        ap = Int(data.modpara.nmp_trans < 0)
+        println("BackFlow non-FSZ path: $path (reason=$reason, force_canonical=$(Int(force)), APFlag=$ap)")
+    end
+    return path
 end
