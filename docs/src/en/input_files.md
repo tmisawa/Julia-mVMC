@@ -20,6 +20,13 @@ directory. Use `MVMCExpertModeParsers.generate_standard_inputs("stan.in"; output
 to choose a directory. To generate files and solve, use `tool/vmc.jl -s stan.in`.
 This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 
+The standalone `tool/vmcdry.jl` accepts `-v` or `--version`. Like C
+`vmcdry.out`, it can write files that need editing before a calculation.
+For example, a complex transfer with real parameters or a spin-changing
+`InterAll` at fixed `2Sz` will fail the solver's input checks. The Julia
+function checks these combinations before writing by default. Pass
+`check_hamiltonian=false` to generate the same files as the standalone tool.
+
 Standard input accepts double quotes and spaces in keywords and names.
 For example, `model = "Fermion Hubbard"` and `lattice = Square Lattice`
 select the Hubbard model on a square lattice. Spaces in `CParaFileHead`

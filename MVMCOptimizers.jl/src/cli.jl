@@ -4,6 +4,7 @@ module ExpertCLI
 using MPI
 using ..MVMCOptimizers: run_para_opt_from_namelist, run_phys_cal_from_namelist
 using MVMCExpertModeParsers: parse_namelist_content, parse_modpara_def, generate_standard_inputs
+using MVMCExpertModeParsers.StandardMode: print_mvmc_version
 using Printf
 
 const USAGE = """
@@ -171,13 +172,7 @@ function print_info(action)
     if action === :help
         println(USAGE)
     else
-        root = dirname(dirname(@__DIR__))
-        revision = try
-            strip(read(pipeline(`git -C $root rev-parse --short=8 HEAD`; stderr=devnull), String))
-        catch
-            "unknown"
-        end
-        println("Julia-mVMC version 1.5.0 ($revision)")
+        print_mvmc_version()
     end
 end
 

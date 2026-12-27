@@ -30,7 +30,7 @@ function add_hopping!(terms, to, from, value)
     end
 end
 
-function lattice_terms(p)
+function lattice_terms(p; check_hamiltonian=true)
     c = p.couplings
     hops = Pair{NTuple{4,Int},ComplexF64}[]
     products = Pair{SpinProduct,ComplexF64}[]
@@ -105,10 +105,10 @@ function lattice_terms(p)
     # Every InterAll product generated here changes spin in at least one
     # bilinear. At fixed Sz C checks each bilinear separately, even if their
     # product conserves Sz. The spin-conserving XXZ case uses Exchange.
-    if !isempty(interall) && p.parameters.var"2Sz" ∉ (nothing, -1)
+    if check_hamiltonian && !isempty(interall) && p.parameters.var"2Sz" ∉ (nothing, -1)
         throw(ArgumentError("Spin-changing InterAll requires a GC model or 2Sz=-1"))
     end
-    if p.complex_type == 0 &&
+    if check_hamiltonian && p.complex_type == 0 &&
        (any(t -> !isreal(t.second), transfer) || any(t -> !isreal(t.second), interall))
         throw(ArgumentError("Complex interactions require ComplexType=1"))
     end
@@ -129,14 +129,14 @@ function write_pairs(emit, name, description, pairs)
     end
 end
 
-function write_hamiltonian(emit, p)
+function write_hamiltonian(emit, p; check_hamiltonian=true)
     emit("LocSpin", "locspn.def") do io
         header(io, "NlocalSpin", p.nlocal, "========i_1LocSpn_0IteElc ======"; width=32)
         for i in 0:p.nsite-1
             @printf(io, "%5d  %5d\n", i, Int(i < p.nlocal))
         end
     end
-    terms = lattice_terms(p)
+    terms = lattice_terms(p; check_hamiltonian)
     emit("Trans", "trans.def") do io
         header(io, "NTransfer", length(terms.transfer), "========i_j_s_tijs======"; width=24)
         for (indices, value) in terms.transfer

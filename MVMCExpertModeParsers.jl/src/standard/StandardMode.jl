@@ -230,7 +230,7 @@ include("parallel_orbitals.jl")
 include("plots.jl")
 
 """
-    generate_standard_inputs(path; output_dir=pwd())
+    generate_standard_inputs(path; output_dir=pwd(), check_hamiltonian=true)
 
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
 spin or Kondo model on a chain, ladder, square, triangular, honeycomb, kagome,
@@ -246,8 +246,12 @@ orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.
 Return the path to namelist.def. Unimplemented settings are rejected
 before writing files. Like vmcdry.out, replace generated files on a rerun.
+
+Set `check_hamiltonian=false` for the vmcdry.out behavior of writing complex
+terms with real wave functions and spin-changing InterAll at fixed Sz.
+The solver still rejects incompatible combinations when reading these files.
 """
-function generate_standard_inputs(path; output_dir=pwd())
+function generate_standard_inputs(path; output_dir=pwd(), check_hamiltonian::Bool=true)
     input_dir = isfile(joinpath(output_dir, "zvo_geom.dat")) ? output_dir : dirname(abspath(path))
     p = settings(read_options(path), input_dir)
     mkpath(output_dir)
@@ -258,7 +262,7 @@ function generate_standard_inputs(path; output_dir=pwd())
             push!(files, name => filename)
         end
         emit(io -> write_modpara(io, p.parameters), "ModPara", "modpara.def")
-        write_hamiltonian(emit, p)
+        write_hamiltonian(emit, p; check_hamiltonian)
         p.correlations != :none && write_correlations(emit, p)
         write_variational(emit, p)
         open(io -> write_geometry(io, p), joinpath(dir, "geometry.dat"), "w")
@@ -300,6 +304,31 @@ function generate_standard_inputs(path; output_dir=pwd())
         end
     end
     return joinpath(output_dir, "namelist.def")
+end
+
+# Both mVMC executables report the same compatibility version and revision.
+function print_mvmc_version(io=stdout)
+    root = normpath(@__DIR__, "..", "..", "..")
+    revision = try
+        strip(read(pipeline(`git -C $root rev-parse --short=8 HEAD`; stderr=devnull), String))
+    catch
+        "unknown"
+    end
+    println(io, "Julia-mVMC version 1.5.0 ($revision)")
+end
+
+function vmcdry(args; io=stdout, program=PROGRAM_FILE, output_dir=pwd())
+    if isempty(args)
+        println(io, "Usage: $program StdFace.def")
+        return 1
+    elseif first(args) in ("-v", "--version")
+        print_mvmc_version(io)
+    else
+        # Like src/mVMC/vmcdry.c, process just the first argument. The
+        # standalone generator can produce files for later manual editing.
+        generate_standard_inputs(first(args); output_dir, check_hamiltonian=false)
+    end
+    return 0
 end
 
 end # module

@@ -876,3 +876,36 @@ end
         end
     end
 end
+
+@testset "Standalone Standard generator" begin
+    cmd = MVMCExpertModeParsers.StandardMode.vmcdry
+    mktempdir() do dir
+        out = joinpath(dir, "inputs")
+        io = IOBuffer()
+        @test cmd(String[]; io, program="vmcdry.jl", output_dir=out) == 1
+        @test String(take!(io)) == "Usage: vmcdry.jl StdFace.def\n"
+        for flag in ("-v", "--version")
+            @test cmd([flag]; io, output_dir=out) == 0
+            @test startswith(String(take!(io)), "Julia-mVMC version 1.5.0 (")
+        end
+        @test !ispath(out)
+        input = joinpath(dir, "stan.in")
+        for (model, terms) in (("Spin", "2Sz=0\nJx=1"), ("Hubbard", "Ncond=4\nGamma_y=0.25"))
+            write(input, "Lattice=Chain\nL=4\nModel=$model\nComplexType=0\n$terms\n")
+            target = mktempdir(dir)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=target)
+            @test isempty(readdir(target))
+            @test cmd([input, "extra"]; output_dir=target) == 0
+            compare_standard_files(input, target)
+            list = joinpath(target, "namelist.def")
+            if model == "Spin"
+                @test isfile(joinpath(target, "interall.def"))
+                @test_throws "spin-changing InterAll" parse_expert_mode_files(list)
+            else
+                data = parse_expert_mode_files(list)
+                @test any(t -> !isreal(t.value), data.transfer_terms)
+                @test_throws "complex coefficient" MVMCOptimizers.validate_supported_para_opt_data(data)
+            end
+        end
+    end
+end

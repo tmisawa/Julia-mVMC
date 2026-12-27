@@ -20,6 +20,13 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 を使います。計算まで行う `tool/vmc.jl -s stan.in` は、`MVMC_150_DRY_BIN`、
 PATH 上の `vmcdry.out`、Julia の順に入力生成を選びます。
 
+`tool/vmcdry.jl` のバージョンは `-v` または `--version` で確認できます。
+C 版の `vmcdry.out` と同様、計算前に修正が必要な設定でも定義を出力できます。
+たとえば実パラメータと複素の移動積分を組み合わせた場合や、`2Sz` を固定して
+スピンを変える `InterAll` を指定した場合は、ソルバーが読み込み時に拒否します。
+Julia 関数は既定で出力前にこの組み合わせを検査します。
+`check_hamiltonian=false` を渡すと単体の生成ツールと同じファイルを出力します。
+
 Standard 入力ではキーワードや名前に二重引用符と空白が使えます。
 例えば `model = "Fermion Hubbard"`、`lattice = Square Lattice` は正方格子の
 Hubbard 模型を表します。`CParaFileHead` の空白も取り除くため、
