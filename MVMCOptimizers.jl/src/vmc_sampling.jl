@@ -2424,7 +2424,8 @@ function vmc_make_sample!(
                     end
                     ctimer_stop!(c_timer, 63)
                     copy!(tmp_ele_proj_cnt, proj_cnt_new)
-                    block === nothing && (state.slater_matrix.pf_m .= pf_m_new)
+                    # Keep the Pfaffians computed with the accepted inverse update.
+                    # C carries only the trial log overlap forward from the proposal.
                     log_ip_old = log_ip_new
                     if use_rbm
                         copy!(rbm_cnt_old, rbm_cnt_new)
@@ -5410,7 +5411,7 @@ function vmc_make_sample_real!(
                         end
                     end
                     copy!(tmp_ele_proj_cnt, proj_cnt_new)
-                    block !== nothing || sampling isa SamplerRepair || (state.slater_matrix.pf_m_real .= pf_m_new_real)
+                    # As in the complex path, UpdateMAll owns the accepted Pfaffians.
                     log_ip_old = log_ip_new
                     rbm_old === nothing || copyto!(rbm_old, rbm_new)
                     n_accept += 1
