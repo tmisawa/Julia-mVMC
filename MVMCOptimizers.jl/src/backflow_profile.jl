@@ -14,10 +14,12 @@ end
 BFMoveStats() = BFMoveStats(zeros(Int64, 22), zeros(Int64, 22), zeros(Int64, 8), 0, 0, 0, 0)
 
 include("backflow_inverse_profile.jl")
+include("backflow_two_body_profile.jl")
 
 mutable struct BackflowProfile
     enabled::Bool
     inverse::Union{Nothing,BFInverseProfile}
+    c2::Union{Nothing,BFC2Profile}
     counters::Vector{Int64}
     sample::BFMoveStats
     green::BFMoveStats
@@ -26,22 +28,24 @@ mutable struct BackflowProfile
     kfull::Int
 end
 
-BackflowProfile(enabled=true, inverse=nothing) =
-    BackflowProfile(enabled, inverse, zeros(Int64, 989), BFMoveStats(), BFMoveStats(),
+BackflowProfile(enabled=true, inverse=nothing, c2=nothing) =
+    BackflowProfile(enabled, inverse, c2, zeros(Int64, 989), BFMoveStats(), BFMoveStats(),
                     false, zeros(Int64, 9), 32)
 
 @inline bf_profile_enabled(profile) = profile !== nothing && profile.enabled
 
 function profile_bf_timer(timer, data, ctx)
     timed = timer.enabled === Val(true)
+    c2 = timed && bf_debug_switch("MVMC_BF_FSZ_C2_DETAIL_PROFILE")
     switches = Int[timed && !isempty(data.bf_params) && bf_debug_switch("MVMC_BF_PROFILE"),
                    bf_debug_switch("MVMC_BF_FSZ_INV_GEMM_CHECK"),
-                   timed && bf_debug_switch("MVMC_BF_FSZ_INV_DETAIL_PROFILE")]
+                   timed && bf_debug_switch("MVMC_BF_FSZ_INV_DETAIL_PROFILE"),
+                   c2, c2 && bf_debug_switch("MVMC_BF_FSZ_C2_REUSE_CENSUS")]
     bcast!(ctx, switches)
     all(iszero, switches) && return timer
-    enabled, gemm, detail = Bool.(switches)
+    enabled, gemm, detail, two_body, reuse = Bool.(switches)
     inv = gemm || detail ? BFInverseProfile(; gemm, detail) : nothing
-    profile = BackflowProfile(enabled, inv)
+    profile = BackflowProfile(enabled, inv, two_body ? BFC2Profile(reuse) : nothing)
     return CTimer(timer.enabled, timer.elapsed_ns, timer.start_ns, profile)
 end
 
@@ -120,6 +124,7 @@ function bf_profile_fsz!(stats, basis, old, new, L)
         end
     end
     bf_record_sizes!(stats, changed, affected, total)
+    return affected
 end
 
 function bf_profile_move!(basis, hop, valid, accepted)
@@ -269,12 +274,13 @@ function write_bf_stats(io, name, s)
     hist("affected ratio hist  ", ("0", "<=1/16", "<=1/8", "<=1/4", "<=1/2", "<=3/4", "<1", "=1"), s.ratios)
 end
 
-function write_bf_profile(io, p, seconds=0.0)
+function write_bf_profile(io, p, seconds=0.0, hamiltonian=0.0)
     p === nothing && return
     if p.enabled && (any(!iszero, p.counters) || any(!iszero, p.paths))
         write_bf_counters(io, p)
     end
     bf_write_inverse(io, p.inverse, seconds)
+    bf_write_c2(io, p.c2, p.kfull, hamiltonian)
     return nothing
 end
 

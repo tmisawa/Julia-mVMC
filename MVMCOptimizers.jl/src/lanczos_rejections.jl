@@ -78,16 +78,35 @@ end
 # H²ψ first can overflow solely because of the wavefunction scale. Divide
 # by the starting amplitude so nodes at intermediate masks remain valid.
 function lanczos_local_h2!(local_values, cache, tables, mask, psi, h1)
-    get!(local_values, mask) do
-        d = cache.data
-        value = _lanczos_hamiltonian0(d, gc_config!(cache, mask))*h1
-        for t in d.transfer_terms
-            ops = gc_pair(d.modpara.nsite, t.site1, t.spin1, t.site2, t.spin2)
-            outer = power_transition(cache, tables, mask, 2, ops)/psi
-            value -= t.value*outer
-        end
-        value
+    profile = bf_c2_profile(cache)
+    if profile !== nothing && profile.census !== nothing
+        return lanczos_h2_sum!(cache, tables, mask, psi, h1, profile)
     end
+    return get!(local_values, mask) do
+        lanczos_h2_sum!(cache, tables, mask, psi, h1, nothing)
+    end
+end
+
+function lanczos_h2_sum!(cache, tables, mask, psi, h1, profile)
+    d = cache.data
+    value = _lanczos_hamiltonian0(d, gc_config!(cache, mask))*h1
+    for t in d.transfer_terms
+        ops = gc_pair(d.modpara.nsite, t.site1, t.spin1, t.site2, t.spin2)
+        if profile !== nothing
+            # The C census also covers each Hamiltonian invocation at a
+            # rebuilt outer hop. Evaluate Hψ afresh on that branch while
+            # retaining the division-free expression at intermediate nodes.
+            next, _ = fock_apply(mask, ops)
+            if next != mask && abs(first(gc_amplitude!(cache, next)) /
+                                   first(gc_amplitude!(cache, mask))) > 1e-12
+                delete!(tables[2], next)
+                bf_c2_begin!(profile, 2)
+            end
+        end
+        outer = power_transition(cache, tables, mask, 2, ops)/psi
+        value -= t.value*outer
+    end
+    return value
 end
 
 function lanczos_reject!(control, drift, cache, mask, i, weight, h1, kind)

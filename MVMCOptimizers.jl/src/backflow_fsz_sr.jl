@@ -208,6 +208,7 @@ function bf_fsz_sr_green!(work, cache, mask, ip, ops)
     end
     value, path = bf_fsz_sr_update!(work, u, cache, mask, next, L, ip, ratio, two_move)
     state_check && bf_check_reject!(u.check, u, nothing)
+    u.path = path
     profile = b.timer.profile
     if bf_profile_enabled(profile)
         bf_profile_fsz!(profile.green, b, mask, next, L)

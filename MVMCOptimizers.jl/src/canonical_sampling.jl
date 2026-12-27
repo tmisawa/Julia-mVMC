@@ -326,6 +326,7 @@ function canonical_phys!(
     d=cache.data
     burn=nothing
     oracle = cache.backflow === nothing ? "" : bf_nbody_oracle_path()
+    profile_visits = bf_c2_profile(cache) !== nothing
     rejections = if d.modpara.lanczos_mode == 1 && (!cache.anti || cache.backflow !== nothing)
         collective_stage(ctx, "Lanczos rejection settings") do
             lanczos_rejections(cache, ctx)
@@ -338,11 +339,14 @@ function canonical_phys!(
         clear_phys_quantity!(state; clear_sr = false)
         # Repeated occupations can have different running amplitudes. Send
         # the weight with each sample, as for stored SR columns.
-        sequence = d.modpara.lanczos_mode > 0 || !isempty(oracle) ? Pair{K,Float64}[] : nothing
+        # The C2 census is per invocation. Preserve repeated visits and
+        # their assignment to the original rank when profiling.
+        sequence = d.modpara.lanczos_mode > 0 || !isempty(oracle) || profile_visits ?
+            Pair{K,Float64}[] : nothing
         visits, burn = canonical_sample_chain!(cache, state, rng, ctx, bin, burn, sequence, drift)
         if d.modpara.lanczos_mode == 0
             isempty(oracle) || bf_nbody_oracle!(cache, ctx, oracle, visits, sequence)
-            visits = local_visits(visits, ctx)
+            visits = local_visits(profile_visits ? sequence : visits, ctx)
         else
             if ctx.size1 > 1
                 sequence = MPI.bcast(sequence, 0, ctx.comm1)::Vector{Pair{K,Float64}}
@@ -354,6 +358,11 @@ function canonical_phys!(
                     cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift, burn,
                     rejections,
                 )
+            end
+            if profile_visits
+                rows = state.phys_quantities.lanczos_samples
+                visits = [first(sequence[i]) => real(rows[4i-3]) for i in lo+1:hi
+                          if !iszero(rows[4i-3])]
             end
             # C records the surviving local vectors even on an aborted bin.
             dump_lanczos_oracle!(d, state, ctx, guide, sequence)
@@ -440,7 +449,7 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
     end
     Key = labelled ? Vector{Int} : K
     previous = Dict{Key,Tuple{Int,ComplexF64}}()
-    reuse = store && !(labelled && p.reweight == 1)
+    reuse = store && !(labelled && p.reweight == 1) && bf_c2_profile(cache) === nothing
     if store
         # Only the SR columns owned by this rank are needed. The configuration
         # workspace can stay small even for a long chain.

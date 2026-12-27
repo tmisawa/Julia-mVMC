@@ -200,6 +200,23 @@ matrix products, and the sampling leader commits one shared update.
 The `w`, `small-transpose`, `u` and `mpi-agreement` entries therefore
 take zero time in this stage. Enable `MVMC_C_TIMER=1` for API reports.
 
+Set `MVMC_BF_FSZ_C2_DETAIL_PROFILE=1` for the two-body Green function
+section. It describes **rank zero**. Each source (measurement, pair
+hopping, exchange or InterAll) has counts for the 15 equality patterns
+of its four spin-orbital indices. Class 15 has four distinct indices.
+Its calls are split into occupancy zeros, sector zeros and evaluated
+moves. The latter also have path counts and histograms of the changed
+and affected endpoints. `affected_gate` compares the affected count with
+`k_full`. A zero in the `pass` column reports a threshold crossing and
+does not stop the calculation.
+
+Add `MVMC_BF_FSZ_C2_REUSE_CENSUS=1` to count identical **ordered** pairs
+of hops. The measurement and Hamiltonian each start a fresh set on every
+visit. The reuse ratio is the number of evaluated moves divided by the
+sum of these set sizes, or zero when no move was evaluated. Julia keeps
+repeated visits in sampling order while profiling, so the run can use
+more memory and the last digits of summed results may differ.
+
 Set `MVMC_BF_FSZ_PF_UPDATE_KFULL` to a number from 1 to 32 on rank zero.
 The default is 32. When the number of changed columns reaches this threshold
 or the electron count, Julia uses the full evaluation (`direct-full`).
