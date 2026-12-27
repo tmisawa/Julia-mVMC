@@ -1887,6 +1887,99 @@ function _exchange_work_real(work::SamplingWorkspace, n::Int)
     return p, q, a, b
 end
 
+# Both real two-particle kernels in the GCC/OpenMP build reduce the
+# contiguous rows with two partial sums. The row length is twice Ne.
+@inline function real_pair_dot(inv_m, v, offset, n)
+    lo = hi = 0.0
+    @inbounds for j in 1:2:n
+        lo += inv_m[offset+j] * v[j]
+        hi += inv_m[offset+j+1] * v[j+1]
+    end
+    return lo + hi
+end
+
+# The proposal uses a sequential outer product. The commit below also
+# splits the outer sum, and uses the original pairing at (ia, ib).
+function real_pair_ratio(inv_m, a, b, offset, n, ia, ib)
+    row_a, row_b = offset + ia*n, offset + ib*n
+    pa = real_pair_dot(inv_m, a, row_a, n)
+    pb = real_pair_dot(inv_m, a, row_b, n)
+    qa = real_pair_dot(inv_m, b, row_a, n)
+    qb = real_pair_dot(inv_m, b, row_b, n)
+    bMa = 0.0
+    @inbounds for i in 1:n
+        bMa += b[i] * real_pair_dot(inv_m, a, offset+(i-1)*n, n)
+    end
+    ab = inv_m[row_a+ib+1]
+    return ab*b[ia+1] + ab*bMa + pa*qb - pb*qa
+end
+
+function update_real_pair!(inv_m_real, pf_m_real, qpidx, inv_offset, n_size, msa, msb,
+                           vecP, vecQ, vecS, vecT)
+    @inbounds for i in 1:n_size
+        row = inv_offset + (i-1)*n_size
+        vecP[i] = real_pair_dot(inv_m_real, vecS, row, n_size)
+        vecQ[i] = real_pair_dot(inv_m_real, vecT, row, n_size)
+    end
+    bMa = real_pair_dot(vecT, vecP, 0, n_size)
+    inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
+    ratio =
+        inv_m_ab * vecT[msa+1] + inv_m_ab * bMa +
+        vecP[msa+1] * vecQ[msb+1] - vecP[msb+1] * vecQ[msa+1]
+    pf_m_real[qpidx] *= ratio
+
+    a = -vecP[msa+1]
+    b = vecP[msb+1]
+    c = vecQ[msa+1]
+    d = -vecQ[msb+1]
+    e = -bMa - vecT[msa+1]
+    f = inv_m_real[inv_offset+msa*n_size+msb+1]
+    det = a * d - b * c - e * f
+    inv_det = 1.0 / det
+
+    @inbounds for msi = 0:(n_size-1)
+        vecS[msi+1] = inv_det * inv_m_real[inv_offset+msa*n_size+msi+1]
+        vecT[msi+1] = inv_det * inv_m_real[inv_offset+msb*n_size+msi+1]
+    end
+
+    @inbounds for msi = 0:(n_size-1)
+        base_i = inv_offset + msi * n_size
+        p_i = vecP[msi+1]
+        q_i = vecQ[msi+1]
+        s_i = vecS[msi+1]
+        t_i = vecT[msi+1]
+        for msj = 0:(n_size-1)
+            p_j = vecP[msj+1]
+            q_j = vecQ[msj+1]
+            s_j = vecS[msj+1]
+            t_j = vecT[msj+1]
+            inv_m_real[base_i+msj+1] +=
+                a * (q_i * t_j - q_j * t_i) +
+                b * (q_i * s_j - q_j * s_i) +
+                c * (p_i * t_j - p_j * t_i) +
+                d * (p_i * s_j - p_j * s_i) +
+                e * det * (s_i * t_j - s_j * t_i) +
+                f * inv_det * (p_i * q_j - q_i * p_j)
+        end
+        inv_m_real[base_i+msa+1] += -c * t_i - d * s_i - f * inv_det * q_i
+        inv_m_real[base_i+msb+1] += -a * t_i - b * s_i + f * inv_det * p_i
+    end
+
+    inv_base_a = inv_offset + msa * n_size
+    inv_base_b = inv_offset + msb * n_size
+    @inbounds for msj = 0:(n_size-1)
+        p_j = vecP[msj+1]
+        q_j = vecQ[msj+1]
+        s_j = vecS[msj+1]
+        t_j = vecT[msj+1]
+        inv_m_real[inv_base_a+msj+1] += c * t_j + d * s_j + f * inv_det * q_j
+        inv_m_real[inv_base_b+msj+1] += a * t_j + b * s_j - f * inv_det * p_j
+    end
+    inv_m_real[inv_base_a+msb+1] += f * inv_det
+    inv_m_real[inv_base_b+msa+1] -= f * inv_det
+    return nothing
+end
+
 """
     update_m_all_two_real!(ma::Int, s::Int, mb::Int, t::Int, ra_old::Int, rb_old::Int,
                            ele_idx::Vector{Int}, qp_start::Int, qp_end::Int,
@@ -1948,13 +2041,6 @@ function update_m_all_two_real!(
         # Get m_old_ab = sltE[rsa_old][rsb_old]
         m_old_ab = slater_elm_real[slt_offset+rsa_old*n_site2+rsb_old+1]
 
-        # Get invM_ab = invM[msa][msb]
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-
-        # Initialize vecP, vecQ
-        fill!(vec_p, 0.0)
-        fill!(vec_q, 0.0)
-
         # vecS[i] = sltE[rsa][rsi], vecT[i] = sltE[rsb][rsi]
         @inbounds for msi = 0:(n_size-1)
             if msi < n_elec
@@ -1967,87 +2053,8 @@ function update_m_all_two_real!(
         end
         # Set vecS[b] = mOld_ab (old (a,b) element)
         vec_s[msb+1] = m_old_ab
-
-        # Calculate vecP[i] = sum_j invM[i][j] * vecS[j]
-        # Calculate vecQ[i] = sum_j invM[i][j] * vecT[j]
-        @turbo for msi = 0:(n_size-1)
-            msi_next = msi + 1
-            for msj = 0:(n_size-1)
-                msj_next = msj + 1
-                inv_m_ij = inv_m_real[inv_offset+msi*n_size+msj+1]
-                vec_p[msi_next] += inv_m_ij * vec_s[msj_next]
-                vec_q[msi_next] += inv_m_ij * vec_t[msj_next]
-            end
-        end
-
-        # Update Pfaffian
-        bMa = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            bMa += vec_t[msi+1] * vec_p[msi+1]
-        end
-        ratio =
-            inv_m_ab * vec_t[msa+1] + inv_m_ab * bMa + vec_p[msa+1] * vec_q[msb+1] -
-            vec_p[msb+1] * vec_q[msa+1]
-        pf_m_real[qpidx] *= ratio
-
-        # Set coefficients
-        a = -vec_p[msa+1]
-        b = vec_p[msb+1]
-        c = vec_q[msa+1]
-        d = -vec_q[msb+1]
-        e = -bMa - vec_t[msa+1]
-        f = inv_m_real[inv_offset+msa*n_size+msb+1]
-
-        det = a * d - b * c - e * f
-        inv_det = 1.0 / det
-
-        # Calculate vecS[i] = invM[a][i] / det, vecT[i] = invM[b][i] / det
-        @inbounds for msi = 0:(n_size-1)
-            vec_s[msi+1] = inv_det * inv_m_real[inv_offset+msa*n_size+msi+1]
-            vec_t[msi+1] = inv_det * inv_m_real[inv_offset+msb*n_size+msi+1]
-        end
-
-        # Update InvM
-        @turbo for msi = 0:(n_size-1)
-            msi_next = msi + 1
-            p_i = vec_p[msi_next]
-            q_i = vec_q[msi_next]
-            s_i = vec_s[msi_next]
-            t_i = vec_t[msi_next]
-
-            for msj = 0:(n_size-1)
-                msj_next = msj + 1
-                p_j = vec_p[msj_next]
-                q_j = vec_q[msj_next]
-                s_j = vec_s[msj_next]
-                t_j = vec_t[msj_next]
-
-                inv_m_real[inv_offset+msi*n_size+msj+1] +=
-                    a * (q_i * t_j - q_j * t_i) +
-                    b * (q_i * s_j - q_j * s_i) +
-                    c * (p_i * t_j - p_j * t_i) +
-                    d * (p_i * s_j - p_j * s_i) +
-                    e * det * (s_i * t_j - s_j * t_i) +
-                    f * inv_det * (p_i * q_j - q_i * p_j)
-            end
-            inv_m_real[inv_offset+msi*n_size+msa+1] +=
-                -c * t_i - d * s_i - f * inv_det * q_i
-            inv_m_real[inv_offset+msi*n_size+msb+1] +=
-                -a * t_i - b * s_i + f * inv_det * p_i
-        end
-
-        @inbounds for msj = 0:(n_size-1)
-            p_j = vec_p[msj+1]
-            q_j = vec_q[msj+1]
-            s_j = vec_s[msj+1]
-            t_j = vec_t[msj+1]
-
-            inv_m_real[inv_offset+msa*n_size+msj+1] += c * t_j + d * s_j + f * inv_det * q_j
-            inv_m_real[inv_offset+msb*n_size+msj+1] += a * t_j + b * s_j - f * inv_det * p_j
-        end
-
-        inv_m_real[inv_offset+msa*n_size+msb+1] += f * inv_det
-        inv_m_real[inv_offset+msb*n_size+msa+1] -= f * inv_det
+        update_real_pair!(inv_m_real, pf_m_real, qpidx, inv_offset, n_size, msa, msb,
+                          vec_p, vec_q, vec_s, vec_t)
     end
 end
 
@@ -4894,50 +4901,13 @@ function calculate_new_pf_m_two2_real!(
         inv_offset = (qpidx - 1) * n_size * n_size
 
         # Calculate vec_a[i] = sltE_real[rsa][rsi] and vec_b[i] = sltE_real[rsb][rsi]
-        @turbo for msi = 0:(n_size-1)
-            #=
-            if msi < n_elec
-                rsi = ele_idx[msi + 1]  # up-spin (0-based)
-            else
-                rsi = ele_idx[msi + 1] + n_site  # down-spin (0-based)
-            end
-            =#
+        @inbounds for msi = 0:(n_size-1)
             rsi = ifelse(msi < n_elec, ele_idx[msi+1], ele_idx[msi+1] + n_site)
 
             vec_a[msi+1] = slater_elm_real[slt_offset+rsa*n_site2+rsi+1]
             vec_b[msi+1] = slater_elm_real[slt_offset+rsb*n_site2+rsi+1]
         end
-        vec_ba = vec_b[msa+1]
-
-        # Calculate p_a, p_b, q_a, q_b
-        p_a = p_b = q_a = q_b = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            inv_m_a_msi = inv_m_real[inv_offset+msa*n_size+msi+1]
-            inv_m_b_msi = inv_m_real[inv_offset+msb*n_size+msi+1]
-
-            p_a += inv_m_a_msi * vec_a[msi+1]
-            p_b += inv_m_b_msi * vec_a[msi+1]
-            q_a += inv_m_a_msi * vec_b[msi+1]
-            q_b += inv_m_b_msi * vec_b[msi+1]
-        end
-
-        # invM_ab = invM_a[msb]
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-
-        # Calculate bMa = sum_i vec_b[i] * (sum_j invM[i][j] * vec_a[j])
-        bMa = 0.0
-        @turbo for msi = 0:(n_size-1)
-            tmp = 0.0
-            for msj = 0:(n_size-1)
-                tmp += inv_m_real[inv_offset+msi*n_size+msj+1] * vec_a[msj+1]
-            end
-            bMa += vec_b[msi+1] * tmp
-        end
-
-        # Calculate ratio = PfMNew / PfMOld
-        ratio = inv_m_ab * vec_ba + inv_m_ab * bMa + p_a * q_b - p_b * q_a
-
-        # Update pfMNew
+        ratio = real_pair_ratio(inv_m_real, vec_a, vec_b, inv_offset, n_size, msa, msb)
         pf_m_new_real[qpidx] = ratio * pf_m_real[qpidx]
     end
 end
@@ -5013,32 +4983,7 @@ function calculate_new_pf_m_two2_fsz_real!(
             vec_a[msi+1] = slater_elm_real[slt_offset+rsa*n_site2+rsi+1]
             vec_b[msi+1] = slater_elm_real[slt_offset+rsb*n_site2+rsi+1]
         end
-        vec_ba = vec_b[msa+1]
-
-        p_a = p_b = q_a = q_b = bMa = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            inv_m_ai = inv_m_real[inv_offset+msa*n_size+msi+1]
-            inv_m_bi = inv_m_real[inv_offset+msb*n_size+msi+1]
-            vec_ai = vec_a[msi+1]
-            vec_bi = vec_b[msi+1]
-
-            p_a += inv_m_ai * vec_ai
-            p_b += inv_m_bi * vec_ai
-            q_a += inv_m_ai * vec_bi
-            q_b += inv_m_bi * vec_bi
-        end
-
-        @inbounds for msi = 0:(n_size-1)
-            tmp = 0.0
-            base_i = inv_offset + msi * n_size
-            for msj = 0:(n_size-1)
-                tmp += inv_m_real[base_i+msj+1] * vec_a[msj+1]
-            end
-            bMa += vec_b[msi+1] * tmp
-        end
-
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-        ratio = inv_m_ab * vec_ba + inv_m_ab * bMa + p_a * q_b - p_b * q_a
+        ratio = real_pair_ratio(inv_m_real, vec_a, vec_b, inv_offset, n_size, msa, msb)
         pf_m_new_real[qpidx] = ratio * pf_m_real[qpidx]
     end
 end
@@ -5275,83 +5220,14 @@ function update_m_all_two_fsz_real!(
         sltE_b_base = slt_offset + rsb * n_site2
         m_old_ab = slater_elm_real[slt_offset+rsa_old*n_site2+rsb_old+1]
 
-        fill!(vecP, 0.0)
-        fill!(vecQ, 0.0)
-
         @inbounds for msi = 0:(n_size-1)
             rsi = ele_idx[msi+1] + ele_spn[msi+1] * n_site
             vecS[msi+1] = slater_elm_real[sltE_a_base+rsi+1]
             vecT[msi+1] = slater_elm_real[sltE_b_base+rsi+1]
         end
         vecS[msb+1] = m_old_ab
-
-        @inbounds for msi = 0:(n_size-1)
-            base_i = inv_offset + msi * n_size
-            for msj = 0:(n_size-1)
-                vecP[msi+1] += inv_m_real[base_i+msj+1] * vecS[msj+1]
-                vecQ[msi+1] += inv_m_real[base_i+msj+1] * vecT[msj+1]
-            end
-        end
-
-        bMa = 0.0
-        @inbounds for msi = 0:(n_size-1)
-            bMa += vecT[msi+1] * vecP[msi+1]
-        end
-        inv_m_ab = inv_m_real[inv_offset+msa*n_size+msb+1]
-        ratio =
-            inv_m_ab * vecT[msa+1] + inv_m_ab * bMa +
-            vecP[msa+1] * vecQ[msb+1] - vecP[msb+1] * vecQ[msa+1]
-        pf_m_real[qpidx] *= ratio
-
-        a = -vecP[msa+1]
-        b = vecP[msb+1]
-        c = vecQ[msa+1]
-        d = -vecQ[msb+1]
-        e = -bMa - vecT[msa+1]
-        f = inv_m_real[inv_offset+msa*n_size+msb+1]
-        det = a * d - b * c - e * f
-        inv_det = 1.0 / det
-
-        @inbounds for msi = 0:(n_size-1)
-            vecS[msi+1] = inv_det * inv_m_real[inv_offset+msa*n_size+msi+1]
-            vecT[msi+1] = inv_det * inv_m_real[inv_offset+msb*n_size+msi+1]
-        end
-
-        @inbounds for msi = 0:(n_size-1)
-            base_i = inv_offset + msi * n_size
-            p_i = vecP[msi+1]
-            q_i = vecQ[msi+1]
-            s_i = vecS[msi+1]
-            t_i = vecT[msi+1]
-            for msj = 0:(n_size-1)
-                p_j = vecP[msj+1]
-                q_j = vecQ[msj+1]
-                s_j = vecS[msj+1]
-                t_j = vecT[msj+1]
-                inv_m_real[base_i+msj+1] +=
-                    a * (q_i * t_j - q_j * t_i) +
-                    b * (q_i * s_j - q_j * s_i) +
-                    c * (p_i * t_j - p_j * t_i) +
-                    d * (p_i * s_j - p_j * s_i) +
-                    e * det * (s_i * t_j - s_j * t_i) +
-                    f * inv_det * (p_i * q_j - q_i * p_j)
-            end
-            inv_m_real[base_i+msa+1] += -c * t_i - d * s_i - f * inv_det * q_i
-            inv_m_real[base_i+msb+1] += -a * t_i - b * s_i + f * inv_det * p_i
-        end
-
-        inv_base_a = inv_offset + msa * n_size
-        inv_base_b = inv_offset + msb * n_size
-        @inbounds for msj = 0:(n_size-1)
-            p_j = vecP[msj+1]
-            q_j = vecQ[msj+1]
-            s_j = vecS[msj+1]
-            t_j = vecT[msj+1]
-            inv_m_real[inv_base_a+msj+1] += c * t_j + d * s_j + f * inv_det * q_j
-            inv_m_real[inv_base_b+msj+1] += a * t_j + b * s_j - f * inv_det * p_j
-        end
-        inv_m_real[inv_base_a+msb+1] += f * inv_det
-        inv_m_real[inv_base_b+msa+1] -= f * inv_det
+        update_real_pair!(inv_m_real, pf_m_real, qpidx, inv_offset, n_size, msa, msb,
+                          vecP, vecQ, vecS, vecT)
     end
 end
 
