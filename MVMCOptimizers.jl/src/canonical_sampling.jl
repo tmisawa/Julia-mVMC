@@ -325,7 +325,7 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
         _accumulate_sr_sample!(sr, sr.sr_opt_o, w, energy, index - 1, sr.sr_opt_size,
                                all_complex, cg, false)
     end
-    cg && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, true)
+    cg && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
     return burn
 end
 
