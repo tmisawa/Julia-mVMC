@@ -66,10 +66,12 @@ function power_solve(matrices)
     first(μ) >= -POWER_GEVP_TOL*maximum(abs, μ) ||
         error("Indefinite squared Lanczos Hamiltonian")
 
-    B = D*U[:, keep]*Diagonal(1 ./ sqrt.(λ[keep]))
-    projected = B'*H*B
+    # Whiten in the equilibrated basis. Folding D into B changes the
+    # rounding of the relative coefficients when the overlap loses rank.
+    B = U[:, keep] ./ transpose(sqrt.(λ[keep]))
+    projected = B'*(D*H*D)*B
     V = eigen(Hermitian(0.5 * projected + 0.5 * projected')).vectors
-    c = B*V[:, 1]
+    c = D*(B*V[:, 1])
     overlap = dot(c, S*c)
     normalization = real(overlap)
     isfinite(overlap) && normalization > 0 &&

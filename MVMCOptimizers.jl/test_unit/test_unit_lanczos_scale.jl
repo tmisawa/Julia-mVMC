@@ -35,7 +35,9 @@ using Test, MVMCOptimizers
     @test M.power_guide(value, 2, scales, false) ≈ log(3.2 + 3*0x1p-40) atol=1e-12
     @test M.power_coefficients(ComplexF64[im, -0.5], [1000.,1000.]) ≈ [1, 0.5im] atol=1e-13
     @test_throws "Underflow" M.power_coefficients(ComplexF64[1,1], [0.,1000.])
-    @test M.power_tau(fill(-0.5000000000000002, 14)) == 0.5
+    @test M.power_tau(fill(-0.5, 14)) == 0.5
+    # The serial mean differs by one ulp from these identical samples.
+    @test M.power_tau(fill(-0.5000000000000002, 14)) ≈ 7.0
     @test M.power_tau(repeat([-1.0, 1.0], 4)) == 0.5
     @test M.power_tau([-1., -1., -1., -1., 1., 1., 1., 1.]) ≈ 1.25
 end
@@ -69,4 +71,30 @@ end
         empty!(row.moves)
         @test M.power_apply!(identity, row) == M.POWER_ZERO
     end
+end
+
+@testset "Compensated Lanczos blocks and coefficient normalization" begin
+    M = MVMCOptimizers
+    sums = zeros(ComplexF64,2,2,3,2)
+    corrections = zero(sums)
+    for z in (1e30-1e30im, 1+3im, -1e30+1e30im)
+        M.power_add_moment!(sums, corrections, 1, 2, 2, 1, z)
+    end
+    @test (sums+corrections)[1,2,2,1] == 1+3im
+    @test iszero(view(sums+corrections, :, :, :, 2))
+
+    # Unscaled products of the basis and its image exceed double range.
+    # The normalized matrix has ordinary complex entries.
+    basis = [M.KrylovAmplitude(1, 1024.0), M.KrylovAmplitude(im, 1025.0)]
+    images = [basis[2], M.KrylovAmplitude(-1, 1026.0)]
+    M.power_moments!(sums, corrections, 2, basis, images, [-1024.,-1025.,-1026.], 0.0)
+    S, H, Q = eachslice((sums+corrections)[:,:,:,2]; dims=3)
+    @test S ≈ [1 im; 0 1]
+    @test H ≈ exp(1.0) .* [im -1; 1 im]
+    @test Q ≈ exp(2.0) .* S
+    for scale in (1e-200, 1.0, 1e200)
+        coeff = M.power_coefficients(scale .* ComplexF64[-im, 1], [log(0.5), 0.0])
+        @test coeff ≈ [0.5, im]
+    end
+    @test_throws "No finite" M.power_coefficients(zeros(ComplexF64, 2), [0., 0.])
 end

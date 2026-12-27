@@ -167,7 +167,6 @@ function power_guide(value, mask, scales, independent)
 end
 
 # Divide each product by the guide before exporting to ordinary doubles.
-# The two Hamiltonian images retain the scales of their basis columns.
 function power_moment(a, b, shift, guide)
     x = a.logabs + b.logabs + shift - guide
     x < log(nextfloat(0.0)) && return zero(ComplexF64)
@@ -176,17 +175,60 @@ function power_moment(a, b, shift, guide)
     return y
 end
 
+function power_add_moment!(matrices, correction, a, b, k, j, term)
+    z = matrices[a,b,k,j]
+    c = correction[a,b,k,j]
+    r, cr = power_add(real(z), real(c), real(term))
+    s, cs = power_add(imag(z), imag(c), imag(term))
+    matrices[a,b,k,j] = complex(r, s)
+    correction[a,b,k,j] = complex(cr, cs)
+end
+
+# Use the same dimensionless vectors as the guide. The image of a basis
+# vector inherits the basis scale, so undo the next column's scaling once
+# for each image in the product. Subtracting scales before the final sum
+# also avoids adding two large raw log magnitudes.
+function power_moments!(matrices, correction, j, basis, images, scales, guide)
+    for i in eachindex(basis)
+        x, y = basis[i], images[i]
+        basis[i] = KrylovAmplitude(x.phase, x.logabs + scales[i])
+        images[i] = KrylovAmplitude(y.phase, y.logabs + scales[i+1])
+    end
+    for a in eachindex(basis), b in eachindex(basis)
+        if a <= b
+            s = power_moment(basis[a], basis[b], 0.0, guide)
+            shift = scales[a] - scales[a+1] + scales[b] - scales[b+1]
+            q = power_moment(images[a], images[b], shift, guide)
+            power_add_moment!(matrices, correction, a, b, 1, j, s)
+            power_add_moment!(matrices, correction, a, b, 3, j, q)
+        end
+        h = power_moment(basis[a], images[b], scales[b] - scales[b+1], guide)
+        power_add_moment!(matrices, correction, a, b, 2, j, h)
+    end
+end
+
+# Normalize before restoring the basis scales. Removing the common phase
+# and norm only after taking logarithms can change the last few bits of
+# nearly equal coefficients and alter constant-energy diagnostics.
 function power_coefficients(c, scales)
-    pivot = c[argmax(abs.(c))]
-    phases = sign.(c)
-    logs = log.(abs.(c)) .+ view(scales, eachindex(c))
+    magnitude = 0.0
+    for z in c
+        magnitude = hypot(hypot(magnitude, real(z)), imag(z))
+    end
+    isfinite(magnitude) && magnitude > 0 || error("No finite Lanczos coefficient")
+    unit = c ./ magnitude
+    pivot = argmax(abs.(unit))
+    maximum_abs = abs(unit[pivot])
+    unit .*= conj(unit[pivot] / maximum_abs)
+    unit[pivot] = maximum_abs
+    logs = log.(abs.(unit)) .+ view(scales, eachindex(c))
     shift = maximum(logs)
     isfinite(shift) || error("No finite Lanczos coefficient")
     coeff = similar(c)
     for i in eachindex(c)
         relative = exp(logs[i] - shift)
         iszero(relative) && !iszero(c[i]) && error("Underflow in normalized Lanczos coefficient")
-        coeff[i] = phases[i] * conj(sign(pivot)) * relative
+        coeff[i] = sign(unit[i]) * relative
     end
     return coeff
 end

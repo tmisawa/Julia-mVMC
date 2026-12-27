@@ -79,9 +79,8 @@ end
 function power_tau(energy)
     n=length(energy)
     x=real.(energy)
-    # Even a constant series can differ by one ulp from its rounded mean.
-    # Handle that case before subtracting the mean and forming lag products.
-    allequal(x) && return 0.5
+    # Use the serial C mean before testing the centered variance. Even
+    # constant energies can have a one-ulp residual after this reduction.
     x .-= foldl(+,x)/n
     function cov(k)
         s = 0.0
@@ -222,6 +221,7 @@ function stabilized_bin(
     rows=Ref(0)
     matrices=zeros(ComplexF64, d, d, 3, blocks)
     power_stage!(ctx, matrices) do
+        correction = zero(matrices)
         mask=power_walk(current[], model, rng, warmup, guide)
         basis = Vector{KrylovAmplitude}(undef, d)
         images = similar(basis)
@@ -233,14 +233,10 @@ function stabilized_bin(
                 basis[k] = value(mask, k-1)
                 images[k] = image(mask, k)
             end
-            for a = 1:d, b = 1:d
-                shift = scales[a]+scales[b]
-                matrices[a,b,1,j] += power_moment(basis[a], basis[b], shift, w)
-                matrices[a,b,2,j] += power_moment(basis[a], images[b], shift, w)
-                matrices[a,b,3,j] += power_moment(images[a], images[b], shift, w)
-            end
+            power_moments!(matrices, correction, j, basis, images, scales, w)
             independent && (rows[]+=cache.counts[mask])
         end
+        matrices .+= correction
     end
     total=dropdims(sum(matrices; dims = 4); dims = 4)
     sol=power_solve(total)
