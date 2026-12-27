@@ -47,6 +47,7 @@ function vmc_phys_cal!(
     callback::Union{Nothing,Function} = nothing,
     rng::Union{AbstractRNG,Nothing} = nothing,
     output_dir::Union{String,Nothing} = nothing,
+    summary_dir::Union{String,Nothing} = output_dir,
     ctx::ParallelContext = serial_context(),
     c_timer::Union{CTimer,Nothing} = nothing,
 )::Int
@@ -178,11 +179,13 @@ function vmc_phys_cal!(
     elseif canonical_cache
         K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
         cache = GrandCanonicalCache(K,data,state)
-        return canonical_phys!(cache,state,rng,ctx,output_dir,callback)
+        return canonical_phys!(cache, state, rng, ctx, output_dir, callback, summary_dir)
     elseif data.modpara.grand_canonical
-        return grand_canonical_phys!(data,state,rng,ctx,output_dir,callback)
+        return grand_canonical_phys!(data, state, rng, ctx, output_dir, callback, summary_dir)
     end
     sampling = lanczos_sampling(data,ctx)
+    # Only the unprefixed drift report follows the CLI working directory.
+    sampling_dir = sampling isa SamplerRepair ? summary_dir : output_dir
     # Opt-in barriers separate load imbalance from the reduction itself.
     # All ranks must enable the same diagnostic.
     mpi_timing = ctx.is_mpi && get(ENV, "JULIA_MVMC_MPI_TIMING", "0") == "1"
@@ -254,7 +257,7 @@ function vmc_phys_cal!(
                     failure = err
                 end
                 if sampling isa SamplerRepair && allreduce_max_scalar(ctx, Int(failure !== nothing)) != 0
-                    finish_lanczos_sampling!(sampling, data, ctx, ismp, output_dir; failed=true)
+                    finish_lanczos_sampling!(sampling, data, ctx, ismp, sampling_dir; failed=true)
                     failure === nothing && error("Sampler repair failed on another rank")
                     throw(failure)
                 end
@@ -281,7 +284,7 @@ function vmc_phys_cal!(
         ctimer_stop!(timer, 4)
         data.modpara.lanczos_mode > 0 && dump_lanczos_oracle!(data, state, ctx, sampling)
         if sampling !== nothing
-            finish_lanczos_sampling!(sampling, data, ctx, ismp, output_dir)
+            finish_lanczos_sampling!(sampling, data, ctx, ismp, sampling_dir)
         end
 
         # Weighted averages (C StartTimer(21)/StopTimer(21) spans WE, the Green

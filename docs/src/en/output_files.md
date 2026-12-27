@@ -17,7 +17,7 @@ Julia-mVMC follows C-mVMC output naming where supported.
 | `zvo_SRinfo.dat` | per-step SR diagnostics |
 | `zvo_varbin_*.dat` | binary parameter records written with `-b` |
 | `zvo_time_*.dat` | per-update trial and acceptance counters |
-| `zvo_CalcTimer.dat` | optional C-compatible timer output |
+| `zvo_CalcTimer.dat` | C-compatible section timings, enabled by default on the CLI and with `MVMC_C_TIMER=1` in the Julia API |
 
 The main energy file records six values per step.
 
@@ -68,8 +68,13 @@ For a one-sample PhysCal run, the suffix is usually `_001.dat`.
 | `zvo_NBodyG_*.dat` | `NBodyG` correlation values |
 | `zvo_twist_*.dat` | `Twist` expectation values |
 
-`zvo_gc.dat` is written to the calculation output directory in Julia-mVMC; C
-mVMC writes it to the current working directory.
+Like C mVMC, `tool/vmc.jl` writes `zvo_gc.dat` and `sampler_drift_rNNNN.dat`
+in the working directory. With `-m`, each job uses its own directory and
+`NNNN` is the MPI world rank. The Julia API writes both files in `output_dir`.
+Anomalous correlations and timers use the data prefix and output directory.
+Set `MVMC_C_TIMER=0` to disable the default CLI timing report.
+The timer follows the 1.5.0 section order. Sections without a separate Julia
+measurement, including the C BackFlow row updates, show zero.
 
 ## Power-Lanczos diagnostics
 

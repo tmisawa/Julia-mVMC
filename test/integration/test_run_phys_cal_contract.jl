@@ -119,6 +119,8 @@ end
         "      CalculateNewPfM2     [61] ",
         "      CalculateLogIP       [62] ",
         "      UpdateMAll           [63] ",
+        "      UpdateSlaterElmBF    [64] ",
+        "      CommitSlaterElmBF    [94] ",
         "    exchange update        [33] ",
         "      UpdateProjCnt        [65] ",
         "      CalculateNewPfMTwo2  [66] ",
@@ -143,8 +145,23 @@ end
         "      addPhysCA            [52] ",
         "      addPhysCACA          [53] ",
         "      addPhysTwist         [54] ",
+        "  BF detail timers",
+        "    BF Green MakeProjBFCnt [81] ",
+        "    BF Green UpdateSlt     [82] ",
+        "    BF Green CalcNewPfM    [83] ",
+        "    BF GreenFunc1 real     [84] ",
+        "    BF GreenFunc2 real     [85] ",
+        "    BF Green setup/proj    [86] ",
+        "    BF Green CalculateIP   [87] ",
+        "    BF Green restore cfg   [88] ",
+        "    BF Green StoreSlater   [89] ",
+        "    BF Green merge lists   [90] ",
+        "    BF Update collect rows [91] ",
+        "    BF Update recompute    [92] ",
+        "    BF Update copy rows    [93] ",
         "    Lanczos1               [43] ",
         "    Lanczos2               [44] ",
+        "    2nd-step local powers  [95] ",
         "  UpdateSlaterElm          [20] ",
         "  WeightAverage            [21] ",
         "  outputData               [22] ",
@@ -180,7 +197,11 @@ end
         @test length(lines) == length(timer_labels)
         for (line, label) in zip(lines, timer_labels)
             @test startswith(line, label)
-            @test !isnothing(tryparse(Float64, strip(line[length(label)+1:end])))
+            if label == "  BF detail timers"
+                @test line == label
+            else
+                @test !isnothing(tryparse(Float64, strip(line[length(label)+1:end])))
+            end
         end
 
         # The report is additive: every other output must be byte-identical, so

@@ -283,8 +283,8 @@ Julia の物理量測定で別のディレクトリに出力した場合は `out
 通常測定と直接法 SR は `NSplitSize>1` でグループごとに 1 本の連鎖を生成し、配置ごとの重みを合算して測定を分担する。
 初期粒子数の目安は `NGCInitNelec` で与える。`Ncond` は粒子数を拘束しない。
 最適化ではペア関数の倍率を保持し、射影前の成分が特異な場合も小行列の
-Pfaffian から勾配を求める。Julia は `zvo_gc.dat`（平均粒子数、二乗平均、分散）
-を計算の出力先に置く。C は作業ディレクトリに置く。
+Pfaffian から勾配を求める。`zvo_gc.dat`（平均粒子数、二乗平均、分散）の出力先は
+C 版と Julia CLI では作業ディレクトリ、Julia API では `output_dir` となる。
 `AnomalousG` は測定専用で、結果は `zvo_anomalousg_001.dat` などに出力する。
 [入力と SR の例](../test/integration/grand_canonical.jl) を参照。
 
@@ -333,8 +333,9 @@ Julia では最終連鎖で候補の重みがゼロまたは極小、受理境�
 通常測定では `MVMC_SAMPLER_DRIFT_LOG=1` で有効にできる。BackFlow の射影成分の修復は対象外。
 
 射影成分の修復は `MVMC_SAMPLER_REPAIR=0`、ドリフト記録は
-`MVMC_SAMPLER_DRIFT_LOG=0` で無効化できる。Julia はランク別の記録
-`sampler_drift_r0000.dat` などを計算の出力先に置く。C は作業ディレクトリに置く。
+`MVMC_SAMPLER_DRIFT_LOG=0` で無効化できる。`sampler_drift_r0000.dat` などの
+出力先は C 版と Julia CLI では作業ディレクトリ、Julia API では `output_dir` となる。
+`-m` の各計算では MPI のワールドランクをファイル名に使う。
 ガイド使用時に厳密な零点または数値上の理由によるスキップが発生した場合、
 警告が出た測定のモーメントは使用しない。
 

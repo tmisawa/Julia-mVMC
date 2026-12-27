@@ -165,7 +165,7 @@ function gc_opt_step!(
     if is_output_rank(ctx)
         number[1] /= number[3]
         number[2] /= number[3]
-        output_gc(d, number, ComplexF64[], step, dir)
+        output_gc_number(number, step, dir)
     end
     return mask, labels
 end

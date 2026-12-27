@@ -490,12 +490,15 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
     end
 end
 
-function output_gc(data, number, anomalous, bin, dir)
-    p = data.modpara
+function output_gc_number(number, bin, dir)
     open(_output_path("zvo_gc.dat", dir), bin == 0 ? "w" : "a") do io
         @printf(io, "% .18e % .18e % .18e\n", number[1], number[2], number[2]-number[1]^2)
     end
+end
+
+function output_anomalous_g(data, anomalous, bin, dir)
     isempty(anomalous) && return
+    p = data.modpara
     head = isempty(p.c_data_file_head) ? "zvo" : p.c_data_file_head
     file = @sprintf("%s_anomalousg_%03d.dat", head, physcal_output_file_index(data, bin))
     open(_output_path(file, dir), "w") do io
@@ -506,7 +509,7 @@ function output_gc(data, number, anomalous, bin, dir)
     end
 end
 
-function grand_canonical_phys!(data, state, rng, ctx, dir, callback)
+function grand_canonical_phys!(data, state, rng, ctx, dir, callback, summary_dir=dir)
     n = data.modpara.nsite
     K = n<=32 ? UInt64 : n<=64 ? UInt128 : BigInt
     return gc_measure_bins!(
@@ -516,6 +519,7 @@ function grand_canonical_phys!(data, state, rng, ctx, dir, callback)
         ctx,
         dir,
         callback,
+        summary_dir,
     )
 end
 
@@ -535,6 +539,7 @@ function gc_measure_bins!(
     ctx,
     dir,
     callback,
+    summary_dir = dir,
 ) where {K}
     d = cache.data
     p = d.modpara
@@ -562,7 +567,8 @@ function gc_measure_bins!(
             number ./= real(state.energy.wc)
             anomalous ./= real(state.energy.wc)
             output_data_phys!(d, state, bin; output_dir = dir)
-            output_gc(d, number, anomalous, bin, dir)
+            output_gc_number(number, bin, summary_dir)
+            output_anomalous_g(d, anomalous, bin, dir)
         end
         callback === nothing || callback(bin, d, state.energy.etot, 0)
     end

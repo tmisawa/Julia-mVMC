@@ -17,7 +17,7 @@ Julia-mVMC は、対応済み範囲で C-mVMC の output file naming に従い�
 | `zvo_SRinfo.dat` | step ごとの SR diagnostic |
 | `zvo_varbin_*.dat` | `-b` で書く binary parameter record |
 | `zvo_time_*.dat` | 更新ごとの試行回数と受理率 |
-| `zvo_CalcTimer.dat` | optional C-compatible timer output |
+| `zvo_CalcTimer.dat` | C 版と同じ形式の区間別実行時間。CLI では既定で出力し、Julia API では `MVMC_C_TIMER=1` で有効化 |
 
 エネルギーの出力は各ステップ 6 列です。
 
@@ -67,8 +67,13 @@ one-sample PhysCal run では、通常 suffix は `_001.dat` です。
 | `zvo_NBodyG_*.dat` | `NBodyG` の相関値 |
 | `zvo_twist_*.dat` | `Twist` の期待値 |
 
-Julia-mVMC の `zvo_gc.dat` は計算の出力ディレクトリに書きます。C mVMC は
-カレントディレクトリに書きます。
+`tool/vmc.jl` は C 版と同様、`zvo_gc.dat` と `sampler_drift_rNNNN.dat` を
+作業ディレクトリに書きます。`-m` では各計算のディレクトリに書き、`NNNN` に
+MPI のワールドランクを使います。Julia API ではどちらも `output_dir` に出力します。
+異常相関と実行時間のファイルには `CDataFileHead` と計算の出力先を使います。
+CLI の実行時間出力は `MVMC_C_TIMER=0` で無効にできます。
+区間の順序は 1.5.0 に合わせています。C 版の BackFlow の行更新など、
+Julia 版で個別に計測しない区間には 0 を出力します。
 
 ## Power-Lanczos の診断出力
 
