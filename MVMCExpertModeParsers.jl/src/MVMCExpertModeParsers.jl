@@ -76,11 +76,7 @@ const _required_keys = Set((
     "Hund", "Exchange", "PairHop", "Lattice", "Twist", "DH2", "DH4",
     "DoublonHolon2Site", "DoublonHolon4Site",
 ))
-# The nine active RBM definitions use the corresponding In* keyword
-# without its prefix. A listed layer must be opened even with zero rows.
-for key in keys(MVMC_KEYWORDS)
-    startswith(key, "In") && occursin("RBM_", key) && push!(_required_keys, key[3:end])
-end
+union!(_required_keys, _rbm_keys)
 const _namelist_keys = let
     names = union(keys(MVMC_KEYWORDS), _required_keys, ("BF", "BFRange", "LsTrans", "LsInterAll"))
     Dict(lowercase(name) => name for name in names)
@@ -182,6 +178,8 @@ function parse_expert_mode_files(
             @warn "File not found: $full_path"
             continue
         end
+        # The RBM block is read once, in parameter order after all correlators.
+        file_type in _rbm_keys && continue
         # C opens listed files but only reads the optional projection
         # table when the CLI was given -o.
         opt_trans === false && file_type == "OptTrans" && continue
@@ -299,41 +297,15 @@ function apply_rbm_opt_flags_from_files!(
     file_list::Vector{Tuple{String, String}},
     base_dir::String,
 )
-    rbm_files = Dict{String, String}()
-    for (file_type, file_path) in file_list
-        if startswith(file_type, "ChargeRBM_") || startswith(file_type, "SpinRBM_") || startswith(file_type, "GeneralRBM_")
-            full_path = joinpath(base_dir, file_path)
-            if validate_file_exists(full_path)
-                rbm_files[file_type] = full_path
-            end
-        end
-    end
-    isempty(rbm_files) && return
-
-    # Keep this order aligned with RETAINED_RBM_FAMILIES and the C restart vector.
-    sections = (
-        ("ChargeRBM_PhysLayer", parse_charge_rbm_phys_layer_content_extended),
-        ("SpinRBM_PhysLayer", parse_spin_rbm_phys_layer_content_extended),
-        ("GeneralRBM_PhysLayer", parse_general_rbm_phys_layer_content_extended),
-        ("ChargeRBM_HiddenLayer", parse_charge_rbm_hidden_layer_content_extended),
-        ("SpinRBM_HiddenLayer", parse_spin_rbm_hidden_layer_content_extended),
-        ("GeneralRBM_HiddenLayer", parse_general_rbm_hidden_layer_content_extended),
-        ("ChargeRBM_PhysHidden", parse_charge_rbm_phys_hidden_content_extended),
-        ("SpinRBM_PhysHidden", parse_spin_rbm_phys_hidden_content_extended),
-        ("GeneralRBM_PhysHidden", parse_general_rbm_phys_hidden_content_extended),
-    )
-    widths = rbm_section_sizes(data)
+    files = Dict(key => joinpath(base_dir, path) for (key,path) in file_list if key in _rbm_keys)
+    isempty(files) && return
     offset = projection_layout(data).n_proj
-    for (i, (file_type, parser)) in enumerate(sections)
-        if haskey(rbm_files, file_type)
-            r = parser(read_def_file(rbm_files[file_type]))
-            r.success || error("Error parsing $file_type: $(r.error_message)")
-            widths[i] <= r.n_rbm_idx || error("$file_type index exceeds header count")
-            widths = Base.setindex(widths, r.n_rbm_idx, i)
-            data.rbm_declared_widths = widths
-            set_rbm_opt_flags!(data, r.opt_flags, offset; is_complex = r.is_complex_flag)
+    for (i, kind) in enumerate(_rbm_keys)
+        if haskey(files, kind)
+            result = read_rbm_block!(data, i, files[kind])
+            set_rbm_opt_flags!(data, result.opt_flags, offset; is_complex=result.is_complex_flag)
         end
-        offset += widths[i]
+        offset += rbm_section_sizes(data)[i]
     end
 end
 
@@ -475,51 +447,8 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
         build_qp_trans_mappings!(data, file_path)
     elseif file_type == "OptTrans"
         parse_opttrans_def!(data, file_path)
-    elseif file_type == "ChargeRBM_PhysLayer"
-        result = parse_charge_rbm_phys_layer_def(file_path)
-        if result.success
-            data.charge_rbm_phys_layer_terms = result.data
-        end
-    elseif file_type == "SpinRBM_PhysLayer"
-        result = parse_spin_rbm_phys_layer_def(file_path)
-        if result.success
-            data.spin_rbm_phys_layer_terms = result.data
-        end
-    elseif file_type == "GeneralRBM_PhysLayer"
-        result = parse_general_rbm_phys_layer_def(file_path)
-        if result.success
-            data.general_rbm_phys_layer_terms = result.data
-        end
-    elseif file_type == "ChargeRBM_HiddenLayer"
-        result = parse_charge_rbm_hidden_layer_def(file_path)
-        if result.success
-            data.charge_rbm_hidden_layer_terms = result.data
-        end
-    elseif file_type == "SpinRBM_HiddenLayer"
-        result = parse_spin_rbm_hidden_layer_def(file_path)
-        if result.success
-            data.spin_rbm_hidden_layer_terms = result.data
-        end
-    elseif file_type == "GeneralRBM_HiddenLayer"
-        result = parse_general_rbm_hidden_layer_def(file_path)
-        if result.success
-            data.general_rbm_hidden_layer_terms = result.data
-        end
-    elseif file_type == "ChargeRBM_PhysHidden"
-        result = parse_charge_rbm_phys_hidden_def(file_path)
-        if result.success
-            data.charge_rbm_phys_hidden_terms = result.data
-        end
-    elseif file_type == "SpinRBM_PhysHidden"
-        result = parse_spin_rbm_phys_hidden_def(file_path)
-        if result.success
-            data.spin_rbm_phys_hidden_terms = result.data
-        end
-    elseif file_type == "GeneralRBM_PhysHidden"
-        result = parse_general_rbm_phys_hidden_def(file_path)
-        if result.success
-            data.general_rbm_phys_hidden_terms = result.data
-        end
+    elseif file_type in _rbm_keys
+        read_rbm_block!(data, findfirst(==(file_type), _rbm_keys), file_path)
     elseif file_type == "DH2" || file_type == "DoublonHolon2Site"
         result = parse_doublon_holon_2site_def(file_path, data.modpara.nsite)
         if result.success

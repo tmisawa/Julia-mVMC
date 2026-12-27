@@ -88,3 +88,34 @@ end
         end
     end
 end
+
+@testset "mVMC 1.5 RBM dimensions and positional masks" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        file = joinpath(dir, "layer.def")
+        write(joinpath(dir, "para.def"), "Nsite 2\nNe 1\nNMPTrans 1\n",
+              "NneuronCharge 3.5\nNneuronSpin 3e0\nNneuronGeneral 3\n")
+        write(joinpath(dir, "qp.def"), "===\nNQPTrans 1\n===\n===\n===\n0 1\n0 0 0\n0 1 1\n")
+        for family in ("Charge","Spin","General"), part in ("PhysLayer","HiddenLayer","PhysHidden")
+            name = "$(family)RBM_$part"
+            write(list, "$name layer.def\nModPara para.def\nTransSym qp.def\n")
+            physical = family == "General" ? ["0 0","0 1","1 0","1 1"] : ["0","1"]
+            sites = part == "HiddenLayer" ? ["0","1","2"] :
+                    part == "PhysLayer" ? physical : ["$p $h" for p in physical for h in 0:2]
+            rows = ["$site 0" for site in reverse(sites)]
+            header = "===\nClasses 2\nKind 1\n===\n===\n"
+            write(file, header, join(rows, " "), " 1 0\n0 1\n")
+            data = parse_expert_mode_files(list)
+            @test MVMCExpertModeParsers.count_rbm_parameters(data) == 2
+            @test data.optimization_flags == Bool[0,0,1,1]
+            write(file, replace(header, "Kind 1"=>"==="), join(rows, "\n"), " 1 1 0 0")
+            @test parse_expert_mode_files(list).optimization_flags == Bool[1,0,0,0]
+            for bad in (rows[1:end-1], [rows[2:end]; rows[end]], [first(sites)*" 2"; rows[2:end]])
+                write(file, header, join(bad, " "), " 0 1 1 1\n")
+                @test_throws ErrorException parse_expert_mode_files(list)
+            end
+            write(file, header, join(rows, "\n"), "\n0 1\n")
+            @test_throws ErrorException parse_expert_mode_files(list)
+        end
+    end
+end

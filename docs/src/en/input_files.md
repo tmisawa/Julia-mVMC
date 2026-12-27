@@ -248,6 +248,13 @@ Every definition referenced in `namelist.def` must exist. Remove unused
 RBM definitions when using general orbitals or update paths 4–6. A listed
 RBM definition activates these restrictions even with no mapping rows.
 
+RBM mapping sizes follow `Nsite` and the hidden counts `NneuronCharge`,
+`NneuronSpin` and `NneuronGeneral`. Charge and spin layers use one visible
+unit per site. The general layer uses one per site and spin. List each
+visible unit in `PhysLayer`, each hidden unit in `HiddenLayer` and every
+visible–hidden pair in `PhysHidden`. Then give one `index flag` pair per
+declared parameter in file order. Whitespace can separate or split records.
+
 In `Gutzwiller`, `Jastrow`, `SpinJastrow`, `DH2` and `DH4`, follow the
 mapping table with `index flag` pairs. The flags apply in file order.
 Use 0 to fix a parameter and 1 to optimize it. Whitespace and line breaks

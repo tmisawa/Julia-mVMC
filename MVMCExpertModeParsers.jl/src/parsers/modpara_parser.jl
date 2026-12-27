@@ -307,13 +307,13 @@ function parse_modpara_parameter!(
 
         # RBM parameters
     elseif key == "nneuron"
-        params.nneuron = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron = trunc(Cint, parse(Float64, value))
     elseif key == "nneurongeneral"
-        params.nneuron_general = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron_general = trunc(Cint, parse(Float64, value))
     elseif key == "nneuroncharge"
-        params.nneuron_charge = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron_charge = trunc(Cint, parse(Float64, value))
     elseif key == "nneuronspin"
-        params.nneuron_spin = safe_parse_int(value, DEFAULT_NNEURON)
+        params.nneuron_spin = trunc(Cint, parse(Float64, value))
     elseif key == "nblocksize_rbmratio"
         # ReadDefFileNInt rounds positive sizes down to a multiple of eight
         # with a minimum of one block. The partition affects LogRBMRatio.
