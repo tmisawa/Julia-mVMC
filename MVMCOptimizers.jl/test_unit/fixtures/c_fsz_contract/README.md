@@ -105,11 +105,11 @@ not a general condition-independent solver policy.
 Real-kernel complex shadows deliberately remain unchanged at the low-level
 call, matching Julia's separate real/complex state architecture rather than
 Rust's refresh convenience. The real sampler's proposals, updates and log-IP
-read real arrays. `vmc_para_opt!` explicitly converts from real arrays after
-sampling; PhysCal's `vmc_main_cal_fsz!` recomputes the complex matrix/PF for each
-saved sample before using complex measurements. Neither path requires the
-low-level real kernel to write complex shadows. The existing real sampler
-Slater-table synchronization is not changed by this patch.
+read real arrays. For both optimization and measurement, `vmc_main_cal_fsz!`
+recomputes the real inverse and Pfaffian for each saved sample. After all
+projection points succeed it copies both results to the complex arrays used
+by the derivatives and measured Green functions. The low-level real kernel
+leaves those arrays untouched.
 
 ### Public real-FSZ analytic control and retained RED checkpoints
 
