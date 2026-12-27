@@ -9,12 +9,16 @@ struct Supercell
     count::Int
 end
 
+function cofactor_rows(a, b, c)
+    normal(u, v) = (u[2]*v[3] - u[3]*v[2], u[3]*v[1] - u[1]*v[3], u[1]*v[2] - u[2]*v[1])
+    return (normal(b, c), normal(c, a), normal(a, b))
+end
+
 function Supercell(vectors)
     # Input components are C integers. Widen before computing the volume,
     # including when two large products nearly cancel.
     a, b, c = map(v -> Int128.(v), vectors)
-    normal(u, v) = (u[2]*v[3] - u[3]*v[2], u[3]*v[1] - u[1]*v[3], u[1]*v[2] - u[2]*v[1])
-    dual = (normal(b, c), normal(c, a), normal(a, b))
+    dual = cofactor_rows(a, b, c)
     volume = sum(a .* dual[1])
     iszero(volume) && throw(ArgumentError("Singular lattice vectors"))
     abs(volume) <= isqrt(typemax(Cint)) || throw(ArgumentError("Nsite² exceeds C index range"))

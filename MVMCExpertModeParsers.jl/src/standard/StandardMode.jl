@@ -30,6 +30,7 @@ end
 
 include("lattice.jl")
 include("spin.jl")
+include("wannier.jl")
 
 # Each neighbor shell accepts either a shared coefficient or individual
 # directions. Consume shared values once and reject conflicting names.
@@ -74,6 +75,9 @@ end
 function model_parameters!(options, model, grid)
     field = option!(options, "h", 0.0)
     transverse = complex(option!(options, "Gamma", 0.0), option!(options, "Gamma_y", 0.0)) / 2
+    if grid.kind == :wannier90
+        return (; field, transverse, wannier_parameters!(options, model, grid)...)
+    end
     if model == :spin
         j = bond_parameters!(spin_coupling!, options, grid, "j")
         return (; field, transverse, j, anisotropy=option!(options, "D", 0.0))
@@ -89,7 +93,7 @@ function model_parameters!(options, model, grid)
     return (; field, transverse, t, v, u, mu, j)
 end
 
-function settings(options)
+function settings(options, input_dir)
     take(name, default) = option!(options, name, default)
     name = lowercase(take("model", ""))
     # The StdFace GC suffix releases Sz while retaining a fixed particle
@@ -105,7 +109,7 @@ function settings(options)
     else
         throw(ArgumentError("Expected model Hubbard, Spin or Kondo"))
     end
-    grid = lattice_settings!(options)
+    grid = lattice_settings!(options, input_dir)
     ncells, sub = length(grid.cells), length(grid.translations)
     # Kondo places all localized spins before the itinerant sites.
     layers = model == :kondo ? 2 : 1
@@ -213,6 +217,9 @@ include("parallel_orbitals.jl")
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
 spin or Kondo model on a chain, ladder, square, triangular, honeycomb, kagome,
 orthorhombic, face-centered orthorhombic or pyrochlore lattice.
+For a Wannier90 Hubbard or spin model, read zvo_geom.dat and the associated
+matrices from output_dir if it contains the geometry, otherwise from the
+directory containing the Standard input. Also write wan2site.dat.
 For nonzero 2Sz or a GC model suffix, include parallel
 orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.
@@ -220,7 +227,8 @@ Return the path to namelist.def. Unimplemented settings are rejected
 before writing files. Like vmcdry.out, replace generated files on a rerun.
 """
 function generate_standard_inputs(path; output_dir=pwd())
-    p = settings(read_options(path))
+    input_dir = isfile(joinpath(output_dir, "zvo_geom.dat")) ? output_dir : dirname(abspath(path))
+    p = settings(read_options(path), input_dir)
     mkpath(output_dir)
     mktempdir(output_dir) do dir
         files = Pair{String,String}[]
@@ -245,6 +253,10 @@ function generate_standard_inputs(path; output_dir=pwd())
             end
         end
         names = [last.(files); "geometry.dat"; "namelist.def"]
+        if p.grid.kind == :wannier90
+            open(io -> write_wannier_sites(io, p), joinpath(dir, "wan2site.dat"), "w")
+            push!(names, "wan2site.dat")
+        end
         for name in names
             dest = joinpath(output_dir, name)
             (isdir(dest) || samefile(path, dest)) &&

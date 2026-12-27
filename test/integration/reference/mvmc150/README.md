@@ -139,6 +139,12 @@ For the [native input generator](../../standard.jl), run
 couplings of the upstream Standard sample with three optimization steps
 and 100 samples per step.
 
+For the two-orbital Wannier90 fixture, copy `wannier90/` to a temporary
+directory and run `OMP_NUM_THREADS=1 vmc.out -s stan.in` there. Save
+`output/zvo_out_001.dat` as `wannier90/stan_out.dat`. The four small
+matrix and geometry inputs use an artificial lattice with unequal
+on-site energies and Coulomb integrals.
+
 Run `OMP_NUM_THREADS=1 vmc.out -s full.in` in a clean directory without
 a restart file to reproduce the selected full one- and two-body rows.
 Set `MVMC_150_BIN` to compare both full measurement tables during testing.
