@@ -58,30 +58,45 @@ function power_solve(matrices)
     diagonal = real.(diag(S))
     all(>(0), diagonal) || error("Nonpositive Lanczos overlap diagonal")
     D = Diagonal(1 ./ sqrt.(diagonal))
-    λ, U = eigen(Hermitian(D*S*D))
+    λ, U = LinearAlgebra.LAPACK.syev!('V', 'U', Matrix(D*S*D))
     last(λ) > 0 && first(λ) >= -POWER_GEVP_TOL*last(λ) ||
         error("Indefinite Lanczos overlap")
     keep = findall(>(last(λ)*0x1p-40), λ)
-    μ = eigvals(Hermitian(D*Q*D))
+    μ, _ = LinearAlgebra.LAPACK.syev!('V', 'U', Matrix(D*Q*D))
     first(μ) >= -POWER_GEVP_TOL*maximum(abs, μ) ||
         error("Indefinite squared Lanczos Hamiltonian")
 
     # Whiten in the equilibrated basis. Folding D into B changes the
     # rounding of the relative coefficients when the overlap loses rank.
     B = U[:, keep] ./ transpose(sqrt.(λ[keep]))
-    projected = B'*(D*H*D)*B
-    V = eigen(Hermitian(0.5 * projected + 0.5 * projected')).vectors
-    c = D*(B*V[:, 1])
+    # Use the row-major scalar contraction of krylov_gevp_solver.c.
+    # The order controls whether cancelling directions round to zero.
+    equilibrated = D*H*D
+    rank = length(keep)
+    projected = zeros(ComplexF64, rank, rank)
+    for j in 1:rank, i in 1:rank, a in axes(S,1), b in axes(S,2)
+        projected[i,j] += conj(B[a,i])*equilibrated[a,b]*B[b,j]
+    end
+    _, V = LinearAlgebra.LAPACK.syev!('V', 'U', 0.5 * projected + 0.5 * projected')
+    c = zeros(ComplexF64, size(S,1))
+    for i in eachindex(c)
+        for j in 1:rank
+            c[i] += B[i,j]*V[j,1]
+        end
+        c[i] *= D.diag[i]
+    end
     overlap = dot(c, S*c)
     normalization = real(overlap)
     isfinite(overlap) && normalization > 0 &&
         abs(imag(overlap)) <= 256 * eps()*max(normalization, floatmin()) ||
         error("Invalid Lanczos normalization")
-    energy = real(dot(c, H*c))/normalization
+    numerator = dot(c, H*c)
+    energy = real(numerator)/normalization
     second = real(dot(c, Q*c))/normalization
     residual = power_residual(S, H, c, energy)
     isfinite(residual) && residual <= POWER_GEVP_TOL ||
         error("Excessive residual in the Lanczos generalized eigenproblem")
     check_power_variance(S, H, Q, c, normalization, energy, second)
-    return (; c, second, rank = length(keep), condition = last(λ)/λ[first(keep)], residual)
+    return (; c, second, rank, condition = last(λ)/λ[first(keep)], residual,
+            coefficient_energy = numerator/overlap)
 end

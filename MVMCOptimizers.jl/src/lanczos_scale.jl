@@ -4,17 +4,39 @@
 struct KrylovAmplitude
     phase::ComplexF64
     logabs::Float64
+    # Log radius of the absolute error disk. When the center is zero,
+    # a finite radius indicates unresolved cancellation.
+    logerror::Float64
 end
+KrylovAmplitude(phase, logabs) = KrylovAmplitude(phase, logabs, -Inf)
+const POWER_LOG_ROUND = log(32eps(Float64))
+power_uncertain(bound) = KrylovAmplitude(0.0im, -Inf, bound)
+power_exact_zero(x) = x.logabs == x.logerror == -Inf
 
 const POWER_ZERO = KrylovAmplitude(0.0im, -Inf)
 const POWER_ONE = KrylovAmplitude(1.0+0.0im, 0.0)
 const POWER_LOG_FLOOR = log(0x1p-40)
 
+# The phase can be determined by a few low bits after cancellation.
+# Match the upstream Linux libm for scaled arithmetic on glibc platforms.
+@static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
+    power_log(x) = ccall((:log, "libm.so.6"), Cdouble, (Cdouble,), x)
+    power_log1p(x) = ccall((:log1p, "libm.so.6"), Cdouble, (Cdouble,), x)
+    power_exp(x) = ccall((:exp, "libm.so.6"), Cdouble, (Cdouble,), x)
+    power_hypot(x, y) = ccall((:hypot, "libm.so.6"), Cdouble, (Cdouble, Cdouble), x, y)
+else
+    power_log(x) = log(x)
+    power_log1p(x) = log1p(x)
+    power_exp(x) = exp(x)
+    power_hypot(x, y) = hypot(x, y)
+end
+power_abs(z) = power_hypot(real(z), imag(z))
+
 # Normalize again after phase arithmetic, leaving the tracked magnitude
 # unchanged. In particular a long pivot product must keep unit modulus.
 function power_unit(z)
     scaled = z / max(abs(real(z)), abs(imag(z)))
-    return scaled / abs(scaled)
+    return scaled / power_abs(scaled)
 end
 
 function power_polar(z::ComplexF64)
@@ -22,15 +44,25 @@ function power_polar(z::ComplexF64)
     scale = max(abs(real(z)), abs(imag(z)))
     iszero(scale) && return POWER_ZERO
     scaled = z / scale
-    magnitude = abs(scaled)
-    return KrylovAmplitude(power_unit(scaled / magnitude), log(scale) + log(magnitude))
+    magnitude = power_abs(scaled)
+    return KrylovAmplitude(power_unit(scaled / magnitude), power_log(scale) + power_log(magnitude))
+end
+
+function power_bounded(phase, magnitude, bound)
+    magnitude <= bound && return power_uncertain(power_logadd(bound, magnitude))
+    return KrylovAmplitude(power_unit(phase), magnitude, bound)
 end
 
 function power_product(x, y)
-    (x.logabs == -Inf || y.logabs == -Inf) && return POWER_ZERO
+    (power_exact_zero(x) || power_exact_zero(y)) && return POWER_ZERO
+    # |δ(xy)| <= |y|δx + |x|δy + δx δy, plus phase normalization.
+    bound = power_logadd(x.logerror + y.logabs, y.logerror + x.logabs)
+    bound = power_logadd(bound, x.logerror + y.logerror)
+    (x.logabs == -Inf || y.logabs == -Inf) && return power_uncertain(bound)
     magnitude = x.logabs + y.logabs
     isfinite(magnitude) || error("Nonfinite Lanczos product")
-    return KrylovAmplitude(power_unit(x.phase * y.phase), magnitude)
+    bound = power_logadd(bound, magnitude + POWER_LOG_ROUND)
+    return power_bounded(x.phase * y.phase, magnitude, bound)
 end
 
 # U/P skew factorization. The grand-canonical matrix stores -S, so it
@@ -55,14 +87,14 @@ function power_projection(projected, projection)
     if !iszero(projection)
         projected = power_product(KrylovAmplitude(1.0+0.0im, projection), projected)
     end
-    return KrylovAmplitude(conj(projected.phase), projected.logabs)
+    return KrylovAmplitude(conj(projected.phase), projected.logabs, projected.logerror)
 end
 
 function power_logadd(a, b)
     a == -Inf && return b
     b == -Inf && return a
     lo, hi = minmax(a, b)
-    return hi + log1p(exp(lo - hi))
+    return hi + power_log1p(power_exp(lo - hi))
 end
 
 # Neumaier summation in a common scale. Compensate the two components
@@ -74,26 +106,49 @@ end
 end
 
 function power_sum(values)
-    isempty(values) && return POWER_ZERO
-    scale = maximum(v -> v.logabs, values)
-    scale == -Inf && return POWER_ZERO
-    a = b = ca = cb = 0.0
+    scale = bound = -Inf
+    for v in values
+        if v.logabs == -Inf
+            bound = power_logadd(bound, v.logerror)
+        else
+            scale = max(scale, v.logabs)
+        end
+    end
+    scale == -Inf && return bound == -Inf ? POWER_ZERO : power_uncertain(bound)
+    a = b = ca = cb = total = ct = 0.0
     for v in values
         v.logabs == -Inf && continue
-        term = exp(v.logabs - scale)*v.phase
+        weight = power_exp(v.logabs - scale)
+        term = weight*v.phase
         a, ca = power_add(a, ca, real(term))
         b, cb = power_add(b, cb, imag(term))
+        total, ct = power_add(total, ct, weight)
+        bound = power_logadd(bound, v.logerror)
     end
+    bound = power_logadd(bound, scale + power_log(32eps(Float64)*(total+ct)))
     z = complex(a+ca, b+cb)
-    iszero(z) && return POWER_ZERO
-    magnitude = abs(z)
-    return KrylovAmplitude(power_unit(z / magnitude), scale + log(magnitude))
+    iszero(z) && return power_uncertain(bound)
+    magnitude = power_abs(z)
+    return power_bounded(z / magnitude, scale + power_log(magnitude), bound)
+end
+
+# A finite log ratio may exceed binary64 until a sample is recorded.
+# Test the propagated error of HΦ/Φ before committing any proposal.
+function power_energy_available(h, wave)
+    wave.logabs == -Inf && return false
+    relative = power_exp(wave.logerror - wave.logabs)
+    relative < 1 || return false
+    h.logabs == -Inf && return power_exact_zero(h)
+    ratio = h.logabs - wave.logabs
+    lower = wave.logabs + power_log1p(-relative)
+    bound = power_logadd(h.logerror, ratio + wave.logerror) - lower
+    return power_logadd(bound, ratio + power_log(64eps(Float64))) < ratio
 end
 
 function power_ratio(x, y)
     y.logabs == -Inf && return complex(NaN, NaN)
     x.logabs == -Inf && return zero(ComplexF64)
-    return power_unit(x.phase * conj(y.phase)) * exp(x.logabs - y.logabs)
+    return power_unit(x.phase * conj(y.phase)) * power_exp(x.logabs - y.logabs)
 end
 
 # The bounded Krylov engine first merges terms reaching the same Fock
@@ -144,10 +199,10 @@ function power_pilot_sample!(peak, total, value, mask)
         x = 2*value(mask, i-1).logabs
         x == -Inf && continue
         if x > peak[i]
-            total[i] = 1.0 + total[i]*exp(peak[i] - x)
+            total[i] = 1.0 + total[i]*power_exp(peak[i] - x)
             peak[i] = x
         else
-            total[i] += exp(x - peak[i])
+            total[i] += power_exp(x - peak[i])
         end
     end
 end
@@ -155,19 +210,19 @@ end
 function power_basis_scales!(scales, peak, total, count, ctx)
     highest = ctx.is_mpi ? MPI.Allreduce(peak, max, ctx.comm0) : peak
     for i in eachindex(total)
-        peak[i] == -Inf || (total[i] *= exp(peak[i] - highest[i]))
+        peak[i] == -Inf || (total[i] *= power_exp(peak[i] - highest[i]))
     end
     allreduce_sum!(ctx, total)
     for i in eachindex(scales)
         scales[i] = highest[i] == -Inf ? 0.0 :
-                    -0.5*(highest[i] + log(total[i]) - log(count))
+                    -0.5*(highest[i] + power_log(total[i]) - power_log(count))
     end
     all(isfinite, scales) || error("Nonfinite Lanczos basis scale")
 end
 
 function power_guide(value, mask, scales, independent)
     last = independent ? 2 : length(scales)
-    w = independent ? POWER_LOG_FLOOR : log(0x1p-40 * last)
+    w = independent ? POWER_LOG_FLOOR : power_log(0x1p-40 * last)
     for i in 1:last
         w = power_logadd(w, 2*(value(mask,i-1).logabs + scales[i]))
     end
@@ -177,8 +232,8 @@ end
 # Divide each product by the guide before exporting to ordinary doubles.
 function power_moment(a, b, shift, guide)
     x = a.logabs + b.logabs + shift - guide
-    x < log(nextfloat(0.0)) && return zero(ComplexF64)
-    y = exp(x) * conj(a.phase) * b.phase
+    x < power_log(nextfloat(0.0)) && return zero(ComplexF64)
+    y = power_exp(x) * conj(a.phase) * b.phase
     isfinite(y) || error("Nonfinite guide-normalized Lanczos moment")
     return y
 end
@@ -221,20 +276,20 @@ end
 function power_coefficients(c, scales)
     magnitude = 0.0
     for z in c
-        magnitude = hypot(hypot(magnitude, real(z)), imag(z))
+        magnitude = power_hypot(power_hypot(magnitude, real(z)), imag(z))
     end
     isfinite(magnitude) && magnitude > 0 || error("No finite Lanczos coefficient")
     unit = c ./ magnitude
     pivot = argmax(abs.(unit))
-    maximum_abs = abs(unit[pivot])
+    maximum_abs = power_abs(unit[pivot])
     unit .*= conj(unit[pivot] / maximum_abs)
     unit[pivot] = maximum_abs
-    logs = log.(abs.(unit)) .+ view(scales, eachindex(c))
+    logs = power_log.(power_abs.(unit)) .+ view(scales, eachindex(c))
     shift = maximum(logs)
     isfinite(shift) || error("No finite Lanczos coefficient")
     coeff = similar(c)
     for i in eachindex(c)
-        relative = exp(logs[i] - shift)
+        relative = power_exp(logs[i] - shift)
         iszero(relative) && !iszero(c[i]) && error("Underflow in normalized Lanczos coefficient")
         coeff[i] = sign(unit[i]) * relative
     end

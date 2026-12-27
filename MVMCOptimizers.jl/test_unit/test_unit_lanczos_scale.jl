@@ -6,7 +6,14 @@ using Test, MVMCOptimizers
     zero_amp = polar(0)
     @test zero_amp.logabs == -Inf
     @test M.power_sum([zero_amp, zero_amp]) == zero_amp
-    @test M.power_sum(polar.([1e300, -1e300])) == zero_amp
+    cancelled = M.power_sum(polar.([1e300, -1e300]))
+    @test cancelled.logabs == -Inf
+    @test isfinite(cancelled.logerror)
+    @test !M.power_exact_zero(cancelled)
+    @test M.power_exact_zero(M.power_product(cancelled, zero_amp))
+    @test M.power_product(cancelled, cancelled).logerror == 2*cancelled.logerror
+    @test M.power_sum([cancelled, polar(1e260)]).logabs == -Inf
+    @test isfinite(M.power_sum([cancelled, polar(1e296)]).logabs)
     @test_throws "Nonfinite" polar(Inf)
 
     for x in (nextfloat(0.0), 1e-300, 1.0, 1e300, floatmax(Float64))
@@ -17,9 +24,19 @@ using Test, MVMCOptimizers
         @test M.power_moment(a, a, -2a.logabs, 0.0) ≈ 1 atol=2e-15
     end
 
-    # Cancellation in a common scale should preserve a smaller component.
+    # Retain a smaller component only when it exceeds the roundoff bound.
+    @test M.power_sum(polar.([1e250, 1e240, -1e250])).logabs ≈ log(1e240)
     s = M.power_sum(polar.([1e250, 1e200, -1e250]))
-    @test M.power_ratio(s, polar(1e200)) ≈ 1 atol=1e-12
+    @test s.logabs == -Inf
+    @test s.logerror > log(1e200)
+    @test !M.power_energy_available(s, polar(1))
+    @test !M.power_energy_available(polar(1), s)
+    @test M.power_energy_available(zero_amp, polar(1))
+    @test M.power_energy_available(polar(1e300), polar(1e-300))
+    # Both inputs can be finite while their ratio remains unresolved.
+    weak = M.KrylovAmplitude(1.0+0im, 0.0, log(0.55))
+    @test !M.power_energy_available(weak, weak)
+    @test M.power_energy_available(weak, polar(1))
     @test M.power_logadd(-Inf, -Inf) == -Inf
     @test M.power_logadd(1000.0, 1000.0) ≈ 1000 + log(2)
 

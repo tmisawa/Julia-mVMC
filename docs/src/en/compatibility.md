@@ -57,7 +57,17 @@ each projected Pfaffian and inverse after accepted hops and pair moves.
 It recomputes singular components directly. With `reweight 1`, a fresh
 factorization in the sampled particle order provides the measurement weight.
 For up to eight sites, runs without reweighting or simultaneous spin and
-momentum projection reuse amplitudes by occupation instead.
+momentum projection reuse amplitudes by occupation. Checking updates or
+splitting multiple projection components across MPI ranks disables this cache.
+
+Set `MVMC_GC_DEBUG_REBUILD_INTERVAL=N` (1 to 1,000,000,000) to compare
+the updated Pfaffians and inverses with a fresh factorization every N
+accepted moves, excluding spin bridges. The run stops if an entry differs
+by more than `1e-8 * max(1, abs(rebuilt))`. The `GC component stats` line
+on standard output sums counters over the job. Counts can differ from C
+with cached occupations, repeated measurements or different MPI reduction
+orders near a zero of the projected amplitude.
+
 For more than eight sites, Green functions reuse the inverse for the
 current occupation. One-body moves and pair creation or annihilation use
 the sampler's ratios. Simultaneous hops factor a small skew matrix built
@@ -85,8 +95,24 @@ The solver checks the moment matrices and eigenpair for both the full
 estimate and each jackknife replicate. A small sample can satisfy the
 block requirements and still fail if forward and reverse Hamiltonian
 estimates disagree too strongly.
-For GMP/MPFR refinement, call `run_mvmc_150` explicitly with
-`MVMC_150_BIN` pointing to the external 1.5.0 executable.
+
+The grand-canonical final chain checks roundoff bounds on both the wave
+function and the local energy. It retries an unresolved starting point up
+to 1,024 draws. During sampling, a zero or unresolved proposal amplitude,
+or an unresolved local energy, triggers exact rational and MPFR evaluation
+in Julia with the same proposal and uniform draw. Equal-exponent rejection
+and exact nodes can be resolved without MPFR. The precision limit is 4,096
+bits. A failed decision stops the calculation.
+
+`GC Lanczos bootstrap` reports the starting attempts and retry reasons
+across chains. Each chain using refinement prints `GC Lanczos refinement`
+with its calls, accepted moves, exact nodes and highest precision in bits.
+`GC Lanczos energy check` compares the coefficient estimate with the final
+sampled energy. Different math libraries or eigensolvers can change the last
+bits and the refinement decisions near cancellation. The integration tests
+can compare with an external C build configured with
+`-DMVMC_GC_REFINEMENT=ON` through `MVMC_150_REFINED_BIN`.
+
 For Standard mode, `tool/vmc.jl -s` checks `MVMC_150_DRY_BIN` and then
 `vmcdry.out` on PATH. If neither is available, Julia can generate inputs
 for Hubbard, spin and Kondo models on supported lattices.

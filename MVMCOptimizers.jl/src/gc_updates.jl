@@ -40,7 +40,8 @@ function gc_sampler(cache)
     # Small systems with a single projection family can reuse the full
     # configuration space. Preserve label-order arithmetic for joint spin
     # and momentum cancellations, and for sampler-vs-rebuild reweighting.
-    if 2p.nsite <= GC_CACHE_BITS && p.reweight == 0 &&
+    if iszero(cache.stats.interval) && isempty(cache.stats.partials) &&
+       2p.nsite <= GC_CACHE_BITS && p.reweight == 0 &&
        (p.nsp_gauss_leg == 1 || abs(p.nmp_trans) == 1)
         return nothing
     end
@@ -90,6 +91,7 @@ end
 # A small pivot rules out a reliable inverse but does not zero the
 # Pfaffian. A singular component may become regular on the next move.
 function gc_component!(cache, labels, n, q, u=nothing)
+    u === nothing && (cache.stats.direct_value += 1)
     n == 0 && return one(ComplexF64), true
     A = gc_component_matrix!(cache, labels, n, q)
     if u !== nothing
@@ -121,15 +123,12 @@ function gc_component!(cache, labels, n, q, u=nothing)
 end
 
 function gc_rebuild_component!(u, cache, labels, n, q)
+    cache.stats.rebuild += 1
     u.pf[q], u.regular[q] = gc_component!(cache, labels, n, q, u)
 end
 
 function gc_sum(cache, values)
-    ip = zero(ComplexF64)
-    weights = gc_weights(cache)
-    for q in eachindex(weights)
-        ip += weights[q]*values[q]
-    end
+    ip = gc_component_sum(gc_weights(cache), values, cache.stats.partials)
     isfinite(ip) || error("Nonfinite grand canonical amplitude")
     return ip
 end
@@ -312,16 +311,29 @@ function gc_commit!(u, cache, n, next_n, move, a, b)
     # After more than one lattice worth of accepted proposals, start a
     # fresh factorization. Bridge moves always need a full rebuild.
     periodic = u.accepted > cache.data.modpara.nsite
-    if periodic || move === :bridge
-        periodic && (u.accepted = 0)
+    debug = gc_debug_due!(cache.stats, move)
+    periodic && (u.accepted = 0)
+    move === :bridge && return gc_rebuild!(u, cache, u.trial, next_n)
+    if periodic && !debug
+        # Even when skipping a low-rank update before the periodic rebuild,
+        # count component transitions for the accepted move.
+        if next_n > 0
+            for q in eachindex(u.pf)
+                node = iszero(u.candidate[q])
+                cache.stats.to_pfonly += u.regular[q] && node
+                cache.stats.recover += !u.regular[q] && !node
+            end
+        end
         return gc_rebuild!(u, cache, u.trial, next_n)
     end
     for q in eachindex(u.pf)
         if next_n == 0
             u.pf[q], u.regular[q] = 1, true
         elseif iszero(u.candidate[q])
+            u.regular[q] && (cache.stats.to_pfonly += 1)
             u.pf[q], u.regular[q] = 0, false
         elseif !u.regular[q]
+            cache.stats.recover += 1
             gc_rebuild_component!(u, cache, u.trial, next_n, q)
         else
             B = view(u.inverse, :, :, q)
@@ -336,18 +348,20 @@ function gc_commit!(u, cache, n, next_n, move, a, b)
                 end
             end
             if !gc_probe!(u, cache, u.trial, next_n, q)
+                cache.stats.probe_rebuild += 1
                 gc_rebuild_component!(u, cache, u.trial, next_n, q)
             end
         end
     end
+    debug && return gc_debug_rebuild!(u, cache, u.trial, next_n)
     return u.ip = gc_sum(cache, u.pf)
 end
 
 function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ratio, draw)
     n, next_n = count_ones(mask), count_ones(proposed)
-    gc_projected_zero(cache, proposed, next_n) && return mask, logold
+    gc_projected_zero(cache, proposed, next_n) && return gc_reject_zero!(cache, mask, logold)
     ip = gc_candidate!(u, cache, n, next_n, move, a, b)
-    iszero(ip) && return mask, logold
+    iszero(ip) && return gc_reject_zero!(cache, mask, logold)
     cfg = gc_config!(cache, proposed)
     make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, cache.data)
     delta = log_proj_ratio(cfg.ele_proj_cnt, u.counts, cache.data)
