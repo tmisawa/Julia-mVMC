@@ -184,6 +184,14 @@ U = 4
 | `lstrans.def` (`LsTrans`) と `lsinterall.def` (`LsInterAll`) | 独立 Lanczos 演算子 | 安定化第1ステップで supported |
 | `Lattice` + `Twist` | twist 演算子と境界位相 | CPU で supported |
 
+VMC の実行には、遍歴電子のみの系でも `ModPara` と `LocSpin` が必要です。
+`locspn.def` の 2 行目にはラベルと局在スピン数を書きます。
+5 行のヘッダーに続けて、サイト 0 から `Nsite - 1` までを順不同で 1 回ずつ
+指定してください。2 列目は局在スピンなら 1、遍歴電子のサイトなら 0 です。
+合計をヘッダーの局在スピン数に合わせ、表中に空行やコメントだけの行を
+入れないでください。全電子が局在する場合は `NExUpdatePath=2` を指定します。
+経路 0 は全サイトのフラグが 0 のときに使えます。
+
 `NBodyG`、`NBodyInterAll`、`AnomalousTerm`、`AnomalousG` では、
 5 行のヘッダーに続く空行と、空白を除いた先頭が `#` の行を件数に含めません。
 データ行の末尾にはコメントを書けません。件数が 0 でも `AnomalousTerm` と

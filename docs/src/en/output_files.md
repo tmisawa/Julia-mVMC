@@ -127,6 +127,11 @@ FSZ Pfaffian and inverse updates is omitted.
 | `sampler_drift_rNNNN.dat` | per-rank projection-component drift summary |
 | `zvo_SRinfo.dat` | direct-SR or SR-CG diagnostics (see the optimization page) |
 
+For BackFlow, a strict Power-Lanczos support failure stops every rank
+before the next bin. With drift logging enabled, each rank keeps the
+stopped bin's `Q`, `Z`, `R` and `B` records. The final `F refreshTotal`
+line appears only after the last bin succeeds.
+
 ## Post-processing with greenr2k
 
 `greenr2k` writes `zvo_corr.dat` and the FermiSurfer `*.frmsf` files under the

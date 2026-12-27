@@ -122,7 +122,9 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # 1. Parse expert-mode .def files (relative paths resolved from namelist_path).
     ctimer_start!(c_timer, 11)   # [11] ReadDefFile
-    data = MVMCExpertModeParsers.parse_expert_mode_files(namelist_str; opt_trans)
+    data = MVMCExpertModeParsers.parse_expert_mode_files(
+        namelist_str; opt_trans, require_run_files=true,
+    )
     data.modpara.binary_output = binary_output
     if output_dir === nothing
         output_dir = isempty(data.modpara.output_dir) ? tempname() : data.modpara.output_dir

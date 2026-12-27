@@ -1,126 +1,54 @@
 """
-Local Spin Parser
+    parse_locspin_def(file_path; nsite=nothing) -> ParseResult{Vector{LocSpinTerm}}
 
-Parses locspn.def files for local spin information.
+Read the local spin flags for all sites. Without ModPara, infer the number
+of sites from the number of records after the five-line header.
 """
-
-"""
-    parse_locspin_def(file_path::String) -> ParseResult{Vector{LocSpinTerm}}
-
-Parse a locspn.def file and return the local spin terms.
-
-# Arguments
-- `file_path`: Path to the locspn.def file
-
-# Returns
-- `ParseResult{Vector{LocSpinTerm}}`: Parsed local spin terms
-
-# Example
-```julia
-result = parse_locspin_def("locspn.def")
-if result.success
-    locspin_terms = result.data
-end
-```
-"""
-function parse_locspin_def(file_path::String)::ParseResult{Vector{LocSpinTerm}}
-    try
-        content = read_def_file(file_path)
-        return parse_locspin_content(content)
+function parse_locspin_def(file_path::String; nsite=nothing)
+    content = try
+        read_def_file(file_path)
     catch e
         return ParseResult{Vector{LocSpinTerm}}(false, nothing, "Error reading file: $e", 0)
     end
+    return parse_locspin_content(content; nsite)
 end
 
-"""
-    parse_locspin_content(content::String) -> ParseResult{Vector{LocSpinTerm}}
+function parse_locspin_content(content::String; nsite=nothing)
+    Result = ParseResult{Vector{LocSpinTerm}}
+    invalid(line, message) = Result(false, nothing, "LocSpin line $line: $message", line)
+    lines = readlines(IOBuffer(content); keep=true)
+    length(lines) >= 5 || return invalid(1, "Incomplete five-line header")
 
-Parse locspn.def content and return the local spin terms.
-
-# Arguments
-- `content`: Content of the locspn.def file
-
-# Returns
-- `ParseResult{Vector{LocSpinTerm}}`: Parsed local spin terms
-"""
-function parse_locspin_content(content::String)::ParseResult{Vector{LocSpinTerm}}
-    locspin_terms = LocSpinTerm[]
-    errors = String[]
-
-    lines = split(content, '\n')
-    line_number = 0
-
-    # Skip header lines (equivalent to C's IgnoreLinesInDef, typically 5 lines)
-    # C implementation: for (i = 0; i < IgnoreLinesInDef; i++) fgets(...)
-    IGNORE_LINES_IN_DEF = 5
-    start_line = IGNORE_LINES_IN_DEF + 1
-
-    for line_idx = start_line:length(lines)
-        line = lines[line_idx]
-        line_number = line_idx
-        clean_line_str = clean_line(line)
-
-        # Skip empty lines and comments
-        if isempty(clean_line_str) || startswith(clean_line_str, "#")
-            continue
-        end
-
-        try
-            # Parse line: site spin_value
-            parts = split(clean_line_str)
-            if length(parts) < 2
-                push!(
-                    errors,
-                    "Line $line_number: Invalid format, expected 'site spin_value'",
-                )
-                continue
-            end
-
-            # Parse site and spin value
-            site = try
-                parse(Int, parts[1])
-            catch
-                push!(errors, "Line $line_number: Invalid site number '$(parts[1])'")
-                continue
-            end
-
-            spin_value = try
-                parse(Int, parts[2])
-            catch
-                push!(errors, "Line $line_number: Invalid spin value '$(parts[2])'")
-                continue
-            end
-
-            # Validate site number (0-based indexing)
-            if site < 0
-                push!(
-                    errors,
-                    "Line $line_number: Site number must be non-negative, got $site",
-                )
-                continue
-            end
-
-            # Validate spin value
-            if spin_value < 0
-                push!(
-                    errors,
-                    "Line $line_number: Spin value must be non-negative, got $spin_value",
-                )
-                continue
-            end
-
-            push!(locspin_terms, LocSpinTerm(site, spin_value))
-
-        catch e
-            push!(errors, "Line $line_number: Error parsing line '$clean_line_str': $e")
-        end
+    # ReadBuffInt accepts any label on line two. Its second token is
+    # a complete decimal integer, even when further columns follow.
+    header = split(lines[2])
+    length(header) >= 2 && occursin(r"^[+-]?[0-9]+$", header[2]) ||
+        return invalid(2, "Invalid NLocalSpin header")
+    declared = tryparse(Cint, header[2]; base=10)
+    sites = isnothing(nsite) ? length(lines) - 5 : nsite
+    sites > 0 && declared !== nothing && 0 <= declared <= sites ||
+        return invalid(2, "Invalid LocSpin dimensions")
+    # Bound allocations by the input size even if Nsite is very large.
+    length(lines) - 5 >= sites || return invalid(length(lines)+1, "Missing LocSpin site index")
+    seen = falses(sites)
+    terms = LocSpinTerm[]
+    count = 0
+    for i in 6:length(lines)
+        # GetLocSpinInfo reads each physical line with fgets(..., 256)
+        # and two %d conversions. A trailing annotation is allowed.
+        ncodeunits(lines[i]) <= 255 || return invalid(i, "LocSpin record too long")
+        row = match(r"^\s*([+-]?[0-9]++)\s*([+-]?[0-9]+)", lines[i])
+        row === nothing && return invalid(i, "Malformed LocSpin definition")
+        site = tryparse(Cint, row[1]; base=10)
+        flag = tryparse(Cint, row[2]; base=10)
+        site !== nothing && 0 <= site < sites || return invalid(i, "Site index is incorrect")
+        flag in (0, 1) || return invalid(i, "LocSpin flag must be 0 or 1")
+        seen[site+1] && return invalid(i, "Duplicate LocSpin site index $site")
+        seen[site+1] = true
+        count += flag
+        push!(terms, LocSpinTerm(site, flag))
     end
-
-    success = isempty(errors)
-    return ParseResult{Vector{LocSpinTerm}}(
-        success,
-        locspin_terms,
-        isempty(errors) ? "" : join(errors, "; "),
-        0,
-    )
+    count == declared || return invalid(2,
+        "NLocalSpin header ($declared) does not match LocSpin flag count ($count)")
+    return Result(true, terms, "", 0)
 end

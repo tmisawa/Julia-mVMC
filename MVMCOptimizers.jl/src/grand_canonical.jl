@@ -605,23 +605,7 @@ function local_visits(visits::Dict{K,Float64}, ctx) where {K}
     return @view pairs[lo+1:hi]
 end
 
-# All chains must agree to continue before the next broadcast or reduction.
-# Retain the local exception, including I/O errors on a nonleader rank.
-function gc_stage(f, ctx)
-    ctx.size0 == 1 && return f()
-    failure = nothing
-    result = try
-        f()
-    catch err
-        failure = err
-        nothing
-    end
-    if allreduce_max_scalar(ctx, Int(failure !== nothing)) != 0
-        failure === nothing && error("Grand canonical calculation failed on another rank")
-        throw(failure)
-    end
-    return result
-end
+gc_stage(f, ctx) = collective_stage(f, ctx, "Grand canonical calculation")
 
 function gc_sample_chain!(visits, cache::GrandCanonicalCache{K}, rng, ctx, labels, stored) where {K}
     return gc_stage(ctx) do

@@ -224,6 +224,16 @@ function canonical_sample!(
     return visits, (mask, chain)
 end
 
+# Each split chain has a single sampler. Other ranks must learn about
+# initialization failures before waiting for the sequence or histogram.
+function canonical_sample_chain!(cache::GrandCanonicalCache{K}, rng, ctx, step, burn,
+                                 sequence=nothing, samples=nothing, drift=nothing) where {K}
+    return collective_stage(ctx, "Canonical sampling") do
+        ctx.rank1 == 0 || return Dict{K,Float64}(), burn
+        canonical_sample!(cache, rng, step, burn, sequence, samples, drift)
+    end
+end
+
 function canonical_phys!(
     cache::GrandCanonicalCache{K},
     state,
@@ -241,10 +251,7 @@ function canonical_phys!(
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
         sequence=d.modpara.lanczos_mode>0 ? K[] : nothing
-        visits = Dict{K,Float64}()
-        if ctx.rank1 == 0
-            visits, burn = canonical_sample!(cache, rng, bin, burn, sequence, nothing, drift)
-        end
+        visits, burn = canonical_sample_chain!(cache, rng, ctx, bin, burn, sequence, nothing, drift)
         if sequence === nothing
             visits = local_visits(visits, ctx)
         else
@@ -254,9 +261,11 @@ function canonical_phys!(
             lo, hi = split_loop(length(sequence), ctx.rank1, ctx.size1)
             guide = d.modpara.lanczos_guide_eps > 0 ? lanczos_sampling(d, ctx) : nothing
             empty!(visits)
-            checked, rejected = canonical_lanczos!(
-                cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift,
-            )
+            checked, rejected = collective_stage(ctx, "Canonical Lanczos measurement") do
+                canonical_lanczos!(
+                    cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift,
+                )
+            end
             if cache.backflow !== nothing && cache.anti
                 counts = allreduce_sum!(ctx, [checked, rejected])
                 try
@@ -267,18 +276,35 @@ function canonical_phys!(
                 end
             end
             dump_lanczos_oracle!(d, state, ctx, guide, sequence)
-            guide === nothing || finish_lanczos_sampling!(guide, d, ctx, bin, dir)
+            if guide !== nothing
+                collective_stage(ctx, "Lanczos guide output") do
+                    finish_lanczos_sampling!(guide, d, ctx, bin, dir)
+                end
+            end
         end
-        number=zeros(2)
-        for (mask, count) in visits
-            gc_measure!(cache, mask, Float64(count), state, number, nothing)
+        collective_stage(ctx, "Canonical measurement") do
+            number=zeros(2)
+            for (mask, count) in visits
+                gc_measure!(cache, mask, Float64(count), state, number, nothing)
+            end
         end
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
         reduce_counter!(ctx, state)
-        is_output_rank(ctx) && output_data_phys!(d, state, bin; output_dir = dir)
-        drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, summary_dir)
-        callback===nothing || callback(bin, d, state.energy.etot, 0)
+        # Only the output rank runs the support check. Keep the stopped
+        # bin's local Q/Z/R/B rows on every rank, without a completion row.
+        try
+            collective_stage(ctx, "Canonical output") do
+                is_output_rank(ctx) && output_data_phys!(d, state, bin; output_dir = dir)
+            end
+        catch
+            drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, summary_dir; failed=true)
+            rethrow()
+        end
+        collective_stage(ctx, "Canonical bin finalization") do
+            drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, summary_dir)
+            callback === nothing || callback(bin, d, state.energy.etot, 0)
+        end
     end
     return 0
 end
@@ -291,14 +317,21 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
     if cg
         samples = Pair{K,Float64}[]
         sizehint!(samples, p.nvmc_sample)
-        _, burn = canonical_sample!(cache, rng, step, burn, nothing, samples)
+        _, burn = canonical_sample_chain!(cache, rng, ctx, step, burn, nothing, samples)
     else
-        visits = Dict{K,Float64}()
-        if ctx.rank1 == 0
-            visits, burn = canonical_sample!(cache, rng, step, burn)
-        end
+        visits, burn = canonical_sample_chain!(cache, rng, ctx, step, burn)
         samples = local_visits(visits, ctx)
     end
+    collective_stage(ctx, "Canonical SR measurement") do
+        canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
+    end
+    return burn
+end
+
+function canonical_sr_samples!(cache, state, samples, legacy_bf_sr)
+    d = cache.data
+    p = d.modpara
+    cg = p.nsrcg != 0
     clear_phys_quantity!(state)
     sr = state.sr_opt
     work = similar(cache.matrix)
@@ -340,7 +373,7 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
                                all_complex, cg, false)
     end
     cg && _finish_sr_samples!(sr, sr.sr_opt_size, 0, length(samples), all_complex, p)
-    return burn
+    return nothing
 end
 
 function power_transition(cache, tables, mask, order, ops)

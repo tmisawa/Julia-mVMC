@@ -271,6 +271,24 @@ function allreduce_max_scalar(ctx::ParallelContext, value::Integer; which::Symbo
     return MPI.Allreduce(value, max, _comm(ctx, which))
 end
 
+# All chains must agree to continue before the next broadcast or reduction.
+# Retain the local exception, including I/O errors on a nonleader rank.
+function collective_stage(f, ctx, description)
+    ctx.size0 == 1 && return f()
+    failure = nothing
+    result = try
+        f()
+    catch err
+        failure = err
+        nothing
+    end
+    if allreduce_max_scalar(ctx, Int(failure !== nothing)) != 0
+        failure === nothing && error("$description failed on another rank")
+        throw(failure)
+    end
+    return result
+end
+
 "C weightAverageReduce 相当の reduce-to-root（Green 用、F9）。root のみ合計値を持つ。"
 function reduce_sum_to_root!(ctx::ParallelContext, buf::AbstractArray;
                              root::Int = 0, which::Symbol = :comm0)

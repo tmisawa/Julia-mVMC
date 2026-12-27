@@ -248,3 +248,48 @@ end
         end
     end
 end
+
+@testset "LocSpin header and complete site table" begin
+    M = MVMCExpertModeParsers
+    header = "===\nMoments +02 extra\n===\n===\n===\n"
+    table = "3 0\n1 1 # local\n0 1\n2 0"
+    parse_rows(rows; nsite=4) = M.parse_locspin_content(header * rows; nsite)
+    for suffix in ("", "\n", "\r\n")
+        result = parse_rows(table * suffix)
+        @test result.success
+        @test [r.site for r in result.data] == [3, 1, 0, 2]
+        @test sum(r.spin_value for r in result.data) == 2
+    end
+    @test M.parse_locspin_content(header * table).success
+    @test !parse_rows(table; nsite=typemax(Cint)).success
+    for bad in ("1", "-1", "5", "2.0", "2x", "0x2", "2147483648", "")
+        invalid = replace(header, "+02 extra" => bad)
+        @test !M.parse_locspin_content(invalid * table; nsite=4).success
+    end
+    for bad in ("", "  ", "# note", "not-an-index", "2", "20", "0 0", "-1 0",
+                "4 0", "2 2", "2 -1", "2 1", "2 0" * " "^253)
+        @test !parse_rows(replace(table, "2 0" => bad)).success
+    end
+    for extra in ("\n\n", "\n# comment", "\n1 1\n", "\n4 0\n")
+        @test !parse_rows(table * extra).success
+    end
+
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        para = joinpath(dir, "modpara.def")
+        flags = joinpath(dir, "locspn.def")
+        write(list, "ModPara modpara.def\n")
+        write(para, "Nsite 4\nNe 1\nNExUpdatePath 2\n")
+        @test parse_expert_mode_files(list).modpara.nelec == 1
+        @test_throws "Missing required LocSpin" parse_expert_mode_files(list; require_run_files=true)
+        write(list, "LocSpin locspn.def\nModPara modpara.def\n")
+        write(flags, header * table)
+        @test parse_expert_mode_files(list; require_run_files=true).modpara.nlocspin == 2
+        write(para, "Nsite 4\nNe 1\nNExUpdatePath 1\n")
+        @test_throws "NExUpdatePath must be 2" parse_expert_mode_files(list)
+        write(para, "Nsite 4\nNe 2\nNExUpdatePath 0\n")
+        @test_throws "NExUpdatePath=0" parse_expert_mode_files(list)
+        write(para, "Nsite 4\nNe 2\nNExUpdatePath 1\n")
+        @test parse_expert_mode_files(list).modpara.nlocspin == 2
+    end
+end
