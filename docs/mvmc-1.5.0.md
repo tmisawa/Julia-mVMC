@@ -251,6 +251,8 @@ Julia 版は追加ビルドなしで利用できる。
 ## 補助プログラム
 
 - ComplexUHF は入力ディレクトリから `julia --project=/path/to/Julia-mVMC /path/to/Julia-mVMC/tool/uhf.jl namelist.def` で実行する。
+  `ModPara` の整数設定では `Ne 2.0` や `IterationMax 5e2` のような表記を受け付け、
+  小数部は C 版と同様にゼロ方向に切り捨てる。
   固有値が縮退している場合は、同じ部分空間でも LAPACK の実装によって軌道の基底や位相が変わることがある。
 - RESPACK から Wannier90 への変換は、RESPACK の出力ルートで
   `julia /path/to/Julia-mVMC/tool/respack2wan90.jl [seedname]` を実行する。

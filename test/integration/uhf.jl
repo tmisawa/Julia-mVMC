@@ -61,10 +61,29 @@ include(joinpath(@__DIR__, "..", "..", "tool", "uhf.jl"))
         @test read_model().maps[1].kind == :AP
         write(list, hubbard * ap)
 
-        for electrons in ("Ne 1", "Nelectron 1")
+        for electrons in ("Ne 1", "Nelectron 1", "Ne 1.0", "Nelectron 1.75", "Ncond 2e0")
             modpara(electrons)
             @test run_model().G == result.G
         end
+        modpara("Ncond 2.9"; steps="2e2")
+        write(path("modpara.def"), replace(read(path("modpara.def"), String),
+              "Nsite 2" => "Nsite 2.75", "2Sz 0" => "2Sz -0.9",
+              "RndSeed 123" => "RndSeed -123.9\nEPS 1e1\nEpsSlater 6.5\nPrint 0.1"))
+        model = read_model()
+        @test (model.n, model.occupied, model.steps, model.seed) == (2, 2, 200, -123)
+        @test model.noise == 1e-6
+        @test run_model().G == result.G
+        if haskey(ENV, "MVMC_UHF_BIN")
+            bin = abspath(ENV["MVMC_UHF_BIN"])
+            run(pipeline(Cmd(`$bin namelist.def`; dir=dir), stdout=devnull))
+            @test parse(Float64, split(readline(path("zvo_result.dat")))[2]) ≈ result.energy
+        end
+        for field in ("NaN", "Inf", "2147483648", "-2147483649")
+            modpara("Ncond $field")
+            @test_throws ErrorException read_model()
+        end
+        modpara("Ncond 2\n2Sz -1.5")  # A second 2Sz record cannot undo this error.
+        @test_throws ErrorException read_model()
         for electrons in ("", "Ncond -2", "Ncond 0", "Ncond 1", "Ncond 4", "Ne 2")
             modpara(electrons)
             @test_throws ErrorException read_model()

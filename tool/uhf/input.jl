@@ -7,6 +7,15 @@ const FILE_KEYS = split(lowercase("""
     OneBodyG TwoBodyG TwoBodyGEx InterAll OptTrans InOptTrans Initial
     """))
 
+# ComplexUHF reads ModPara values with %lf before assigning integer
+# settings. Definition headers and site indices still require integers.
+function modpara_integer(key, field)
+    value = trunc(finite_number(field))
+    typemin(Cint) <= value <= typemax(Cint) ||
+        error("UHF setting $key is outside the C integer range")
+    return Int(value)
+end
+
 function keywords(path; directory=nothing)
     entries = Dict{String,String}()
     for (lineno, line) in enumerate(eachline(path))
@@ -28,6 +37,9 @@ function keywords(path; directory=nothing)
             haskey(entries, key) && error("Duplicate definition for $key")
             value = joinpath(directory, value)
             isfile(value) || error("Missing UHF input file $value")
+        elseif key == "2sz" && modpara_integer(key, value) == -1
+            # The C reader stops at this record even if another 2Sz follows.
+            error("Explicit 2Sz cannot be -1")
         end
         entries[key] = value
     end
@@ -211,7 +223,7 @@ function read_model(namelist, directory)
     files = keywords(namelist; directory)
     haskey(files, "modpara") || error("Missing ModPara entry")
     params = keywords(files["modpara"])
-    integer(key, default) = haskey(params, key) ? Int(parse(Cint, params[key])) : default
+    integer(key, default) = haskey(params, key) ? modpara_integer(key, params[key]) : default
     n = integer("nsite", 0)
     n > 0 || error("Nsite must be positive")
     local_count, rows = records(files, "locspin"; expected=n)
@@ -232,7 +244,6 @@ function read_model(namelist, directory)
     0 < occupied < 2n && occupied >= local_count ||
         error("Expected Ne or Ncond giving 0 < NlocalSpin + Ncond < 2Nsite")
     sz = integer("2sz", -1)
-    haskey(params, "2sz") && sz == -1 && error("Explicit 2Sz cannot be -1")
     maps = read_orbitals(files, n, sz)
     isempty(maps) || iseven(occupied) || error("Pair orbitals require an even electron count")
     hopping, _ = one_body(files, "trans", n)

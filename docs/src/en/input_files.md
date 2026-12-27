@@ -139,6 +139,10 @@ the Hund shift in a Hubbard model, or `full` to also correct hopping.
 Enabling the correction also writes `initial.def` with a density matrix
 for ComplexUHF. Add `Initial initial.def` to a copy of the namelist for
 UHF. The VMC optimizer skips this file during automatic restart discovery.
+ComplexUHF reads numerical `ModPara` settings as floating-point values.
+For integer settings, it discards the fractional part toward zero.
+For example, `Ne 1.9` means one electron pair and `IterationMax 2e2`
+allows 200 iterations. File header counts and site indices require integers.
 
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and
