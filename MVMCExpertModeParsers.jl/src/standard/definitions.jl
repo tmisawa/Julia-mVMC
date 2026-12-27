@@ -78,10 +78,12 @@ function lattice_terms(p)
             wannier_cell!(terms, p, origin, offset)
             continue
         end
+        source = bond_origin(p.grid, origin)
+        source_offset = source == origin ? offset : p.grid.index[source] * basis
         for d in indices
             bond = p.grid.bonds[d]
-            position = origin .+ bond.shift
-            i = offset + bond.source
+            position = source .+ bond.shift
+            i = source_offset + bond.source
             j = grid_index(p.grid, position) * basis + bond.target
             if p.model == :spin
                 add_spin!(terms, i, j, c.j[d])

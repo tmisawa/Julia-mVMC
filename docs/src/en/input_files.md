@@ -100,6 +100,18 @@ Each full-box vector must be an integer combination of the two variational
 cell vectors. The upper limit on `abs(NMPTrans)` is the absolute value
 of their determinant.
 
+Planar lattices also accept `Height` and `Hsub`. For a rectangular
+variational cell, setting any of `Wsub`, `Lsub`, `Hsub` sets the other
+unspecified lengths to 1. The limit on `abs(NMPTrans)` then becomes
+`Wsub*Lsub*Hsub`. All three axes are available for sublattice vectors.
+
+Use `Height=1` for ordinary planar models, chains and ladders. With a
+larger height on square, triangular, honeycomb or kagome lattices, mVMC
+1.5.0 assigns local terms to every cell but repeats the bonds at height
+zero. Julia warns about this convention and rejects skew boxes that lack
+a height-zero representative for a bond source. For bonds along all three
+axes, choose a three-dimensional lattice.
+
 For `orthorhombic` (`cubic`), `fco` (`fcc`) and `pyrochlore`, specify
 `W`, `L` and `Height` in unit cells. Use `Wsub`, `Lsub` and `Hsub` for the
 variational cell. In a skew box, supply three vectors with W, L and H

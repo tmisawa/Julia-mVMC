@@ -841,3 +841,38 @@ include("wout2geom.jl")
         end
     end
 end
+
+@testset "Standard planar height and sublattice axes" begin
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = "model=Hubbard\nlattice=Square\nNcond=4\nt=0.5\nV=0.75\nU=3\nOutputMode=none\n"
+        for shape in ("W=2\nL=2\nHeight=2\nHsub=1", "a0W=2\na1L=2\na2H=2\na2Hsub=1")
+            out = mktempdir(dir)
+            write(input, base, shape)
+            list = @test_logs (:warn, r"bonds at height zero") generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            data = parse_expert_mode_files(list)
+            @test data.modpara.nsite == 8
+            @test length(data.coulomb_intra_terms) == 8
+            @test length(data.transfer_terms) == 16
+            @test all(t -> max(t.site1, t.site2) < 4 && t.value == 2, data.transfer_terms)
+            @test standard_rows(joinpath(out, "coulombinter.def"))[6] == [0, 1, 3.0]
+            @test standard_rows(joinpath(out, "geometry.dat"))[end] == [1, 1, 1, 0]
+        end
+        for lattice in ("Chain", "Ladder")
+            spec = "model=Hubbard\nlattice=$lattice\nL=4\nNcond=4\n" * (lattice=="Ladder" ? "W=2\n" : "")
+            write(input, spec, "Height=1\nHsub=1\nOutputMode=none")
+            out = mktempdir(dir)
+            generate_standard_inputs(input; output_dir=out)
+            compare_standard_files(input, out)
+            @test standard_rows(joinpath(out, "qptransidx.def"))[2][2] == 1
+            write(input, spec, "Height=2")
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+        for invalid in ("W=2\nL=2\nHeight=2\nHsub=3", "a0W=2\na1L=2\na2H=2\na2W=2",
+                        "W=2\nL=2\na0H=1", "L=2\nHeight=0")
+            write(input, base, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=dir)
+        end
+    end
+end
