@@ -35,6 +35,7 @@ function try_pair_spin_flip!(
     stop,
     rng,
     ctx,
+    block = nothing,
 ) where {T}
     ec = state.electron_config
     ec.counter[7] += 1
@@ -55,18 +56,28 @@ function try_pair_spin_flip!(
     spin && update_proj_cnt_fsz!(i, i, s, t, new_counts, ec.tmp_ele_proj_cnt, num, data)
     update_ele_config_fsz!(b, j, j, s, t, idx, cfg, num, spn, n)
     spin && update_proj_cnt_fsz!(j, j, s, t, new_counts, new_counts, num, data)
-    propose! =
-        T === Float64 ? calculate_new_pf_m_two2_fsz_real! : calculate_new_pf_m_two_fsz!
-    propose!(a, t, b, t, pf, idx, spn, first, stop, data, state)
+    if block === nothing
+        propose! =
+            T === Float64 ? calculate_new_pf_m_two2_fsz_real! : calculate_new_pf_m_two_fsz!
+        propose!(a, t, b, t, pf, idx, spn, first, stop, data, state)
+    else
+        block_propose!(block, pf, idx, spn)
+    end
     log_ip = T === Float64 ? calculate_log_ip_real : calculate_log_ip_fcmp
     candidate = log_ip(pf, first, stop, data; ctx, reduce = :comm1)
     log_ratio = spin ? log_proj_ratio(new_counts, ec.tmp_ele_proj_cnt, data) : 0.0
     weight = exp(2 * (log_ratio + real(candidate - old)))
     draw = rng_real2(rng)
     if isfinite(weight) && weight > draw
-        # The exchange update assumes unchanged spin labels. Rebuild instead.
-        rebuild! = T === Float64 ? calculate_m_all_fsz_real! : calculate_m_all_fsz!
-        status = rebuild!(idx, spn, first, stop, data, state)
+        status = if block === nothing
+            # The ordinary exchange update assumes unchanged spin labels.
+            rebuild! = T === Float64 ? calculate_m_all_fsz_real! : calculate_m_all_fsz!
+            rebuild!(idx, spn, first, stop, data, state)
+        else
+            block_accept!(block, pf)
+            0
+        end
+        # Empty projection slices have no block but join the same collective.
         _comm1_max_status(ctx, status) == 0 || error("PairSpinFlip factorization failed")
         spin && copyto!(ec.tmp_ele_proj_cnt, new_counts)
         ec.counter[8] += 1

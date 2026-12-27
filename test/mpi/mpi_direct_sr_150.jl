@@ -42,6 +42,36 @@ function check_initial_vote(rank)
     end
 end
 
+# Only rank zero owns a projection. All four ranks must still take the
+# same pair-spin-flip decisions and participate in the acceptance vote.
+function check_weighted_block(rank)
+    source = joinpath(@__DIR__, "..", "integration", "reference")
+    fixture = joinpath(source, "heisenberg_chain_fsz", "physcal_ref")
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(fixture, "inputs"), input)
+        cp(joinpath(source, "mvmc150", "weights.def"), joinpath(input, "weights.def"))
+        list = joinpath(input, "namelist.def")
+        open(io -> println(io, "InUpdateWeight weights.def"), list, "a")
+        para = joinpath(input, "modpara.def")
+        write(para, replace(read(para, String), r"NSplitSize\s+1" => "NSplitSize 4"))
+        opt_para = joinpath(fixture, "zqp_opt.dat")
+        output_dir = joinpath(dir, "out")
+        withenv("VMC_BLOCK_UPDATE_SIZE" => "1") do
+            result = run_phys_cal_from_namelist(list; mode=:fsz, opt_para, output_dir)
+            @test result.status == 0
+        end
+        rank == 0 || return
+        table = joinpath(output_dir, "zvo_out_001.dat")
+        oracle = joinpath(source, "mvmc150", "weighted_out.dat")
+        numbers(path) = parse.(Float64, split(read(path, String)))
+        @test numbers(table) ≈ numbers(oracle) rtol=0 atol=1e-9
+        timing = last(readlines(joinpath(output_dir, "zvo_time_001.dat")))
+        @test split(first(split(timing, ':'))) ==
+            split("00001 0.00000 0.40169 0.18717 0 356 187 0.01674 717")
+    end
+end
+
 function compare_split_sr(model, mode, samples, rank)
     mktempdir() do dir
         fixture = "$(model)_chain_$(mode)"
@@ -552,6 +582,9 @@ try
     end
     @testset "Collective initial sample validation" begin
         check_initial_vote(rank)
+    end
+    @testset "Blocked pair spin flips with empty slices" begin
+        check_weighted_block(rank)
     end
     @testset "BackFlow profile across both chains" begin
         check_backflow_rebuild(rank)

@@ -6,6 +6,7 @@ Monte Carlo sampling for electron configurations.
 
 # Update type enum
 @enum UpdateType HOPPING EXCHANGE LOCALSPINFLIP NONE PAIRSPINFLIP
+include("pfaffian_block.jl")
 include("weighted_updates.jl")
 include("initial_sample.jl")
 
@@ -2313,6 +2314,7 @@ function vmc_make_sample!(
     fill!(proj_cnt_new, 0)  # Reset workspace arrays
     fill!(pf_m_new, 0.0 + 0.0im)
 
+    block = sampler_block(ComplexF64, data, state, qp_start, qp_end, tmp_ele_idx, nothing)
     for out_step = 0:(n_out_step-1)
         for in_step = 0:(n_in_step-1)
             update_type = get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)
@@ -2369,16 +2371,20 @@ function vmc_make_sample!(
                 # Use pre-allocated workspace array (reset before use)
                 ctimer_start!(c_timer, 61)
                 fill!(pf_m_new, 0.0 + 0.0im)
-                calculate_new_pf_m2!(
-                    mi,
-                    s,
-                    pf_m_new,
-                    tmp_ele_idx,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m2!(
+                        mi,
+                        s,
+                        pf_m_new,
+                        tmp_ele_idx,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new, tmp_ele_idx, nothing)
+                end
                 ctimer_stop!(c_timer, 61)
 
                 # [62] CalculateLogIP
@@ -2411,10 +2417,14 @@ function vmc_make_sample!(
                     # Accept
                     # [63] UpdateMAll
                     ctimer_start!(c_timer, 63)
-                    update_m_all!(mi, s, tmp_ele_idx, qp_start, qp_end, data, state)
+                    if block === nothing
+                        update_m_all!(mi, s, tmp_ele_idx, qp_start, qp_end, data, state)
+                    else
+                        block_accept!(block, pf_m_new)
+                    end
                     ctimer_stop!(c_timer, 63)
                     copy!(tmp_ele_proj_cnt, proj_cnt_new)
-                    state.slater_matrix.pf_m .= pf_m_new
+                    block === nothing && (state.slater_matrix.pf_m .= pf_m_new)
                     log_ip_old = log_ip_new
                     if use_rbm
                         copy!(rbm_cnt_old, rbm_cnt_new)
@@ -2533,18 +2543,22 @@ function vmc_make_sample!(
                 # [66] CalculateNewPfMTwo2
                 ctimer_start!(c_timer, 66)
                 pf_m_new = zeros(ComplexF64, length(state.slater_matrix.pf_m))
-                calculate_new_pf_m_two2!(
-                    mi,
-                    s,
-                    mj,
-                    t,
-                    pf_m_new,
-                    tmp_ele_idx,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m_two2!(
+                        mi,
+                        s,
+                        mj,
+                        t,
+                        pf_m_new,
+                        tmp_ele_idx,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new, tmp_ele_idx, nothing)
+                end
                 ctimer_stop!(c_timer, 66)
 
                 # [67] CalculateLogIP
@@ -2578,19 +2592,23 @@ function vmc_make_sample!(
                     # Accept
                     # [68] UpdateMAllTwo
                     ctimer_start!(c_timer, 68)
-                    update_m_all_two!(
-                        mi,
-                        s,
-                        mj,
-                        t,
-                        ri_old,
-                        rj_old,
-                        tmp_ele_idx,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_two!(
+                            mi,
+                            s,
+                            mj,
+                            t,
+                            ri_old,
+                            rj_old,
+                            tmp_ele_idx,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new)
+                    end
                     ctimer_stop!(c_timer, 68)
                     tmp_ele_proj_cnt .= proj_cnt_new
                     log_ip_old = log_ip_new
@@ -2629,6 +2647,7 @@ function vmc_make_sample!(
 
             # [34] recal PfM and InvM: periodic full recompute + logIP update
             if n_accept > n_site
+                block === nothing || block_flush!(block)
                 ctimer_start!(c_timer, 34)
                 # Recalculate PfM and InvM from scratch
                 result = calculate_m_all_fcmp!(tmp_ele_idx, qp_start, qp_end, data, state)
@@ -2719,6 +2738,7 @@ function vmc_make_sample!(
     end
 
     # Copy to burn sample (for next step)
+    block === nothing || block_flush!(block)
     copy_to_burn_sample!(tmp_ele_idx, tmp_ele_cfg, tmp_ele_num, tmp_ele_proj_cnt, state)
     # Set burn_flag for next step
     if length(state.electron_config.counter) >= 11
@@ -3302,6 +3322,7 @@ function vmc_make_sample_fsz!(
     end
     fill!(state.electron_config.counter, 0)
 
+    block = sampler_block(ComplexF64, data, state, qp_start, qp_end, tmp_ele_idx, tmp_ele_spn)
     for out_step = 0:(n_out_step-1)
         for in_step = 0:(n_in_step-1)
             update_type = get_update_type(
@@ -3387,17 +3408,21 @@ function vmc_make_sample_fsz!(
                 end
 
                 # Calculate new Pfaffian
-                calculate_new_pf_m_fsz!(
-                    mi,
-                    t,
-                    pf_m_new,
-                    tmp_ele_idx,
-                    tmp_ele_spn,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m_fsz!(
+                        mi,
+                        t,
+                        pf_m_new,
+                        tmp_ele_idx,
+                        tmp_ele_spn,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new, tmp_ele_idx, tmp_ele_spn)
+                end
 
                 # Calculate new log IP
                 log_ip_new = calculate_log_ip_fcmp(
@@ -3420,16 +3445,20 @@ function vmc_make_sample_fsz!(
                 accept = w > r
                 if accept
                     # Accept
-                    update_m_all_fsz!(
-                        mi,
-                        t,
-                        tmp_ele_idx,
-                        tmp_ele_spn,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_fsz!(
+                            mi,
+                            t,
+                            tmp_ele_idx,
+                            tmp_ele_spn,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new)
+                    end
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
@@ -3513,19 +3542,23 @@ function vmc_make_sample_fsz!(
                 update_proj_cnt!(rj, ri, t, proj_cnt_new, proj_cnt_new, tmp_ele_num, data)
 
                 # Calculate new Pfaffian (two-electron update)
-                calculate_new_pf_m_two_fsz!(
-                    mi,
-                    s,
-                    mj,
-                    t,
-                    pf_m_new,
-                    tmp_ele_idx,
-                    tmp_ele_spn,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m_two_fsz!(
+                        mi,
+                        s,
+                        mj,
+                        t,
+                        pf_m_new,
+                        tmp_ele_idx,
+                        tmp_ele_spn,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new, tmp_ele_idx, tmp_ele_spn)
+                end
 
                 log_ip_new = calculate_log_ip_fcmp(
                     pf_m_new,
@@ -3546,20 +3579,24 @@ function vmc_make_sample_fsz!(
                 accept = w > r
                 if accept
                     # Accept
-                    update_m_all_two_fsz!(
-                        mi,
-                        s,
-                        mj,
-                        t,
-                        ri,
-                        rj,
-                        tmp_ele_idx,
-                        tmp_ele_spn,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_two_fsz!(
+                            mi,
+                            s,
+                            mj,
+                            t,
+                            ri,
+                            rj,
+                            tmp_ele_idx,
+                            tmp_ele_spn,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new)
+                    end
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
@@ -3594,7 +3631,7 @@ function vmc_make_sample_fsz!(
 
             elseif update_type == PAIRSPINFLIP
                 accepted, log_ip_old = try_pair_spin_flip!(
-                    data, state, pf_m_new, proj_cnt_new, log_ip_old, qp_start, qp_end, rng, ctx,
+                    data, state, pf_m_new, proj_cnt_new, log_ip_old, qp_start, qp_end, rng, ctx, block,
                 )
                 n_accept += accepted
             elseif update_type == LOCALSPINFLIP
@@ -3640,17 +3677,21 @@ function vmc_make_sample_fsz!(
                     data,
                 )
 
-                calculate_new_pf_m_fsz!(
-                    mi,
-                    t,
-                    pf_m_new,
-                    tmp_ele_idx,
-                    tmp_ele_spn,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m_fsz!(
+                        mi,
+                        t,
+                        pf_m_new,
+                        tmp_ele_idx,
+                        tmp_ele_spn,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new, tmp_ele_idx, tmp_ele_spn)
+                end
 
                 log_ip_new = calculate_log_ip_fcmp(
                     pf_m_new,
@@ -3670,16 +3711,20 @@ function vmc_make_sample_fsz!(
                 r = rng_real2(rng)
                 accept = w > r
                 if accept
-                    update_m_all_fsz!(
-                        mi,
-                        t,
-                        tmp_ele_idx,
-                        tmp_ele_spn,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_fsz!(
+                            mi,
+                            t,
+                            tmp_ele_idx,
+                            tmp_ele_spn,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new)
+                    end
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
@@ -3702,6 +3747,7 @@ function vmc_make_sample_fsz!(
 
             # Recalculate if too many accepts
             if n_accept > n_site
+                block === nothing || block_flush!(block)
                 info = calculate_m_all_fsz!(
                     tmp_ele_idx,
                     tmp_ele_spn,
@@ -3743,6 +3789,7 @@ function vmc_make_sample_fsz!(
     end
 
     # Copy to burn sample
+    block === nothing || block_flush!(block)
     copy_to_burn_sample_fsz!(
         tmp_ele_idx,
         tmp_ele_cfg,
@@ -5236,6 +5283,8 @@ function vmc_make_sample_real!(
     rbm_new = rbm_old === nothing ? nothing : similar(rbm_old)
     n_saved_samples = 0
 
+    block = sampling isa SamplerRepair ? nothing :
+        sampler_block(Float64, data, state, qp_start, qp_end, tmp_ele_idx, nothing)
     for out_step = 0:(n_out_step-1)
         for in_step = 0:(n_in_step-1)
             update_type = get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)
@@ -5289,16 +5338,20 @@ function vmc_make_sample_real!(
 
                 # [61] CalculateNewPfM2
                 ctimer_start!(c_timer, 61)
-                calculate_new_pf_m2_real!(
-                    mi,
-                    s,
-                    pf_m_new_real,
-                    tmp_ele_idx,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m2_real!(
+                        mi,
+                        s,
+                        pf_m_new_real,
+                        tmp_ele_idx,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, nothing)
+                end
                 ctimer_stop!(c_timer, 61)
 
                 # [62] CalculateLogIP
@@ -5331,15 +5384,19 @@ function vmc_make_sample_real!(
                     # Accept
                     # [63] UpdateMAll
                     ctimer_start!(c_timer, 63)
-                    update_m_all_real!(
-                        mi,
-                        s,
-                        tmp_ele_idx,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_real!(
+                            mi,
+                            s,
+                            tmp_ele_idx,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new_real)
+                    end
                     ctimer_stop!(c_timer, 63)
                     if sampling isa SamplerRepair
                         commit, log_ip_new, rebuilt = repair_accepted!(
@@ -5353,7 +5410,7 @@ function vmc_make_sample_real!(
                         end
                     end
                     copy!(tmp_ele_proj_cnt, proj_cnt_new)
-                    sampling isa SamplerRepair || (state.slater_matrix.pf_m_real .= pf_m_new_real)
+                    block !== nothing || sampling isa SamplerRepair || (state.slater_matrix.pf_m_real .= pf_m_new_real)
                     log_ip_old = log_ip_new
                     rbm_old === nothing || copyto!(rbm_old, rbm_new)
                     n_accept += 1
@@ -5444,19 +5501,23 @@ function vmc_make_sample_real!(
 
                 # [66] CalculateNewPfMTwo2: O(N²) algorithm (no inv_m update yet)
                 ctimer_start!(c_timer, 66)
-                calculate_new_pf_m_two2_real!(
-                    mi,
-                    s,
-                    mj,
-                    t,
-                    pf_m_new_real,
-                    tmp_ele_idx,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                    state.workspace,
-                )
+                if block === nothing
+                    calculate_new_pf_m_two2_real!(
+                        mi,
+                        s,
+                        mj,
+                        t,
+                        pf_m_new_real,
+                        tmp_ele_idx,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                        state.workspace,
+                    )
+                else
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, nothing)
+                end
                 ctimer_stop!(c_timer, 66)
 
                 # [67] CalculateLogIP
@@ -5490,19 +5551,23 @@ function vmc_make_sample_real!(
                     # Accept: update inv_m using O(N²) Sherman-Morrison
                     # [68] UpdateMAllTwo
                     ctimer_start!(c_timer, 68)
-                    update_m_all_two_real!(
-                        mi,
-                        s,
-                        mj,
-                        t,
-                        ri_old,
-                        rj_old,
-                        tmp_ele_idx,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_two_real!(
+                            mi,
+                            s,
+                            mj,
+                            t,
+                            ri_old,
+                            rj_old,
+                            tmp_ele_idx,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new_real)
+                    end
                     ctimer_stop!(c_timer, 68)
                     if sampling isa SamplerRepair
                         commit, log_ip_new, rebuilt = repair_accepted!(
@@ -5551,6 +5616,7 @@ function vmc_make_sample_real!(
 
             # [34] recal PfM and InvM: periodic full recompute + logIP update
             if n_accept > n_site
+                block === nothing || block_flush!(block)
                 ctimer_start!(c_timer, 34)
                 result = calculate_m_all_real!(tmp_ele_idx, qp_start, qp_end, data, state; threaded=true)
                 result = _comm1_max_status(ctx, result)
@@ -5597,6 +5663,7 @@ function vmc_make_sample_real!(
     end
 
     # Copy to burn sample (for next step)
+    block === nothing || block_flush!(block)
     copy_to_burn_sample!(tmp_ele_idx, tmp_ele_cfg, tmp_ele_num, tmp_ele_proj_cnt, state)
     # Set burn_flag for next step
     if length(state.electron_config.counter) >= 11
@@ -5771,6 +5838,7 @@ function vmc_make_sample_fsz_real!(
     end
     fill!(state.electron_config.counter, 0)
 
+    block = sampler_block(Float64, data, state, qp_start, qp_end, tmp_ele_idx, tmp_ele_spn)
     for out_step = 0:(n_out_step-1)
         for in_step = 0:(n_in_step-1)
             update_type = get_update_type(
@@ -5868,17 +5936,21 @@ function vmc_make_sample_fsz_real!(
                     )
                 end
 
-                calculate_new_pf_m2_fsz_real!(
-                    mi,
-                    t,
-                    pf_m_new_real,
-                    tmp_ele_idx,
-                    tmp_ele_spn,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m2_fsz_real!(
+                        mi,
+                        t,
+                        pf_m_new_real,
+                        tmp_ele_idx,
+                        tmp_ele_spn,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, tmp_ele_spn)
+                end
 
                 log_ip_new = calculate_log_ip_real(
                     pf_m_new_real,
@@ -5896,16 +5968,20 @@ function vmc_make_sample_fsz_real!(
                 end
 
                 if w > rng_real2(rng)
-                    update_m_all_fsz_real!(
-                        mi,
-                        t,
-                        tmp_ele_idx,
-                        tmp_ele_spn,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_fsz_real!(
+                            mi,
+                            t,
+                            tmp_ele_idx,
+                            tmp_ele_spn,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new_real)
+                    end
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
@@ -5976,20 +6052,24 @@ function vmc_make_sample_fsz_real!(
                 )
                 update_proj_cnt!(rj, ri, t, proj_cnt_new, proj_cnt_new, tmp_ele_num, data)
 
-                calculate_new_pf_m_two2_fsz_real!(
-                    mi,
-                    s,
-                    mj,
-                    t,
-                    pf_m_new_real,
-                    tmp_ele_idx,
-                    tmp_ele_spn,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                    state.workspace,
-                )
+                if block === nothing
+                    calculate_new_pf_m_two2_fsz_real!(
+                        mi,
+                        s,
+                        mj,
+                        t,
+                        pf_m_new_real,
+                        tmp_ele_idx,
+                        tmp_ele_spn,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                        state.workspace,
+                    )
+                else
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, tmp_ele_spn)
+                end
 
                 log_ip_new = calculate_log_ip_real(
                     pf_m_new_real,
@@ -6007,20 +6087,24 @@ function vmc_make_sample_fsz_real!(
                 end
 
                 if w > rng_real2(rng)
-                    update_m_all_two_fsz_real!(
-                        mi,
-                        s,
-                        mj,
-                        t,
-                        ri,
-                        rj,
-                        tmp_ele_idx,
-                        tmp_ele_spn,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_two_fsz_real!(
+                            mi,
+                            s,
+                            mj,
+                            t,
+                            ri,
+                            rj,
+                            tmp_ele_idx,
+                            tmp_ele_spn,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new_real)
+                    end
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
@@ -6054,7 +6138,7 @@ function vmc_make_sample_fsz_real!(
 
             elseif update_type == PAIRSPINFLIP
                 accepted, log_ip_old = try_pair_spin_flip!(
-                    data, state, pf_m_new_real, proj_cnt_new, log_ip_old, qp_start, qp_end, rng, ctx,
+                    data, state, pf_m_new_real, proj_cnt_new, log_ip_old, qp_start, qp_end, rng, ctx, block,
                 )
                 n_accept += accepted
             elseif update_type == LOCALSPINFLIP
@@ -6097,17 +6181,21 @@ function vmc_make_sample_fsz_real!(
                     data,
                 )
 
-                calculate_new_pf_m2_fsz_real!(
-                    mi,
-                    t,
-                    pf_m_new_real,
-                    tmp_ele_idx,
-                    tmp_ele_spn,
-                    qp_start,
-                    qp_end,
-                    data,
-                    state,
-                )
+                if block === nothing
+                    calculate_new_pf_m2_fsz_real!(
+                        mi,
+                        t,
+                        pf_m_new_real,
+                        tmp_ele_idx,
+                        tmp_ele_spn,
+                        qp_start,
+                        qp_end,
+                        data,
+                        state,
+                    )
+                else
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, tmp_ele_spn)
+                end
 
                 log_ip_new = calculate_log_ip_real(
                     pf_m_new_real,
@@ -6125,16 +6213,20 @@ function vmc_make_sample_fsz_real!(
                 end
 
                 if w > rng_real2(rng)
-                    update_m_all_fsz_real!(
-                        mi,
-                        t,
-                        tmp_ele_idx,
-                        tmp_ele_spn,
-                        qp_start,
-                        qp_end,
-                        data,
-                        state,
-                    )
+                    if block === nothing
+                        update_m_all_fsz_real!(
+                            mi,
+                            t,
+                            tmp_ele_idx,
+                            tmp_ele_spn,
+                            qp_start,
+                            qp_end,
+                            data,
+                            state,
+                        )
+                    else
+                        block_accept!(block, pf_m_new_real)
+                    end
                     copyto!(tmp_ele_proj_cnt, proj_cnt_new)
                     log_ip_old = log_ip_new
                     n_accept += 1
@@ -6156,6 +6248,7 @@ function vmc_make_sample_fsz_real!(
             end
 
             if n_accept > n_site
+                block === nothing || block_flush!(block)
                 info = calculate_m_all_fsz_real!(
                     tmp_ele_idx,
                     tmp_ele_spn,
@@ -6195,6 +6288,7 @@ function vmc_make_sample_fsz_real!(
         end
     end
 
+    block === nothing || block_flush!(block)
     copy_to_burn_sample_fsz!(
         tmp_ele_idx,
         tmp_ele_cfg,

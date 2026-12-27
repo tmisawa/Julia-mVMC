@@ -68,6 +68,20 @@ function exchange_counter_originals()
         tail = SubString(original, first(start))
         stop = findfirst("\nend", tail)
         body = String(SubString(tail, 1, last(stop)))
+        # Recover the ordinary branch at each optional blocked proposal and
+        # acceptance. Keep the same historical hashes below.
+        delayed = r"(?ms)^( +)if block === nothing\n.*?^\1else\n +block_(?:propose|accept)!\(.*?\n\1end\n"
+        @test count(delayed, body) == 4
+        ordinary = replace(body, delayed => function(s)
+            lines = split(s, '\n')
+            join((l[5:end] for l in lines[2:end-4]), "\n") * "\n"
+        end)
+        ordinary = replace(ordinary,
+            r"(?m)^    block = (?:sampling isa SamplerRepair \? nothing :\n +)?sampler_block\(.*\n" => "",
+            r"(?m)^ +block === nothing \|\| block_flush!\(block\)\n" => "",
+            "block !== nothing || sampling isa SamplerRepair ||" => "sampling isa SamplerRepair ||",
+            "block === nothing && (state.slater_matrix.pf_m .= pf_m_new)" =>
+                "state.slater_matrix.pf_m .= pf_m_new")
         # Before InUpdateWeight the ordinary path never passed optional weights.
         weighted = "get_update_type(n_ex_update_path, data.i_flg_orbital_general, rng; weights = data.update_weights)"
         @test count(weighted, body) == 1
@@ -84,7 +98,7 @@ function exchange_counter_originals()
         @test count(init_call, body) == 3
         # Undo the per-pass RBM maps and the change in field lifetime.
         @test count("prepare_rbm_samples!(", body) == 1
-        restored = replace(body,
+        restored = replace(ordinary,
             "    rbm_plan = prepare_rbm_samples!(state, data, n_vmc_sample)\n" => "",
             "    use_rbm = rbm_plan !== nothing" => "    use_rbm = has_rbm_terms(data)",
             ", rbm_plan)" => ", data)",
