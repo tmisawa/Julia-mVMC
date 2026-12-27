@@ -208,7 +208,11 @@ function gc_amplitude!(cache, mask)::Tuple{ComplexF64,Float64}
     pair = cache.backflow === nothing ? nothing : cache.backflow.pair
     for q in eachindex(weights)
         if pair !== nothing && n == 2size(pair.f, 1)
-            pf, _ = bf_pair_factor!(pair, cache.slater, cfg.ele_idx, sites, q)
+            pf, regular = bf_pair_factor!(pair, cache.slater, cfg.ele_idx, sites, q)
+            if length(weights) > 1 && !regular
+                nodes === nothing && (nodes = falses(length(weights)))
+                nodes[q] = true
+            end
             amplitude += weights[q]*pf
             continue
         end

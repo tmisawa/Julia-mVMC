@@ -295,6 +295,29 @@ The counters measure work done in Julia. Cached amplitudes can skip matrix
 builds, and a split chain can run proposals on one rank. Julia counts complex
 hops even where C 1.5.0 leaves `[940]`–`[944]` at zero.
 
+## Checking BackFlow sampling recovery
+
+For antiparallel BackFlow, the sampler checks the projected sum before
+requiring the inverse of each component. A zero sum rejects a proposal.
+If an accepted proposal still has a singular component after rebuilding,
+the calculation stops. The `BackFlow recovery` line counts proposal,
+acceptance and periodic retries, followed by zero proposals.
+
+The C test-build diagnostics below are also available in Julia.
+
+- Defining `MVMC_BF_TEST_TRACE` appends one JSON object per initial state
+  and valid proposal to `bf_transaction_trace.rankN.jsonl`. The sampler
+  records both particle orders, the random draw, the acceptance decision,
+  the projection counters and the committed matrices. Split chains write
+  the corresponding projection slice for each world rank. Keep traces
+  short because each row includes a complete Slater table.
+- `MVMC_BF_TEST_FAILURE` takes comma-separated, one-time injections per
+  sampling call. Use `proposal`, `proposal_nan`, `accept_lu`, `accept_pf`,
+  `accept_inverse` or `periodic` to exercise a rebuild. `accept_reject`
+  forces a provisional acceptance and rechecks it with the original draw.
+  `proposal_negative` tests invalid arguments. Combine `full_pf` or
+  `full_inverse` with an applicable first failure to test a failed retry.
+
 ## Replaying BackFlow measurements
 
 The antiparallel solver supports the following C test-build controls.

@@ -2,6 +2,7 @@
 include("sector_updates.jl")
 include("sector_measurement.jl")
 include("backflow_replay.jl")
+include("backflow_transactions.jl")
 include("backflow_multiqp.jl")
 include("lanczos_rejections.jl")
 
@@ -72,8 +73,9 @@ function canonical_chain(cache::GrandCanonicalCache{K}, rng) where {K}
         if updates !== nothing && updates.permute_labels
             bf_permute_particle_labels!(idx, cfg, spin, L)
         end
-        !iszero(first(gc_amplitude!(cache, mask))) &&
-            return mask, (idx, cfg, num, loc, spin)
+        iszero(first(gc_amplitude!(cache, mask))) && continue
+        bf_singular_components(cache, mask) && !bf_full_inverse_ok!(cache, mask, idx) && continue
+        return mask, (idx, cfg, num, loc, spin)
     end
     error("Could not initialize canonical sampler with a nonzero amplitude")
 end
@@ -88,21 +90,24 @@ function canonical_log_amplitude(cache, mask)
     return log(magnitude) + projection
 end
 
-function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop, spin=0, ranks=1)
+function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop, spin=0, ranks=1, tx=nothing)
     lognew = canonical_log_amplitude(cache, proposed)
-    draw = log(rng_real2(rng))
+    uniform = rng_real2(rng)
+    draw = log(uniform)
+    accepted = draw < 2*(lognew-logold)
     check = cache.backflow === nothing ? nothing : cache.backflow.green_check
     if check !== nothing && check.zero_first
         # The prepared candidate retains all projections. A provisional
         # rejection stands, and a provisional accept must pass the full
         # decision with the very same random number.
         ip, projection = bf_zero_first!(cache, proposed, ranks)
-        draw < 2*(log(abs(ip))+projection-logold) || return lognew, false
+        accepted &= draw < 2*(log(abs(ip))+projection-logold)
     end
-    return lognew, draw < 2*(lognew-logold)
+    tx === nothing && return lognew, accepted
+    return bf_transaction_decide!(tx, proposed, hop, uniform, lognew, accepted)
 end
 
-function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin=0, ranks=1)
+function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin=0, ranks=1, tx=nothing)
     check = updates.check
     legacy_check = check !== nothing && cache.anti && (hop || check.options.check_pf)
     force_reject = check !== nothing && check.options.check_reject
@@ -114,7 +119,11 @@ function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin
     lognew = log(abs(psi)) + proj
     # The rejection diagnostic consumes the same uniform deviate as the
     # sampler, then checks that the accepted reference stayed intact.
-    accepted = log(rng_real2(rng)) < 2*(lognew-logold) && !force_reject
+    uniform = rng_real2(rng)
+    accepted = log(uniform) < 2*(lognew-logold) && !force_reject
+    if tx !== nothing
+        lognew, accepted = bf_transaction_decide!(tx, proposed, hop, uniform, lognew, accepted)
+    end
     accepted && bf_accept!(updates, cache, proposed)
     if legacy_check || force_reject
         accepted || bf_check_reject!(check, updates, mask)
@@ -138,6 +147,7 @@ function canonical_sample!(
     dumps = nothing,
     ranks = 1,
     test = nothing,
+    world = 0,
 ) where {K}
     p=cache.data.modpara
     L, m=p.nsite, p.nelec
@@ -146,6 +156,8 @@ function canonical_sample!(
     profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
+    tx = bf_transaction(cache, mask, idx, ranks, world)
+    zero_proposals = recoveries = 0
     audit = bf_multiqp_audit(cache, chain)
     if updates !== nothing && updates.check !== nothing && updates.check.selection !== nothing
         bf_selection_start!(updates.check, mask)
@@ -246,12 +258,19 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
+            tx === nothing || bf_candidate_labels!(tx.candidate, idx, m, hop, a, i, j, s, b, t)
             lognew, accepted = if audit !== nothing
-                bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop, ranks)
+                bf_multiqp_trial!(audit, cache, chain, mask, proposed, logold, rng, hop, ranks, tx)
             elseif sector === nothing
-                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s, ranks)
+                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s, ranks, tx)
             else
                 sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, hop ? -1 : b, t)
+            end
+            zero_proposals += lognew == -Inf
+            if accepted && tx === nothing && bf_singular_components(cache, proposed)
+                labels = bf_candidate_labels!(similar(idx), idx, m, hop, a, i, j, s, b, t)
+                bf_full_inverse_ok!(cache, proposed, labels) || bf_recovery_error("accept full inverse")
+                recoveries += 1
             end
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
@@ -297,6 +316,9 @@ function canonical_sample!(
             push!(samples, measured => weight)
         end
     end
+    if cache.backflow !== nothing && cache.anti
+        bf_recovery_report(tx, zero_proposals, recoveries)
+    end
     test === nothing || bf_record_labels(test)
     if updates !== nothing
         updates.check === nothing || bf_check_report(stderr, updates.check)
@@ -314,7 +336,8 @@ function canonical_sample_chain!(cache::GrandCanonicalCache{K}, state, rng, ctx,
     result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
         dumps = bf_measurement_dumps(cache, ctx)
-        canonical_sample!(cache, state, rng, step, burn, samples, drift, dumps, ctx.size1, test)
+        world = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
+        canonical_sample!(cache, state, rng, step, burn, samples, drift, dumps, ctx.size1, test, world)
     end
     bf_dump_weights(test) && bcast!(ctx, test.logs; which=:comm1)
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
