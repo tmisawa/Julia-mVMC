@@ -26,7 +26,7 @@ The detailed 1.5.0 gap list is maintained in
 | N-body operators | Supported on CPU | `NBodyG` measurement and `NBodyInterAll` interactions with the C 1.5 combination restrictions. |
 | Real RBM, `InUpdateWeight`, `OutputDir` | Supported on CPU | Real RBM factors, weighted `NExUpdatePath = 2` updates, and output-directory handling. |
 | MPI parallelization | Partially verified / smoke-tested | Direct-SR split, standard-projection split, multiple OptTrans sectors, SR-CG `NSplitSize = 1`, rank0 output, and PhysCal split paths have targeted smoke gates. |
-| Standard mode | Partial | Julia can generate Expert inputs for Hubbard chains. Other models require C mVMC’s `vmcdry.out`. |
+| Standard mode | Partial | Julia can generate Expert inputs for Hubbard, spin and Kondo chains. Other models require C mVMC’s `vmcdry.out`. |
 | Shared-memory threading | Experimental opt-in | Conservative inner-loop opt-ins only. Sample-level Markov-chain threading is intentionally disabled for C parity. |
 | GPU | Experimental | Real/sz-conserved direct SR only; grand-canonical, BackFlow, Lanczos and N-body paths are not GPU-enabled. |
 

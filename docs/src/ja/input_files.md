@@ -24,7 +24,15 @@ Julia では Hubbard 鎖の偶数電子数（`nelec` または `ncond`）、`2Sz
 `L` の約数の `Lsub`、第3近接までの実数のホッピングと密度相互作用、
 `U`、`mu`、`phase0`（0 または 180 度）、`ComplexType`（0 または 1）に対応します。
 反周期境界の符号を使う場合は `NMPTrans` を負にします。`OutputMode` は
-`correlation`（既定）または `none` です。他の模型には C 版の StdFace が必要です。
+`correlation`（既定）または `none` です。
+
+スピン 1/2 鎖は `model = "Spin"` と `2Sz = 0` を指定し、`nelec` は省略します。
+`J`、`J'`、`J''` で第 3 近接までの交換相互作用を指定します。近藤格子鎖は
+`model = "Kondo"` として、`J` で局在スピンと伝導電子の結合を、`nelec` で
+伝導電子数を指定します。`L + nelec` が偶数になるようにします。いずれも
+`Jx = Jy` と独立の `Jz` による XXZ 模型、縦磁場 `h` に対応します。
+
+以下は Hubbard 鎖の例です。
 
 ```text
 model = "Hubbard"

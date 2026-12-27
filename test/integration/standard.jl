@@ -23,25 +23,29 @@ function compare_standard_files(input, dir)
     end
 end
 
-@testset "Standard Hubbard chain" begin
+function standard_reference(model)
     ref = joinpath(@__DIR__, "reference", "mvmc150", "standard")
     mktempdir() do dir
-        input = joinpath(ref, "hubbard.in")
+        input = joinpath(ref, "$model.in")
         list = generate_standard_inputs(input; output_dir=dir)
         compare_standard_files(input, dir)
-        data = parse_expert_mode_files(list)
-        @test data.modpara.nelec == 3
-        @test data.modpara.nsr_opt_itr_smp == 1
-        @test data.orbital_idx_matrix[3, :] == [4, 5, 0, 1, 2, 3]
-        @test length(data.green_one_terms) == 12
-        @test length(data.green_two_terms) == 36
-        @test length(data.qp_trans) == 2
         out = joinpath(dir, "output")
         job = run_para_opt_from_namelist(list; mode=:real, nsteps=3, output_dir=out)
         @test job.status == 0
         numbers(path) = parse.(Float64, split(read(path, String)))
-        @test numbers(joinpath(out, "zvo_out.dat")) ≈ numbers(joinpath(ref, "hubbard_out.dat")) rtol=0 atol=1e-9
+        @test numbers(joinpath(out, "zvo_out.dat")) ≈ numbers(joinpath(ref, "$(model)_out.dat")) rtol=0 atol=1e-9
+        return parse_expert_mode_files(list)
     end
+end
+
+@testset "Standard Hubbard chain" begin
+    data = standard_reference("hubbard")
+    @test data.modpara.nelec == 3
+    @test data.modpara.nsr_opt_itr_smp == 1
+    @test data.orbital_idx_matrix[3, :] == [4, 5, 0, 1, 2, 3]
+    @test length(data.green_one_terms) == 12
+    @test length(data.green_two_terms) == 36
+    @test length(data.qp_trans) == 2
 
     mktempdir() do dir
         input = joinpath(dir, "stan.in")
@@ -95,5 +99,64 @@ end
         write(collision, base)
         @test_throws ArgumentError generate_standard_inputs(collision; output_dir=out)
         @test read(collision, String) == base
+    end
+end
+
+@testset "Standard spin and Kondo chains" begin
+    spin = standard_reference("spin")
+    @test spin.modpara.nlocspin == spin.modpara.nsite == 6
+    @test spin.modpara.nex_update_path == 2
+    @test length(spin.green_one_terms) == 2
+    @test length(spin.green_two_terms) == 36
+    @test spin.exchange_terms[2].value == -0.125
+    @test spin.hund_terms[2].value == -0.125
+    @test spin.coulomb_inter_terms[2].value == -0.0625
+    @test !any(spin.optimization_flags[1:2])
+
+    kondo = standard_reference("kondo")
+    @test kondo.modpara.nlocspin == 4
+    @test kondo.modpara.nsite == 8
+    @test kondo.modpara.nex_update_path == 1
+    @test length(kondo.green_one_terms) == 26
+    @test length(kondo.green_two_terms) == 96
+    @test kondo.qp_trans[2] == [1, 2, 3, 0, 5, 6, 7, 4]
+    @test kondo.orbital_idx_matrix[[1, 5], [1, 5]] == [0 2; 1 3]
+    @test all(t -> t.site1 == t.site2 + 4 && t.value == -2, kondo.exchange_terms)
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = "lattice=chain\nmodel=Spin\nL=4\n2Sz=0\n"
+        write(input, base, "Jx=0.5\nJy=0.5\nJz=1\nh=1\nphase0=180\n")
+        out = mktempdir(dir)
+        list = generate_standard_inputs(input; output_dir=out)
+        compare_standard_files(input, out)
+        data = parse_expert_mode_files(list)
+        @test first(data.exchange_terms).value == -0.25
+        @test first(data.hund_terms).value == -0.5
+        @test [t.value for t in data.transfer_terms[1:2]] == [0.5, -0.5]
+        for extra in ("J=1\nJz=2", "Jx=0.5", "J0=1\nJ=1", "nelec=2", "U=1", "t=1")
+            write(input, base, extra)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+
+        # A second-neighbor bond on the two-site ring is an on-site term.
+        write(input, replace(base, "L=4" => "L=2"), "J=1\nJ'=0.75\nD=0.125\n")
+        out = mktempdir(dir)
+        generate_standard_inputs(input; output_dir=out)
+        compare_standard_files(input, out)
+        @test standard_rows(joinpath(out, "exchange.def"))[6] == [0, 0, -0.375]
+        @test standard_rows(joinpath(out, "hund.def"))[6] == [0, 0, -0.4375]
+
+        # Odd Ncond is valid if adding the local spins gives an even total.
+        base = "model=KondoLattice\nlattice=chain\nL=3\nJ=4\nt=1\nNMPTrans=-3\nphase0=180\n"
+        write(input, base, "Ncond=3\n")
+        out = mktempdir(dir)
+        list = generate_standard_inputs(input; output_dir=out)
+        compare_standard_files(input, out)
+        data = parse_expert_mode_files(list)
+        @test data.modpara.nelec == 3
+        @test data.qp_trans_sgn[2] == [1, 1, -1, 1, 1, -1]
+        write(input, base, "Ncond=2\n")
+        @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
     end
 end

@@ -28,21 +28,71 @@ function option!(options, name, default)
     return convert(typeof(default), value)
 end
 
+# Use either the direction-independent coupling or its chain-specific name.
+function direction_key(options, key)
+    directed = first(key) * "0" * key[2:end]
+    return any(s -> haskey(options, directed * s), ("", "x", "y", "z")) ? directed : key
+end
+
+# In the fixed-Sz sector Jx = Jy. An isotropic J and individual components
+# are mutually exclusive. Leave conflicting keys for the unused-key check.
+function spin_coupling!(options, key)
+    if haskey(options, key)
+        j = option!(options, key, 0.0)
+        return (xy=j, z=j)
+    end
+    x, y, z = (option!(options, key * axis, 0.0) for axis in ("x", "y", "z"))
+    x == y || throw(ArgumentError("$key requires equal x and y couplings at fixed Sz"))
+    return (xy=x, z=z)
+end
+
+function model_parameters!(options, model)
+    field = option!(options, "h", 0.0)
+    if model == :spin
+        j = map(("j", "j'", "j''")) do key
+            spin_coupling!(options, direction_key(options, key))
+        end
+        return (; field, j, anisotropy=option!(options, "D", 0.0))
+    end
+    coupling(key) = option!(options, direction_key(options, key), 0.0)
+    t = coupling.(("t", "t'", "t''"))
+    v = coupling.(("v", "v'", "v''"))
+    u, mu = option!(options, "U", 0.0), option!(options, "mu", 0.0)
+    j = model == :kondo ? spin_coupling!(options, "j") : nothing
+    return (; field, t, v, u, mu, j)
+end
+
 function settings(options)
     take(name, default) = option!(options, name, default)
-    model = lowercase(take("model", ""))
-    lattice = lowercase(take("lattice", ""))
-    model in ("hubbard", "fermionhubbard") && lattice == "chain" ||
-        throw(ArgumentError("Native Standard mode requires a Hubbard chain"))
+    name = lowercase(take("model", ""))
+    model = if name in ("hubbard", "fermionhubbard")
+        :hubbard
+    elseif name == "spin"
+        :spin
+    elseif name in ("kondo", "kondolattice")
+        :kondo
+    else
+        throw(ArgumentError("Expected model Hubbard, Spin or Kondo"))
+    end
+    lowercase(take("lattice", "")) == "chain" ||
+        throw(ArgumentError("Native Standard mode requires a chain"))
     n = take("L", 0)
     sub = take("Lsub", n)
     2 <= n && 1 <= sub <= n && n % sub == 0 ||
         throw(ArgumentError("L must be at least 2 and Lsub must divide L"))
-    n <= typemax(Cint) ÷ n || throw(ArgumentError("L² exceeds C index range"))
-    electrons = take("Ncond", -1)
-    0 < electrons <= 2n && iseven(electrons) ||
-        throw(ArgumentError("Specify an even Ncond or nelec in 1:2L"))
-    take("2Sz", 0) == 0 || throw(ArgumentError("Only 2Sz = 0 is supported"))
+    # Kondo places all localized spins before the itinerant sites.
+    layers = model == :kondo ? 2 : 1
+    nsite = layers * n
+    nlocal = model == :hubbard ? 0 : n
+    nsite <= typemax(Cint) ÷ nsite || throw(ArgumentError("Nsite² exceeds C index range"))
+    electrons = model == :spin ? 0 : take("Ncond", -1)
+    if model != :spin && !(0 < electrons <= 2n)
+        throw(ArgumentError("Specify Ncond or nelec in 1:2L"))
+    end
+    iseven(nlocal + electrons) || throw(ArgumentError("NlocalSpin + Ncond must be even"))
+    take("2Sz", model == :spin ? -1 : 0) == 0 ||
+        throw(ArgumentError("Specify 2Sz = 0 for fixed-Sz pairing"))
+    update = model == :hubbard ? 0 : model == :spin ? 2 : 1
     phase = take("phase0", 0.0)
     phase in (0, 180) || throw(ArgumentError("phase0 must be 0 or 180 degrees"))
     complex_type = take("ComplexType", 0)
@@ -68,26 +118,20 @@ function settings(options)
     parameters = (
         CDataFileHead="zvo", CParaFileHead=head, NVMCCalMode=mode,
         NLanczosMode=take("NLanczosMode", 0), NDataIdxStart=take("NDataIdxStart", 1),
-        NDataQtySmp=take("NDataQtySmp", 1), Nsite=n, Ncond=electrons, var"2Sz"=0,
+        NDataQtySmp=take("NDataQtySmp", 1), Nsite=nsite, Ncond=electrons, var"2Sz"=0,
         NSPGaussLeg=take("NSPGaussLeg", 8), NSPStot=take("NSPStot", 0),
         NMPTrans=translations, NSROptItrStep=steps, NSROptItrSmp=window,
         DSROptRedCut=take("DSROptRedCut", 0.001), DSROptStaDel=take("DSROptStaDel", 0.02),
         DSROptStepDt=take("DSROptStepDt", 0.02), NVMCWarmUp=take("NVMCWarmUp", 10),
         NVMCInterval=take("NVMCInterval", 1), NVMCSample=take("NVMCSample", 1000),
-        NExUpdatePath=0, RndSeed=take("RndSeed", 123456789),
+        NExUpdatePath=update, RndSeed=take("RndSeed", 123456789),
         NSplitSize=take("NSplitSize", 1), NStore=take("NStore", 1), NSRCG=take("NSRCG", 0),
     )
-    # Chain directions have the equivalent names t/t0 and V/V0.
-    function coupling(name)
-        alias = first(name) * "0" * name[2:end]
-        return haskey(options, alias) ? take(alias, 0.0) : take(name, 0.0)
-    end
-    t = coupling.(("t", "t'", "t''"))
-    v = coupling.(("v", "v'", "v''"))
-    u, mu = take("U", 0.0), take("mu", 0.0)
+    couplings = model_parameters!(options, model)
     isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
                                              join(sort!(collect(keys(options))), ", ")))
-    return (; n, sub, phase, complex_type, correlations, parameters, t, u, v, mu)
+    return (; model, n, sub, nsite, nlocal, layers, phase, complex_type, correlations,
+            parameters, couplings)
 end
 
 function write_modpara(io, parameters)
@@ -119,8 +163,8 @@ function write_geometry(io, p)
         @printf(io, "%25.15e %25.15e %25.15e\n", row...)
     end
     println(io, "1 0 0\n0 ", p.n, " 0\n0 0 1")
-    for i in 0:p.n-1
-        println(io, "0 ", i, " 0 0")
+    for layer in 0:p.layers-1, i in 0:p.n-1
+        println(io, "0 ", i, " 0 ", layer)
     end
 end
 
@@ -129,8 +173,8 @@ include("chain.jl")
 """
     generate_standard_inputs(path; output_dir=pwd())
 
-Generate Expert definition files and geometry.dat for a Standard-mode Hubbard
-chain. Return the path to namelist.def. Unimplemented settings are rejected
+Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
+spin or Kondo chain. Return the path to namelist.def. Unimplemented settings are rejected
 before writing files. Like vmcdry.out, replace generated files on a rerun.
 """
 function generate_standard_inputs(path; output_dir=pwd())

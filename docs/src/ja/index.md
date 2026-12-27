@@ -26,7 +26,7 @@ C-mVMC の全機能を置き換えるものではありません。未対応の�
 | N 体演算子 | CPU で対応 | `NBodyG` 測定と `NBodyInterAll` 相互作用。C 1.5 と同じ組み合わせ制限あり。 |
 | 実数 RBM、`InUpdateWeight`、`OutputDir` | CPU で対応 | 実数 RBM 因子、`NExUpdatePath = 2` の重み付き更新、出力ディレクトリ指定。 |
 | MPI parallelization | 部分検証 / smoke-tested | direct-SR split、standard-projection split、複数 OptTrans sector、SR-CG `NSplitSize = 1`、rank0 output、PhysCal split を targeted smoke gate で確認。 |
-| Standard モード | 部分対応 | Hubbard 鎖の入力を Julia で生成できる。他の模型には C 版の `vmcdry.out` が必要。 |
+| Standard モード | 部分対応 | Hubbard 鎖、スピン鎖、近藤格子鎖の入力を Julia で生成できる。他の模型には C 版の `vmcdry.out` が必要。 |
 | Shared-memory threading | experimental opt-in | conservative な inner-loop opt-in のみ。C parity のため sample-level Markov-chain threading は無効。 |
 | GPU | experimental | 実数・Sz 保存系の direct SR のみ。グランドカノニカル、BackFlow、Lanczos、N 体項は GPU 未対応。 |
 

@@ -1,0 +1,10 @@
+model = "Spin"
+lattice = "chain"
+L = 6
+Lsub = 2
+J = 1.0
+2Sz = 0
+NSPGaussLeg = 1
+NSROptItrStep = 3
+NVMCSample = 100
+J'=0.25

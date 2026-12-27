@@ -64,7 +64,16 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 `phase0`（0 または 180 度）、`ComplexType`（0 または 1）を使用できる。
 `NMPTrans` の絶対値は 1 以上 `Lsub` 以下。反周期境界の符号を使う場合は負にする。
 `OutputMode` は `correlation`（既定）または `none`。未対応の指定はエラーになる。
-それ以外の模型や設定には C 版を使う。
+
+[スピン 1/2 鎖](../test/integration/reference/mvmc150/standard/spin.in)は
+`model = "Spin"` と `2Sz = 0` を指定し、`nelec` は省略する。`J`、`J'`、`J''`
+で第 3 近接までの交換相互作用を指定できる。
+[近藤格子鎖](../test/integration/reference/mvmc150/standard/kondo.in)は
+`model = "Kondo"` または `"KondoLattice"` とし、`J` は各サイトの局在スピンと
+伝導電子の結合、`nelec` は伝導電子数を表す。`L + nelec` は偶数でなければならない。
+出力は先頭の `L` サイトが局在スピン、後半が伝導電子となる。両模型で
+等方的な `J` の代わりに `Jx`、`Jy`、`Jz`（`Jx = Jy`）を指定できる。
+全模型で縦磁場 `h` に対応する。未対応の模型や設定には C 版を使う。
 
 ## Expert モードのコマンドライン実行
 

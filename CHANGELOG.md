@@ -4,7 +4,7 @@
 
 ### Added
 
-- Native Standard-mode input generation for Hubbard chains, including
+- Native Standard-mode input generation for Hubbard, spin and Kondo chains, including
   sublattices, antiperiodic boundaries and third-neighbor couplings.
   `tool/vmcdry.jl` generates Expert definitions. `tool/vmc.jl -s` uses Julia
   when no external generator is configured or on PATH.
