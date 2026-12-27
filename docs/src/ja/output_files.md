@@ -19,13 +19,13 @@ Julia-mVMC は、対応済み範囲で C-mVMC の output file naming に従い�
 | `zvo_time_*.dat` | 更新ごとの試行回数と受理率 |
 | `zvo_CalcTimer.dat` | optional C-compatible timer output |
 
-main energy row は次の列を持ちます。
+エネルギーの出力は各ステップ 6 列です。
 
 ```text
 real(<H>) imag(<H>) <H^2> variance <Sz> <Sz^2>
 ```
 
-variance は cancellation を含む式で計算されます。
+第 4 列には相対分散を出力します。
 
 ```math
 \mathrm{variance} =
@@ -33,8 +33,10 @@ variance は cancellation を含む式で計算されます。
      {\langle H\rangle^2}.
 ```
 
-そのため ``\langle H\rangle`` の小さな BLAS summation-order difference が
-variance column では増幅されることがあります。
+複素数の場合は除算した後で実部を取ります。エネルギーの大きさによらず同じ式を使います。
+平均エネルギーがゼロに近いと、加算順序によるわずかな差がこの列で大きくなることがあります。
+平均エネルギーが厳密にゼロの場合、比は未定義となり、C 版と同様にこの列が `NaN` または
+`Inf` になることがあります。物理量測定の `zvo_out_*.dat` も同様です。
 
 ## PhysCal Green output
 
