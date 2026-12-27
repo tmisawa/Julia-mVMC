@@ -62,6 +62,51 @@ end
     end
 end
 
+@testset "Lanczos guide weights across orbital scales" begin
+    mktempdir() do dir
+        input = joinpath(dir, "inputs")
+        cp(joinpath(@__DIR__, "reference", "mvmc150", "gc", "PLFirstLanczos", "inputs"), input)
+        list = joinpath(input, "namelist.def")
+        # Momentum π removes the empty and full sectors. With diagonal
+        # transfer only, every populated state has N=2 and E=-N/4.
+        write(list, join(filter(!contains("CoulombIntra"), readlines(list)), '\n'), "\n")
+        trans = joinpath(input, "trans.def")
+        rows = readlines(trans)
+        rows[2] = "NTransfer 4"
+        write(trans, join([rows[1:5]; rows[end-3:end]], '\n'), "\n")
+        qp = joinpath(input, "qptransidx.def")
+        header = readlines(qp)[1:5]
+        header[2] = "NQPTrans 2"
+        write(qp, join(header, '\n'), "\n0 1 0\n1 -1 0\n0 0 0 1\n0 1 1 1\n1 0 1 1\n1 1 0 1\n")
+        open(joinpath(input, "modpara.def"), "a") do io
+            println(io, "\nNMPTrans 2\nNVMCSample 14\nRndSeed 101\nNDataIdxStart 7")
+        end
+        opt_para = joinpath(input, "initial.def")
+        initial = parse.(Float64, split(read(opt_para, String)))
+        results(path) = parse.(Float64, split(last(readlines(joinpath(path, "zvo_pl_out_007.dat")))))
+        for scale in (1e-300, 1e-160, 1e160, 1e300)
+            values = copy(initial)
+            values[7:end] .*= scale
+            write(opt_para, join(values, ' '), "\n")
+            output_dir = joinpath(dir, "native$scale")
+            run_phys_cal_from_namelist(list; mode=:cmp, opt_para, output_dir)
+            row = results(output_dir)
+            @test all(isfinite, row)
+            @test row[1:6] ≈ [-0.5, 0, 0, 0, 0, 0] atol=1e-11
+            @test row[9] == 1
+            number = readlines(joinpath(output_dir, "zvo_gc_pl_number_007.dat"))
+            @test "hist 2 14" in number
+            if haskey(ENV, "MVMC_150_BIN")
+                run_mvmc_150(list; opt_para)
+                # Autocorrelation of a constant energy depends on roundoff.
+                ref = results(joinpath(input, "output"))
+                @test row[1:6] ≈ ref[1:6] atol=1e-11
+                @test row[9:end] ≈ ref[9:end] atol=1e-11
+            end
+        end
+    end
+end
+
 @testset "Grand canonical first-step Power-Lanczos" begin
     mktempdir() do dir
         # This chain meets the block requirements, but its 10 samples

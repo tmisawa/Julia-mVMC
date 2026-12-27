@@ -1,0 +1,41 @@
+using Test, MVMCOptimizers
+
+@testset "Stabilized Lanczos log weights" begin
+    M = MVMCOptimizers
+    polar(z) = M.power_polar(ComplexF64(z))
+    zero_amp = polar(0)
+    @test zero_amp.logabs == -Inf
+    @test M.power_sum([zero_amp, zero_amp]) == zero_amp
+    @test M.power_sum(polar.([1e300, -1e300])) == zero_amp
+    @test_throws "Nonfinite" polar(Inf)
+
+    for x in (nextfloat(0.0), 1e-300, 1.0, 1e300, floatmax(Float64))
+        a = polar(complex(x,x))
+        @test isfinite(a.logabs)
+        @test a.phase ≈ (1+im)/sqrt(2)
+        @test M.power_ratio(a, polar(complex(x,-x))) ≈ im atol=2e-15
+        @test M.power_moment(a, a, -2a.logabs, 0.0) ≈ 1 atol=2e-15
+    end
+
+    # Cancellation in a common scale should preserve a smaller component.
+    s = M.power_sum(polar.([1e250, 1e200, -1e250]))
+    @test M.power_ratio(s, polar(1e200)) ≈ 1 atol=1e-12
+    @test M.power_logadd(-Inf, -Inf) == -Inf
+    @test M.power_logadd(1000.0, 1000.0) ≈ 1000 + log(2)
+
+    values = polar.([1e-280 1e280 0.0; 2e-280 2e280 0.0])
+    value(x,k) = values[x,k+1]
+    peak, sums, scales = fill(-Inf,3), zeros(3), zeros(3)
+    for x in (1,2)
+        M.power_pilot_sample!(peak, sums, value, x)
+    end
+    M.power_basis_scales!(scales, peak, sums, 2, M.serial_context())
+    @test scales ≈ [-log(1e-280)-log(2.5)/2, -log(1e280)-log(2.5)/2, 0.0] atol=1e-12
+    @test M.power_guide(value, 1, scales, false) ≈ log(0.8 + 3*0x1p-40) atol=1e-12
+    @test M.power_guide(value, 2, scales, false) ≈ log(3.2 + 3*0x1p-40) atol=1e-12
+    @test M.power_coefficients(ComplexF64[im, -0.5], [1000.,1000.]) ≈ [1, 0.5im] atol=1e-13
+    @test_throws "Underflow" M.power_coefficients(ComplexF64[1,1], [0.,1000.])
+    @test M.power_tau(fill(-0.5000000000000002, 14)) == 0.5
+    @test M.power_tau(repeat([-1.0, 1.0], 4)) == 0.5
+    @test M.power_tau([-1., -1., -1., -1., 1., 1., 1., 1.]) ≈ 1.25
+end

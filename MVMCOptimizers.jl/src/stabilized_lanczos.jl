@@ -1,3 +1,5 @@
+include("lanczos_scale.jl")
+
 # The pilot, coefficient chain and final chain use deterministic SplitMix64
 # streams independent of the ordinary SFMT sampler.
 mutable struct PowerRNG
@@ -61,15 +63,15 @@ function power_neighbor(mask, p, rng)
     return mask ⊻ (spin ? change|(change<<L) : change)
 end
 
-function power_walk(mask, p, rng, n, weight)
-    w=weight(mask)
-    isfinite(w) && w>0 || error("Invalid initial Lanczos sampling weight")
+function power_walk(mask, p, rng, n, logweight)
+    w=logweight(mask)
+    isfinite(w) || error("Invalid initial Lanczos sampling weight")
     for _ = 1:n
         proposed=power_neighbor(mask, p, rng)
         u=Float64(power_word!(rng)>>11)*0x1p-53
-        v=weight(proposed)
-        isfinite(v) || error("Nonfinite Lanczos sampling weight")
-        if u*w<v
+        v=logweight(proposed)
+        isfinite(v) || v == -Inf || error("Nonfinite Lanczos sampling weight")
+        if log(u) < v-w
             mask, w=proposed, v
         end
     end
@@ -79,22 +81,31 @@ end
 function power_tau(energy)
     n=length(energy)
     x=real.(energy)
-    x .-= sum(x)/n
-    cov(k) = dot(view(x, 1:(n-k)), view(x, (k+1):n))
+    # Even a constant series can differ by one ulp from its rounded mean.
+    # Handle that case before subtracting the mean and forming lag products.
+    allequal(x) && return 0.5
+    x .-= foldl(+,x)/n
+    function cov(k)
+        s = 0.0
+        for i in 1:n-k
+            s += x[i]*x[i+k]
+        end
+        return s/n
+    end
     var=cov(0)
     var==0 && return 0.5
-    tau=-0.5
+    tau=0.0
     for k = 0:2:(n-1)
         pair=(cov(k)+cov(k+1))/var
         pair>0 || break
         tau+=pair
     end
-    return max(tau, 0.5)
+    return max(tau-0.5, 0.5)
 end
 
 # Each group owns one Markov chain. Only its first rank contributes to
 # reductions. Propagate failures before the next collective.
-function power_stage!(f, ctx, buf)
+function power_stage!(f, ctx, buf=nothing)
     failure=nothing
     if ctx.rank1==0
         try
@@ -107,7 +118,7 @@ function power_stage!(f, ctx, buf)
         failure===nothing && error("Stabilized Lanczos failed on another rank")
         throw(failure)
     end
-    allreduce_sum!(ctx, buf)
+    buf === nothing || allreduce_sum!(ctx, buf)
 end
 
 function power_block_count(samples)
@@ -159,10 +170,12 @@ function stabilized_bin(
     model=gc ? cache : p
     gc && (cache.selected[]=-1)
     current=Ref(zero(K))
-    value(x, k) =
-        independent ? independent_value!(cache, x, k, data, state) :
-        gc ? fock_power!(cache.gc, cache.tables, x, k) :
-        _power!(cache, x, k, data, state, complex_mode)
+    function value(x, k)
+        z = independent ? independent_value!(cache, x, k, data, state) :
+            gc ? fock_power!(cache.gc, cache.tables, x, k) :
+            _power!(cache, x, k, data, state, complex_mode)
+        return power_polar(z)
+    end
     image(x, k) = value(x, independent ? k+1 : k)
     # Discard complete snapshots only between proposals. Keep the pilot
     # normalization and the selected coefficients across cache flushes.
@@ -175,15 +188,20 @@ function stabilized_bin(
     end
     function pilot(x)
         trim_cache!()
-        return 0x1p-40*(1+abs2(value(x, 0)))+sum(k->abs2(value(x, k)), 1:d)
+        w = power_logadd(POWER_LOG_FLOOR, POWER_LOG_FLOOR + 2*value(x,0).logabs)
+        for k in 1:d
+            w = power_logadd(w, 2*value(x,k).logabs)
+        end
+        return w
     end
     scales=zeros(d+1)
     samples=min(256, M)
     if independent
         current[]=power_start(K, p, start)
-        fill!(scales, 1)
     else
-        power_stage!(ctx, scales) do
+        peak = fill(-Inf, d+1)
+        sums = zeros(d+1)
+        power_stage!(ctx) do
             mask=power_walk(
                 power_start(K, model, start),
                 model,
@@ -193,32 +211,35 @@ function stabilized_bin(
             )
             for _ = 1:samples
                 mask=power_walk(mask, model, rng, 1, pilot)
-                for k = 0:d
-                    scales[k+1]+=abs2(value(mask, k))
-                end
+                power_pilot_sample!(peak, sums, value, mask)
             end
             current[]=mask
         end
-        scales .= map(x->iszero(x) ? 1.0 : sqrt(samples*chains/x), scales)
+        power_basis_scales!(scales, peak, sums, samples*chains, ctx)
     end
     function guide(x)
         trim_cache!()
-        return independent ? 0x1p-40+abs2(value(x, 0))+abs2(value(x, 1)) :
-               0x1p-40*(d+1)+sum(k->abs2(scales[k+1]*value(x, k)), 0:d)
+        return power_guide(value, x, scales, independent)
     end
     rows=Ref(0)
     matrices=zeros(ComplexF64, d, d, 3, blocks)
     power_stage!(ctx, matrices) do
         mask=power_walk(current[], model, rng, warmup, guide)
+        basis = Vector{KrylovAmplitude}(undef, d)
+        images = similar(basis)
         for i = 0:(M-1)
             j=(ctx.group1*M+i)÷width+1
             mask=power_walk(mask, model, rng, sweep, guide)
-            w=1/guide(mask)
+            w=guide(mask)
+            for k in 1:d
+                basis[k] = value(mask, k-1)
+                images[k] = image(mask, k)
+            end
             for a = 1:d, b = 1:d
-                weight=w*scales[a]*scales[b]
-                matrices[a, b, 1, j]+=weight*conj(value(mask, a-1))*value(mask, b-1)
-                matrices[a, b, 2, j]+=weight*conj(value(mask, a-1))*image(mask, b)
-                matrices[a, b, 3, j]+=weight*conj(image(mask, a))*image(mask, b)
+                shift = scales[a]+scales[b]
+                matrices[a,b,1,j] += power_moment(basis[a], basis[b], shift, w)
+                matrices[a,b,2,j] += power_moment(basis[a], images[b], shift, w)
+                matrices[a,b,3,j] += power_moment(images[a], images[b], shift, w)
             end
             independent && (rows[]+=cache.counts[mask])
         end
@@ -227,30 +248,33 @@ function stabilized_bin(
     sol=power_solve(total)
     leave=[power_solve(total-matrices[:, :, :, j]).second for j = 1:blocks]
     second_se=sqrt((blocks-1)/blocks)*norm(leave .- sum(leave)/blocks)
-    coeff=sol.c .* scales[1:d]
-    wave(x, offset) = sum(k->coeff[k]*value(x, k-1+offset*(independent ? 2 : 1)), 1:d)
-    function density(x)
+    coeff = power_coefficients(sol.c, scales)
+    polar_coeff = power_polar.(coeff)
+    scratch = similar(polar_coeff)
+    wave(x, offset) = power_wave!(scratch, polar_coeff, value, x, independent ? 2offset : offset)
+    function logdensity(x)
         trim_cache!()
-        return abs2(wave(x, 0))
+        return 2*wave(x, 0).logabs
     end
     refinement = gc ? GCRefinement(cache, coeff) : nothing
-    final_walk(x, n) = gc ? gc_final_walk(x, cache, final, n, density, wave, refinement) :
-                            power_walk(x, model, final, n, density)
+    final_walk(x, n) = gc ? gc_final_walk(x, cache, final, n, logdensity, wave, refinement) :
+                            power_walk(x, model, final, n, logdensity)
     stats=zeros(ComplexF64, gc ? 3blocks+2+2p.nsite : blocks+1)
     power_stage!(ctx, stats) do
         mask=zero(K)
         for attempt = 1:1024
             mask=gc ? power_start(K, cache, final; global_draw = iseven(attempt)) :
                  power_start(K, p, final)
-            density(mask)>0 && break
+            isfinite(logdensity(mask)) && break
         end
-        density(mask)>0 || error("Zero final-state amplitude")
+        isfinite(logdensity(mask)) || error("Zero final-state amplitude")
         mask=final_walk(mask, warmup)
         energy=zeros(ComplexF64, M)
         for j = 1:M
             mask=final_walk(mask, sweep)
             energy[j] = gc && haskey(refinement.energies, mask) ?
-                refinement.energies[mask] : wave(mask, 1)/wave(mask, 0)
+                refinement.energies[mask] : power_ratio(wave(mask, 1), wave(mask, 0))
+            isfinite(energy[j]) || error("Nonfinite final Lanczos local energy")
             b=(ctx.group1*M+j-1)÷width+1
             stats[b]+=energy[j]
             if gc
@@ -270,8 +294,7 @@ function stabilized_bin(
     variance=sol.second-E^2
     effective=real(stats[blocks+1])
     tau=N/(2effective)
-    pivot=sol.c[argmax(abs.(sol.c))]
-    normalized=conj.(coeff .* (conj(sign(pivot))/maximum(abs, coeff)))
+    normalized=conj.(coeff)
     row = (
         real(E),
         se,

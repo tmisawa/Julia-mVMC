@@ -64,6 +64,10 @@ antisymmetric pair matrix, the electron count must satisfy `N/2-S` even.
 This also applies to the initial state of stabilized Power-Lanczos.
 BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
 Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator.
+The stabilized estimator uses log magnitudes for guide weights, basis
+normalization, moment products and final sampling. The underlying Pfaffians
+and Hamiltonian images still need to fit in double precision. A constant
+series of real energies has `tau_int = 0.5`.
 Use at least eight samples per chain. The pooled sample count must allow
 4–16 equal blocks with at least two samples each. This partition must also
 be possible within each chain unless an independent operator is used.
