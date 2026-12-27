@@ -3675,6 +3675,35 @@ function calculate_oo_store_real!(
     end
 end
 
+# SR-CG consumes the first column and the diagonal of the stored Gram
+# matrix. Each sample contains sqrt(w) * O, with O[1] = 1. Multiplying by
+# its first entry supplies the second sqrt(w) in the first column.
+function _finalize_cg_moments!(oo::Vector{T}, store::Vector{T}, rows, start, count,
+                               reweight, threaded) where {T}
+    function accumulate_row!(i)
+        moment = zero(T)
+        diagonal = 0.0
+        @inbounds for sample in start:(start + count - 1)
+            offset = sample * rows
+            o = store[offset+i]
+            moment += reweight ? real(store[offset+1]) * o : o
+            diagonal += abs2(o)
+        end
+        oo[i] = moment
+        oo[rows+i] = diagonal
+    end
+    if vmc_inner_threading_enabled(rows, threaded)
+        Base.Threads.@threads :dynamic for i in 1:rows
+            accumulate_row!(i)
+        end
+    else
+        for i in 1:rows
+            accumulate_row!(i)
+        end
+    end
+    return nothing
+end
+
 """
     finalize_oo_store!(sr_opt_oo::Vector{ComplexF64}, sr_opt_o_store::Vector{ComplexF64},
                        sr_opt_size::Int, sample_size::Int)
@@ -3689,40 +3718,15 @@ function finalize_oo_store!(
     sample_size::Int,
     ;
     nsrcg::Bool = false,
+    reweight::Bool = false,
     threaded::Bool = false,
     sample_start::Int = 0,
 )
     size_2 = 2 * sr_opt_size
 
     if nsrcg
-        if vmc_inner_threading_enabled(size_2, threaded)
-            Base.Threads.@threads :dynamic for i = 1:size_2
-                sum_o = 0.0 + 0.0im
-                sum_abs2 = 0.0
-                @inbounds for s = 0:(sample_size-1)
-                    o = sr_opt_o_store[i+(sample_start+s)*size_2]
-                    sum_o += o
-                    sum_abs2 += abs2(o)
-                end
-                @inbounds begin
-                    sr_opt_oo[i] = sum_o
-                    sr_opt_oo[i+size_2] = ComplexF64(sum_abs2, 0.0)
-                end
-            end
-        else
-            @inbounds for i = 1:size_2
-                sum_o = 0.0 + 0.0im
-                sum_abs2 = 0.0
-                for s = 0:(sample_size-1)
-                    o = sr_opt_o_store[i+(sample_start+s)*size_2]
-                    sum_o += o
-                    sum_abs2 += abs2(o)
-                end
-                sr_opt_oo[i] = sum_o
-                sr_opt_oo[i+size_2] = ComplexF64(sum_abs2, 0.0)
-            end
-        end
-        return
+        return _finalize_cg_moments!(sr_opt_oo, sr_opt_o_store, size_2, sample_start,
+                                     sample_size, reweight, threaded)
     end
 
     if sample_size == 0
@@ -3755,38 +3759,13 @@ function finalize_oo_store_real!(
     sample_size::Int,
     ;
     nsrcg::Bool = false,
+    reweight::Bool = false,
     threaded::Bool = false,
     sample_start::Int = 0,
 )
     if nsrcg
-        if vmc_inner_threading_enabled(sr_opt_size, threaded)
-            Base.Threads.@threads :dynamic for i = 1:sr_opt_size
-                sum_o = 0.0
-                sum_oo = 0.0
-                @inbounds for s = 0:(sample_size-1)
-                    o = sr_opt_o_store[i+(sample_start+s)*sr_opt_size]
-                    sum_o += o
-                    sum_oo += o * o
-                end
-                @inbounds begin
-                    sr_opt_oo[i] = sum_o
-                    sr_opt_oo[i+sr_opt_size] = sum_oo
-                end
-            end
-        else
-            @inbounds for i = 1:sr_opt_size
-                sum_o = 0.0
-                sum_oo = 0.0
-                for s = 0:(sample_size-1)
-                    o = sr_opt_o_store[i+(sample_start+s)*sr_opt_size]
-                    sum_o += o
-                    sum_oo += o * o
-                end
-                sr_opt_oo[i] = sum_o
-                sr_opt_oo[i+sr_opt_size] = sum_oo
-            end
-        end
-        return
+        return _finalize_cg_moments!(sr_opt_oo, sr_opt_o_store, sr_opt_size, sample_start,
+                                     sample_size, reweight, threaded)
     end
 
     if sample_size == 0
@@ -3912,13 +3891,15 @@ end
     return nothing
 end
 
-function _finish_sr_samples!(sr, n, sample_start, count, all_complex, nsrcg)
+function _finish_sr_samples!(sr, n, sample_start, count, all_complex, params)
+    nsrcg = params.nsrcg != 0
+    reweight = params.reweight == 1
     if all_complex
         finalize_oo_store!(sr.sr_opt_oo, sr.sr_opt_o_store, n, count;
-                           nsrcg, threaded=true, sample_start)
+                           nsrcg, reweight, threaded=true, sample_start)
     else
         finalize_oo_store_real!(sr.sr_opt_oo_real, sr.sr_opt_o_store_real, n, count;
-                                nsrcg, threaded=true, sample_start)
+                                nsrcg, reweight, threaded=true, sample_start)
     end
     return nothing
 end
@@ -4578,7 +4559,7 @@ function vmc_main_cal!(
     if nvmc_cal_mode == 0 && use_sr_store
         ctimer_start!(c_timer, 45)
         _finish_sr_samples!(local_acc.sr_opt, sr_opt_size, sample_start, sample_size,
-                            all_complex, data.modpara.nsrcg != 0)
+                            all_complex, data.modpara)
         ctimer_stop!(c_timer, 45)
     end
 
@@ -4833,7 +4814,7 @@ function vmc_main_cal_fsz!(
     if nvmc_cal_mode == 0 && use_sr_store
         ctimer_start!(c_timer, 45)
         _finish_sr_samples!(local_acc.sr_opt, sr_opt_size, sample_start, sample_size,
-                            all_complex, data.modpara.nsrcg != 0)
+                            all_complex, data.modpara)
         ctimer_stop!(c_timer, 45)
     end
 

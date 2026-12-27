@@ -674,6 +674,41 @@ end
     @test all(isnan, stored[end-2n+1:end])
 end
 
+@testset "unit/vmc_main_cal: SR-CG reweights both stored moments" begin
+    M = MVMCOptimizers
+    n = 67
+    for complex_mode in (false, true), variant in (1, 2), threaded in ("0", "1")
+        withenv("JULIA_MVMC_INNER_THREADS" => threaded) do
+            rows = complex_mode ? 2n : n
+            sr = M.SROptData(n, 6, complex_mode)
+            oo = complex_mode ? sr.sr_opt_oo : sr.sr_opt_oo_real
+            store = complex_mode ? sr.sr_opt_o_store : sr.sr_opt_o_store_real
+            fill!(store, NaN)
+            fill!(oo, -1)
+            params = ModParaParameters(; nsrcg=variant, reweight=1)
+            weights = (0.25, 2.25, 0.0, 1.0)
+            mean = zeros(eltype(oo), rows)
+            diagonal = zeros(rows)
+            for (sample, w) in enumerate(weights)
+                deriv = [complex(sin(sample * i), cos(i + sample)) for i in 1:2n]
+                deriv[1] = 1
+                M._accumulate_sr_sample!(sr, deriv, w, 1.0 + 0.0im, sample, n,
+                                         complex_mode, true, false)
+                o = complex_mode ? deriv : real.(deriv[1:2:end])
+                mean .+= w .* o
+                diagonal .+= w .* abs2.(o)
+            end
+            M._finish_sr_samples!(sr, n, 1, length(weights), complex_mode, params)
+            @test oo[1] == sum(weights)
+            @test oo[1:rows] ≈ mean
+            @test oo[rows+1:2rows] ≈ diagonal
+            @test all(==(-1), oo[2rows+1:end])
+            M._finish_sr_samples!(sr, n, 6, 0, complex_mode, params)
+            @test all(iszero, oo[1:2rows])
+        end
+    end
+end
+
 @testset "unit/vmc_main_cal: threaded OO/store inner loops match sequential" begin
     sr_opt_size = 40
     size_2 = 2 * sr_opt_size

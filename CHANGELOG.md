@@ -42,6 +42,8 @@
 
 ### Fixed
 
+- Apply the full sample weight to SR-CG derivative averages when
+  `reweight = 1`, including real and complex stored samples.
 - Form the complex direct-SR matrix from stored derivatives with the
   same column-major BLAS product as C mVMC. This restores the imaginary
   signs of the off-diagonal entries and removes the scalar triple loop.
