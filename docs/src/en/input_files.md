@@ -23,8 +23,15 @@ This honors `MVMC_150_DRY_BIN` and `vmcdry.out` on PATH before using Julia.
 The native generator supports Hubbard chains with even `nelec` (or `ncond`),
 `Lsub` dividing `L`, hopping and density interactions through third neighbors,
 `U`, `mu`, a boundary angle `phase0` in degrees and `ComplexType`
-of 0 or 1. Use negative `NMPTrans` for antiperiodic signs. `OutputMode` defaults
-to `correlation` and can be set to `none`.
+of 0 or 1. Use negative `NMPTrans` for antiperiodic signs.
+
+`OutputMode` defaults to `correlation`. Use `none` to omit Green functions.
+Use `full` (also `all` or `raw`) to include every one-body operator and
+every ordered pair of these operators. This excludes hopping between
+distinct localized spins. For a Hubbard model with N sites the two-body
+file contains 16 N⁴ rows. Use a general orbital model for spin-changing
+matrix elements. The antiparallel solver uses the spin of the annihilation
+operator for both indices of a one-body measurement, as in C mVMC.
 
 For complex hopping, specify the real and imaginary parts separated by
 a comma. For example, `t = 1, 0.25` sets the forward hopping to

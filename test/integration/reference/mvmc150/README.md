@@ -137,5 +137,9 @@ For the [native input generator](../../standard.jl), run
 `output/zvo_out_001.dat` as `MODEL_out.dat`. The Kitaev case uses the
 couplings of the upstream Standard sample with three optimization steps
 and 100 samples per step.
+
+Run `OMP_NUM_THREADS=1 vmc.out -s full.in` in a clean directory without
+a restart file to reproduce the selected full one- and two-body rows.
+Set `MVMC_150_BIN` to compare both full measurement tables during testing.
 Set `MVMC_150_DRY_BIN` to the absolute path of the corresponding
 `vmcdry.out` to compare generated definitions during testing.
