@@ -24,7 +24,16 @@ The native generator supports Hubbard chains with even `nelec` (or `ncond`),
 `2Sz = 0`, `Lsub` dividing `L`, real hopping and density interactions through
 third neighbors, `U`, `mu`, `phase0` of 0 or 180 degrees and `ComplexType`
 of 0 or 1. Use negative `NMPTrans` for antiperiodic signs. `OutputMode` defaults
-to `correlation` and can be set to `none`. Other models require C StdFace.
+to `correlation` and can be set to `none`.
+
+For a spin-1/2 chain set `model = "Spin"`, specify `2Sz = 0` and omit
+`nelec`. Use `J`, `J'` and `J''` for exchange through third neighbors.
+For a Kondo chain set `model = "Kondo"`, use `J` for the on-site coupling
+and set `nelec` to the conduction electron count. The sum of `L` and
+`nelec` must be even. Both models accept XXZ couplings with equal `Jx`
+and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
+
+A short Hubbard chain example follows.
 
 ```text
 model = "Hubbard"

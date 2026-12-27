@@ -16,77 +16,115 @@ function merge_terms(terms::Vector{Pair{K,Float64}}; symmetric=false) where {K}
 end
 
 function chain_terms(p)
+    c = p.couplings
     hops = Pair{NTuple{4,Int},Float64}[]
     density = Pair{NTuple{2,Int},Float64}[]
-    for i in 0:p.n-1
-        if abs(p.mu) >= 1e-12
-            for spin in 0:1
-                push!(hops, (i, spin, i, spin) => p.mu)
+    hund, exchange = similar(density, 0), similar(density, 0)
+    function add_spin(i, j, coupling)
+        # StdFace_GeneralJ uses Hund and CoulombInter for the longitudinal
+        # part and Exchange for the transverse part of spin-1/2 exchange.
+        push!(density, (i, j) => -coupling.z / 4)
+        push!(hund, (i, j) => -coupling.z / 2)
+        push!(exchange, (i, j) => -coupling.xy / 2)
+    end
+    function add_field(i, mu)
+        for spin in 0:1
+            value = mu + (spin == 0 ? c.field : -c.field) / 2
+            abs(value) >= 1e-12 && push!(hops, (i, spin, i, spin) => value)
+        end
+    end
+    for cell in 0:p.n-1
+        if p.model == :spin
+            add_field(cell, 0.0)
+            # The single-ion term comes first, even if D = 0. A bond
+            # wrapping onto the same site then merges into this entry.
+            add_spin(cell, cell, (xy=0.0, z=c.anisotropy))
+            for d in 1:3
+                add_spin(cell, mod(cell + d, p.n), c.j[d])
             end
+            continue
+        end
+        i = cell + p.nlocal
+        add_field(i, c.mu)
+        if p.model == :kondo
+            add_spin(i, cell, c.j)
+            add_field(cell, 0.0)
         end
         for d in 1:3
-            wraps, j = divrem(i + d, p.n)
-            push!(density, (i, j) => p.v[d])
+            wraps, to = divrem(cell + d, p.n)
+            j = to + p.nlocal
+            push!(density, (i, j) => c.v[d])
             # StdFace_trans skips zero hoppings before merging. Coulomb
             # terms, even when zero, establish the ordering of later bonds.
-            abs(p.t[d]) < 1e-12 && continue
-            value = p.phase == 180 && isodd(wraps) ? -p.t[d] : p.t[d]
+            abs(c.t[d]) < 1e-12 && continue
+            value = p.phase == 180 && isodd(wraps) ? -c.t[d] : c.t[d]
             for spin in 0:1
                 push!(hops, (j, spin, i, spin) => value, (i, spin, j, spin) => value)
             end
         end
     end
-    return merge_terms(hops), merge_terms(density; symmetric=true)
+    symmetric(terms) = merge_terms(terms; symmetric=true)
+    return merge_terms(hops), symmetric(density), symmetric(hund), symmetric(exchange)
+end
+
+function write_pairs(emit, name, description, pairs)
+    isempty(pairs) && return
+    emit(name, lowercase(name) * ".def") do io
+        header(io, "N" * name, length(pairs), description)
+        for ((i, j), value) in pairs
+            @printf(io, "%5d %5d %25.15f\n", i, j, value)
+        end
+    end
 end
 
 function write_hamiltonian(emit, p)
-    n = p.n
     emit("LocSpin", "locspn.def") do io
-        header(io, "NlocalSpin", 0, "========i_1LocSpn_0IteElc ======"; width=32)
-        for i in 0:n-1
-            @printf(io, "%5d  %5d\n", i, 0)
+        header(io, "NlocalSpin", p.nlocal, "========i_1LocSpn_0IteElc ======"; width=32)
+        for i in 0:p.nsite-1
+            @printf(io, "%5d  %5d\n", i, Int(i < p.nlocal))
         end
     end
-    hops, density = chain_terms(p)
+    hops, density, hund, exchange = chain_terms(p)
     emit("Trans", "trans.def") do io
         header(io, "NTransfer", length(hops), "========i_j_s_tijs======"; width=24)
         for (indices, value) in hops
             @printf(io, "%5d %5d %5d %5d %25.15f %25.15f\n", indices..., value, 0.0)
         end
     end
-    if abs(p.u) > 1e-6
+    if p.model != :spin && abs(p.couplings.u) > 1e-6
         emit("CoulombIntra", "coulombintra.def") do io
-            header(io, "NCoulombIntra", n, "================== CoulombIntra ================")
-            for i in 0:n-1
-                @printf(io, "%5d %25.15f\n", i, p.u)
+            header(io, "NCoulombIntra", p.n, "================== CoulombIntra ================")
+            for i in p.nlocal:p.nsite-1
+                @printf(io, "%5d %25.15f\n", i, p.couplings.u)
             end
         end
     end
-    if !isempty(density)
-        emit("CoulombInter", "coulombinter.def") do io
-            header(io, "NCoulombInter", length(density), "================== CoulombInter ================")
-            for ((i, j), value) in density
-                @printf(io, "%5d %5d %25.15f\n", i, j, value)
-            end
-        end
-    end
+    write_pairs(emit, "CoulombInter", "================== CoulombInter ================", density)
+    write_pairs(emit, "Hund", "=============== Hund coupling ===============", hund)
+    write_pairs(emit, "Exchange", "====== ExchangeCoupling coupling ============", exchange)
 end
 
 function write_correlations(emit, p)
+    # Measure from the origin of each layer. Omit hopping between distinct
+    # localized spins. Kondo still requests both mixed-layer blocks.
+    origins = 0:p.n:p.nsite-1
     emit("OneBodyG", "greenone.def") do io
-        header(io, "NCisAjs", 2p.n, "======== Green functions ======"; width=31)
-        for s in 0:1, j in 0:p.n-1
-            @printf(io, "%5d %5d %5d %5d\n", 0, s, j, s)
+        count = 2 * (p.layers * p.nsite - max(0, p.nlocal - 1))
+        header(io, "NCisAjs", count, "======== Green functions ======"; width=31)
+        for i in origins, s in 0:1, j in 0:p.nsite-1
+            i != j && max(i, j) < p.nlocal && continue
+            @printf(io, "%5d %5d %5d %5d\n", i, s, j, s)
         end
     end
     emit("TwoBodyG", "greentwo.def") do io
-        header(io, "NCisAjsCktAltDC", 6p.n, "======== Green functions for Sq AND Nq ======")
-        for s in 0:1, t in 0:1, j in 0:p.n-1, u in 0:1
+        count = 6 * p.layers * p.nsite
+        header(io, "NCisAjsCktAltDC", count, "======== Green functions for Sq AND Nq ======")
+        for i in origins, s in 0:1, t in 0:1, j in 0:p.nsite-1, u in 0:1
             if s == t
-                row = (0, s, 0, s, j, u, j, u)
+                row = (i, s, i, s, j, u, j, u)
             else
                 u == t || continue
-                row = (0, s, j, s, j, t, 0, t)
+                row = (i, s, j, s, j, t, i, t)
             end
             @printf(io, "%5d %5d %5d %5d %5d %5d %5d %5d\n", row...)
         end
@@ -99,55 +137,71 @@ function orbital(i, j, n, sub)
     return origin * n + mod(j - i + origin, n)
 end
 
-function write_variational(emit, p)
-    n, sub = p.n, p.sub
+function write_density_factors(emit, p)
     # With momentum projection the density factors have full translation symmetry.
-    density_sub = abs(p.parameters.NMPTrans) == 1 ? sub : 1
+    sub = abs(p.parameters.NMPTrans) == 1 ? p.sub : 1
+    # Index 0 is fixed for every factor involving a localized spin.
+    fixed = Int(p.nlocal > 0)
+    count = p.model == :spin ? 1 : fixed + sub
     emit("Gutzwiller", "gutzwilleridx.def") do io
-        header(io, "NGutzwillerIdx", density_sub, ""; complex_type=0)
-        for i in 0:n-1
-            @printf(io, "%5d  %5d\n", i, mod(i, density_sub))
+        header(io, "NGutzwillerIdx", count, ""; complex_type=0)
+        for i in 0:p.nsite-1
+            id = i < p.nlocal ? 0 : fixed + mod(i - p.nlocal, sub)
+            @printf(io, "%5d  %5d\n", i, id)
         end
-        write_flags(io, density_sub)
+        write_flags(io, count, fixed)
     end
     emit("Jastrow", "jastrowidx.def") do io
         # StdFace symmetrizes the orbital indices and numbers distinct
         # unordered pairs in order of first appearance in the lower triangle.
-        key(i, j) = min(orbital(i, j, n, density_sub), orbital(j, i, n, density_sub))
+        key(i, j) = min(orbital(i, j, p.n, sub), orbital(j, i, p.n, sub))
         ids = Dict{Int,Int}()
-        for i in 1:n-1, j in 0:i-1
-            get!(ids, key(i, j), length(ids))
+        for i in p.nlocal:p.nsite-1, j in p.nlocal:i-1
+            get!(ids, key(i, j), fixed + length(ids))
         end
-        header(io, "NJastrowIdx", length(ids), ""; complex_type=0)
-        for i in 0:n-1, j in 0:n-1
+        header(io, "NJastrowIdx", fixed + length(ids), ""; complex_type=0)
+        for i in 0:p.nsite-1, j in 0:p.nsite-1
             i == j && continue
-            @printf(io, "%5d  %5d  %5d\n", i, j, ids[key(i, j)])
+            id = min(i, j) < p.nlocal ? 0 : ids[key(i, j)]
+            @printf(io, "%5d  %5d  %5d\n", i, j, id)
         end
-        write_flags(io, length(ids))
+        write_flags(io, fixed + length(ids), fixed)
     end
+end
+
+function write_variational(emit, p)
+    write_density_factors(emit, p)
+    n, sub = p.n, p.sub
     emit("Orbital", "orbitalidx.def") do io
-        header(io, "NOrbitalIdx", n * sub, ""; complex_type=p.complex_type)
-        for i in 0:n-1, j in 0:n-1
-            @printf(io, "%5d  %5d  %5d", i, j, orbital(i, j, n, sub))
-            p.phase == 180 && @printf(io, "  %5d", j < i ? -1 : 1)
+        count = n * sub * p.layers^2
+        header(io, "NOrbitalIdx", count, ""; complex_type=p.complex_type)
+        for i in 0:p.nsite-1, j in 0:p.nsite-1
+            li, x = divrem(i, n)
+            lj, y = divrem(j, n)
+            # Kondo stores (local,local), (itinerant,local),
+            # (local,itinerant), (itinerant,itinerant) for each cell pair.
+            id = orbital(x, y, n, sub) * p.layers^2 + lj * p.layers + li
+            @printf(io, "%5d  %5d  %5d", i, j, id)
+            p.phase == 180 && @printf(io, "  %5d", y < x ? -1 : 1)
             println(io)
         end
-        write_flags(io, n * sub)
+        write_flags(io, count)
     end
     emit("TransSym", "qptransidx.def") do io
         header(io, "NQPTrans", sub, "======== TrIdx_TrWeight_and_TrIdx_i_xi ======")
         for k in 0:sub-1
             println(io, k, "    1.00000")
         end
-        for k in 0:sub-1, i in 0:n-1
-            sign = p.phase == 180 && i + k >= n ? -1 : 1
-            @printf(io, "%5d  %5d  %5d  %5d\n", k, i, mod(i + k, n), sign)
+        for k in 0:sub-1, i in 0:p.nsite-1
+            layer, x = divrem(i, n)
+            sign = p.phase == 180 && x + k >= n ? -1 : 1
+            @printf(io, "%5d  %5d  %5d  %5d\n", k, i, layer * n + mod(x + k, n), sign)
         end
     end
 end
 
-function write_flags(io, count)
+function write_flags(io, count, fixed=0)
     for i in 0:count-1
-        @printf(io, "%5d  %5d\n", i, 1)
+        @printf(io, "%5d  %5d\n", i, Int(i >= fixed))
     end
 end

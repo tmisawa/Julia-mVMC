@@ -17,15 +17,15 @@ Julia port of the [mVMC](https://github.com/issp-center-dev/mVMC) (many-variable
 | MPI parallelization | 🧪 Partially verified / smoke-tested | Direct SR and normal Green measurements support multiple OptTrans sectors with spin-conserving or general orbitals. Spin-conserving Lanczos can also split multiple OptTrans sectors. FSZ first-step Lanczos distributes samples within each chain and requires OptTrans off. FSZ has no spin projection. SR-CG requires `NSplitSize = 1`. |
 
 The [command-line guide](docs/mvmc-1.5.0.md) covers Expert and MultiDef jobs,
-Standard mode for Hubbard chains, and the Julia greenr2k, ComplexUHF
+Standard mode for Hubbard, spin and Kondo chains, and the Julia greenr2k, ComplexUHF
 and respack2wan90 tools. For a prepared input directory, run
 `julia --project=. tool/vmc.jl -e namelist.def initial.def` from the workspace
 or use absolute paths for both the project and the script.
 
-For a Hubbard chain, run `julia --project=. tool/vmc.jl -s stan.in` in
+For a Hubbard, spin or Kondo chain, run `julia --project=. tool/vmc.jl -s stan.in` in
 a working directory for the calculation. To generate only the Expert files
 with Julia, use `julia --project=. tool/vmcdry.jl stan.in`.
-See the [example input](test/integration/reference/mvmc150/standard/hubbard.in).
+See the [example inputs](test/integration/reference/mvmc150/standard).
 
 ## Installation
 

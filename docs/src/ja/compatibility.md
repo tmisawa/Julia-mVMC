@@ -53,7 +53,7 @@ BackFlow は電子数固定の系で物理量測定、直接法 SR、第1ステ�
 電子数固定の安定化 Power-Lanczos は `NLanczosEstimatorMode=1` で実行します。第1ステップはグランドカノニカルと、実数系の別演算子にも対応します。GMP/MPFR による再計算は
 `MVMC_150_BIN` に外部の C 版 1.5.0 を指定して `run_mvmc_150` で実行できます。
 Standard モードの `tool/vmc.jl -s` は `MVMC_150_DRY_BIN`、PATH 上の `vmcdry.out`
-の順で入力生成を試みます。どちらもない場合、Hubbard 鎖は Julia で入力を生成します。
+の順で入力生成を試みます。どちらもない場合、Hubbard 鎖、スピン鎖、近藤格子鎖は Julia で入力を生成します。
 [入力ファイル](input_files.md)を参照してください。
 
 従来の回帰テストの基準は mVMC 1.4.0 (`v1.4.0`, `e83aa6cb`; nested StdFace `6fa4ef1f`,
