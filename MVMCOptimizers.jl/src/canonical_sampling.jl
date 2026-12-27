@@ -85,18 +85,21 @@ end
 
 function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
     check = updates.check
-    if check !== nothing && !hop && !check.options.check_pf
-        check = nothing
+    legacy_check = check !== nothing && cache.anti && (hop || check.options.check_pf)
+    force_reject = check !== nothing && check.options.check_reject
+    if legacy_check || force_reject
+        bf_check_snapshot!(check, updates, cache, mask, hop)
     end
-    check === nothing || bf_check_snapshot!(check, updates, cache, mask, hop)
     psi, proj = bf_trial!(updates, cache, mask, proposed)
     optimized = updates.path === :optimized
     lognew = log(abs(psi)) + proj
-    accepted = log(rng_real2(rng)) < 2*(lognew-logold)
+    # The rejection diagnostic consumes the same uniform deviate as the
+    # sampler, then checks that the accepted reference stayed intact.
+    accepted = log(rng_real2(rng)) < 2*(lognew-logold) && !force_reject
     accepted && bf_accept!(updates, cache, proposed)
-    if check !== nothing
+    if legacy_check || force_reject
         accepted || bf_check_reject!(check, updates, mask)
-        bf_check_legacy!(check, updates, proposed, psi, hop, accepted, optimized)
+        legacy_check && bf_check_legacy!(check, updates, proposed, psi, hop, accepted, optimized)
     end
     return lognew, accepted
 end

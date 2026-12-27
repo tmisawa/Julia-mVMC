@@ -3,6 +3,8 @@
 # (which may belong to a different configuration) modify the reference.
 mutable struct BFUpdates{K}
     check::Union{Nothing,BFUpdateCheck}
+    force_pf::Bool
+    force_inverse::Bool
     anchor::Union{Nothing,K}
     regular::Bool
     path::Symbol
@@ -27,10 +29,11 @@ mutable struct BFUpdates{K}
     work::Matrix{ComplexF64}
 end
 
-function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing) where {K}
+function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing) where {K}
     k = min(n-1, kfull-1)
     return BFUpdates{K}(
-        check, nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
+        check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_inverse,
+        nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, n, n), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, n, 2k, nq),
@@ -212,7 +215,10 @@ function bf_low_rank!(u, cache, current, proposed, L)
     ctimer_start!(timer, 61)
     psi = bf_try_pf!(u, cache, parity)
     ctimer_stop!(timer, 61)
-    if psi === nothing
+    if !cache.anti && u.check !== nothing
+        bf_check_fsz_trial!(u.check, u, current, proposed, psi)
+    end
+    if psi === nothing || u.force_pf
         u.path = :fallback
         return nothing
     end
@@ -269,7 +275,8 @@ end
 function bf_accept!(u, cache, proposed)
     timer = cache.backflow.timer
     ctimer_start!(timer, 63)
-    if u.path !== :optimized || !all(q -> bf_commit_component!(u, q), eachindex(u.pf))
+    if u.path !== :optimized || u.force_inverse ||
+       !all(q -> bf_commit_component!(u, q), eachindex(u.pf))
         u.anchor = nothing
         id = u.path === :direct ? 8 : 9
     else
@@ -279,6 +286,9 @@ function bf_accept!(u, cache, proposed)
         copyto!(u.labels, 1, cache.config.ele_idx, 1, length(u.labels))
         u.accepted += 1
         u.anchor = proposed
+        if !cache.anti && u.check !== nothing && u.check.options.check_inverse
+            bf_check_fsz_inverse!(u.check, u, proposed)
+        end
     end
     ctimer_stop!(timer, 63)
     timer.profile === nothing || cache.anti || (timer.profile.paths[id] += 1)

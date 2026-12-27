@@ -142,6 +142,25 @@ Julia API では `MVMC_C_TIMER=1` も指定してください。ランク 0 の�
 評価します（`direct-full`）。すべての提案を全分解で評価して比較するには
 1 を指定します。サンプリングとグリーン関数に同じ閾値を適用します。
 
+一般軌道の BackFlow では、ランク 0 で以下の環境変数を `1` に設定して
+列更新の各段階を検査できます。検査では追加の全計算を行い、不一致で停止します。
+
+| 変数 | 検査内容または動作 |
+|---|---|
+| `MVMC_BF_FSZ_AFFECTED_CHECK` | 変更されたペアに更新漏れがないか検査 |
+| `MVMC_BF_FSZ_MATRIX_FREE_CHECK` | 選択列と更新後の Pfaffian を全計算と照合 |
+| `MVMC_BF_FSZ_GREEN_REBUILD_CHECK` | 変更しなかったペアを含む候補の Slater 行列要素を照合 |
+| `MVMC_BF_FSZ_PF_UPDATE_CHECK` | 各 Pfaffian と射影振幅を許容値 `1e-10` で照合 |
+| `MVMC_BF_FSZ_INV_UPDATE_CHECK` | 採択時の Pfaffian と逆行列を照合。逆行列の許容値は `1e-9` |
+| `MVMC_BF_FSZ_PF_UPDATE_FORCE_FALLBACK` | Pfaffian の更新を試した後に全計算を強制 |
+| `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | 採択時に逆行列を破棄し、次に使うときに再計算 |
+| `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | 全提案を棄却して保存状態が変わらないか検査 |
+
+最後の設定ではサンプリングが変わります。全提案を棄却した計算結果を物理量の
+推定に使わないでください。許容値との比較には絶対差を `max(1, abs(参照値))`
+で割った値を使います。丸め誤差や全計算に切り替える条件によって検査結果が
+異なることがあります。
+
 回数は Julia での処理を数えます。振幅の再利用で行列計算を省いたり、
 分割したチェーンの代表ランクが提案を処理したりするため、C 版と差が出ます。
 C 1.5.0 で `[940]`～`[944]` が 0 のままとなる複素数のホップも集計します。

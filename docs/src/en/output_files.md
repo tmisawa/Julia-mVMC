@@ -148,6 +148,26 @@ or the electron count, Julia uses the full evaluation (`direct-full`).
 Set it to 1 to compare against full evaluations throughout. The same
 threshold applies to sampling and Green functions.
 
+For general BackFlow orbitals, set the following environment variables to
+`1` on rank zero to check individual stages of a column update. These
+checks add full evaluations and stop on a mismatch.
+
+| Variable | Check or action |
+|---|---|
+| `MVMC_BF_FSZ_AFFECTED_CHECK` | Check that no changed pair was omitted. |
+| `MVMC_BF_FSZ_MATRIX_FREE_CHECK` | Compare selected columns and updated Pfaffians with a full build. |
+| `MVMC_BF_FSZ_GREEN_REBUILD_CHECK` | Compare entries of the trial Slater matrix, including unchanged pairs. |
+| `MVMC_BF_FSZ_PF_UPDATE_CHECK` | Check each Pfaffian and the projected amplitude to a scaled tolerance of `1e-10`. |
+| `MVMC_BF_FSZ_INV_UPDATE_CHECK` | Check the accepted Pfaffians and the inverse entries, with an inverse tolerance of `1e-9`. |
+| `MVMC_BF_FSZ_PF_UPDATE_FORCE_FALLBACK` | Force a full evaluation after trying the Pfaffian update. |
+| `MVMC_BF_FSZ_INV_UPDATE_FORCE_FALLBACK` | Discard the inverse on acceptance and rebuild it on the next use. |
+| `MVMC_BF_FSZ_SAMPLING_REJECT_CHECK` | Reject every trial and verify that the accepted state stays intact. |
+
+The last switch changes sampling. Do not use results from a forced-rejection
+run for physical estimates. The scaled comparisons divide each absolute
+difference by `max(1, abs(reference))`. Differences in roundoff or in when
+the sampler falls back to a full calculation can affect these checks.
+
 The counters measure work done in Julia. Cached amplitudes can skip matrix
 builds, and a split chain can run proposals on one rank. Julia counts complex
 hops even where C 1.5.0 leaves `[940]`–`[944]` at zero.

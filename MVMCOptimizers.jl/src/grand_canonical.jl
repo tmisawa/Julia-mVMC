@@ -115,10 +115,10 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
     nt = min(abs(data.modpara.nmp_trans), length(data.para_qp_trans))
     boundary_zero = data.modpara.grand_canonical &&
                     gc_zero_translation_sum(view(data.para_qp_trans, 1:nt))
-    check = bf_checks === nothing ? nothing : BFUpdateCheck(data, bf_checks)
+    check = bf_check_workspace(data, bf_checks)
     updates = bf_path in (:fsz, :legacy) ?
         BFUpdates(K, 2data.modpara.nelec, length(data.qp_weights.qp_full_weight),
-                  data.modpara.nsite, kfull, check) : nothing
+                  data.modpara.nsite, kfull, check, bf_checks) : nothing
     if bf_path === :fsz && timer.profile !== nothing
         timer.profile.kfull = kfull
     end

@@ -9,17 +9,38 @@ Base.@kwdef mutable struct BFPfCounts
     maxdev::Float64 = 0.0
 end
 
-struct BFCheckOptions
-    rank::Int
-    check_pf::Bool
-    dump::String
-    hopping::BFPfCounts
-    exchange::BFPfCounts
+Base.@kwdef struct BFCheckOptions
+    rank::Int = 0
+    check_pf::Bool = false
+    check_inverse::Bool = false
+    check_affected::Bool = false
+    check_columns::Bool = false
+    check_green::Bool = false
+    check_reject::Bool = false
+    force_pf::Bool = false
+    force_inverse::Bool = false
+    dump::String = ""
+    hopping::BFPfCounts = BFPfCounts()
+    exchange::BFPfCounts = BFPfCounts()
 end
 
 bf_debug_switch(name) = occursin(r"^\s*[+-]?0*[1-9]", get(ENV, name, ""))
 
+function bf_fsz_check_options(ctx)
+    names = ("PF_UPDATE_CHECK", "INV_UPDATE_CHECK", "AFFECTED_CHECK",
+             "MATRIX_FREE_CHECK", "GREEN_REBUILD_CHECK", "SAMPLING_REJECT_CHECK",
+             "PF_UPDATE_FORCE_FALLBACK", "INV_UPDATE_FORCE_FALLBACK")
+    flags = Int[bf_debug_switch("MVMC_BF_FSZ_" * name) for name in names]
+    bcast!(ctx, flags)
+    all(iszero, flags) && return nothing
+    return BFCheckOptions(check_pf=Bool(flags[1]), check_inverse=Bool(flags[2]),
+        check_affected=Bool(flags[3]), check_columns=Bool(flags[4]),
+        check_green=Bool(flags[5]), check_reject=Bool(flags[6]),
+        force_pf=Bool(flags[7]), force_inverse=Bool(flags[8]))
+end
+
 function bf_check_options(ctx, path)
+    path === :fsz && return bf_fsz_check_options(ctx)
     path === :legacy || return nothing
     dump = get(ENV, "MVMC_BF_SAMPLER_REBUILD_CHECK", "")
     flags = Int(bf_debug_switch("MVMC_BF_PF_UPDATE_CHECK")) + 2Int(!isempty(dump))
@@ -31,7 +52,16 @@ function bf_check_options(ctx, path)
         dump = MPI.bcast(dump, 0, ctx.comm0)::String
     end
     rank = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
-    return BFCheckOptions(rank, isodd(flags), dump, BFPfCounts(), BFPfCounts())
+    return BFCheckOptions(; rank, check_pf=isodd(flags), dump)
+end
+
+bf_check_rows(opts) = opts.check_affected || opts.check_columns || opts.check_green
+
+function bf_check_workspace(data, opts)
+    opts === nothing && return nothing
+    opts.check_pf || opts.check_inverse || opts.check_reject ||
+        bf_check_rows(opts) || !isempty(opts.dump) || return nothing
+    return BFUpdateCheck(data, opts)
 end
 
 Base.@kwdef mutable struct BFRebuildStats
@@ -81,7 +111,8 @@ function BFUpdateCheck(data, options)
         zeros(Int, n), zeros(ComplexF64, n, n), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, nq), falses(nq), zeros(Int, m), zeros(Int, n),
         zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
-        zeros(ComplexF64, isempty(options.dump) ? 0 : nq*m*m), BFRebuildStats())
+        zeros(ComplexF64, isempty(options.dump) && !bf_check_rows(options) ? 0 : nq*m*m),
+        BFRebuildStats())
 end
 
 function bf_check_snapshot!(check, u, cache, mask, hop)
@@ -90,7 +121,7 @@ function bf_check_snapshot!(check, u, cache, mask, hop)
     copyto!(check.old_labels, u.labels)
     copyto!(check.old_pf, u.pf)
     copyto!(check.old_inverse, u.inverse)
-    if hop && !isempty(check.old_slater)
+    if hop && !isempty(check.options.dump)
         cfg = gc_config!(check, mask)
         bf_slater!(check, cfg, length(u.labels), cache.data.modpara.nsite)
         copyto!(check.old_slater, check.slater)
@@ -106,11 +137,15 @@ function bf_check_reject!(check, u, mask)
 end
 
 function bf_check_rebuild!(check, proposed)
-    n = length(check.old_labels)
     cfg = gc_config!(check, proposed)
-    bf_slater!(check, cfg, n, check.data.modpara.nsite)
+    bf_slater!(check, cfg, length(check.old_labels), check.data.modpara.nsite)
+    return bf_check_factor!(check)
+end
+
+function bf_check_factor!(check)
+    n = length(check.old_labels)
     for q in eachindex(check.pf)
-        check.pf[q], check.regular[q] = gc_component!(check, cfg.ele_idx, n, q, check)
+        check.pf[q], check.regular[q] = gc_component!(check, check.config.ele_idx, n, q, check)
     end
     return nothing
 end
@@ -154,7 +189,7 @@ function bf_check_legacy!(check, u, proposed, psi, hop, accepted, optimized)
 end
 
 function bf_check_report(io, check)
-    check.options.check_pf && check.options.rank == 0 || return
+    check.anti && check.options.check_pf && check.options.rank == 0 || return
     label = get_all_complex_flag(check.data) ? "complex" : "real"
     h, e = check.options.hopping, check.options.exchange
     @printf(io, "info: BF pf-update check (%s, rank=0): hopping proposal=%d accept=%d reject=%d maxdev=%.3e; exchange proposal=%d accept=%d reject=%d maxdev=%.3e (tolerance warnings hopping=%d exchange=%d)\n",
@@ -250,5 +285,86 @@ function bf_write_rebuild!(ctx, check)
         end
     end
     check.rebuild = BFRebuildStats()
+    return nothing
+end
+
+# FSZ proposals are evaluated in the original label order. Check the
+# selected columns and all omitted entries against independent Slater
+# tables before a trial can overwrite the accepted labels.
+function bf_check_fsz_columns!(check, u, current, proposed)
+    n, L = length(u.labels), check.data.modpara.nsite
+    opts = check.options
+    compare_unchanged = opts.check_affected || opts.check_green
+    if compare_unchanged
+        cfg = gc_config!(check, current)
+        bf_slater!(check, cfg, n, L)
+        copyto!(check.old_slater, check.slater)
+    end
+    cfg = gc_config!(check, proposed)
+    bf_slater!(check, cfg, n, L)
+    for q in eachindex(u.pf), (r, a) in enumerate(u.trial)
+        j = u.positions[a+1]
+        for (i, b) in enumerate(u.trial)
+            full = gc_slater(check, q, a, b)
+            if j != 0 && (opts.check_green || opts.check_columns)
+                u.columns[i,j,q] == full ||
+                    error("BackFlow FSZ trial column mismatch qp=$(q-1) row=$(i-1) column=$(r-1)")
+            elseif j == 0 && compare_unchanged && u.positions[b+1] == 0
+                before = check.old_slater[((q-1)*2L+a)*2L+b+1]
+                before == full ||
+                    error("BackFlow FSZ omitted a changed pair qp=$(q-1) row=$(i-1) column=$(r-1)")
+            end
+        end
+    end
+    return nothing
+end
+
+function bf_check_fsz_pfs(pf, ref)
+    for q in eachindex(pf, ref)
+        err = bf_check_reldiff(pf[q], ref[q])
+        err <= 1e-10 || error("BackFlow FSZ Pfaffian mismatch qp=$(q-1) error=$err")
+    end
+    return nothing
+end
+
+function bf_check_fsz_trial!(check, u, current, proposed, psi)
+    opts = check.options
+    bf_check_rows(opts) && bf_check_fsz_columns!(check, u, current, proposed)
+    psi === nothing && return
+    (opts.check_pf && !u.force_pf) || opts.check_columns || return
+    if bf_check_rows(opts)
+        # The column oracle has already materialized the candidate.
+        bf_check_factor!(check)
+    else
+        bf_check_rebuild!(check, proposed)
+    end
+    bf_check_fsz_pfs(u.candidate, check.pf)
+    if opts.check_pf && !u.force_pf
+        full = zero(ComplexF64)
+        for q in eachindex(check.pf)
+            full += gc_weights(check)[q]*check.pf[q]
+        end
+        err = bf_check_reldiff(psi, full)
+        err <= 1e-10 || error("BackFlow FSZ projected amplitude mismatch error=$err")
+    end
+    return nothing
+end
+
+function bf_check_fsz_inverse!(check, u, proposed)
+    # If both checks are active the independent inverse already belongs
+    # to this trial. No other probe runs between proposal and acceptance.
+    if !check.options.check_pf && !check.options.check_columns
+        bf_check_rebuild!(check, proposed)
+    end
+    bf_check_fsz_pfs(u.pf, check.pf)
+    for q in eachindex(u.pf)
+        check.regular[q] || error("BackFlow FSZ inverse reference is singular qp=$(q-1)")
+        for j in axes(u.inverse,2), i in axes(u.inverse,1)
+            err = bf_check_reldiff(u.inverse[i,j,q], check.inverse[i,j,q])
+            err <= 1e-9 || error(
+                "BackFlow FSZ inverse mismatch qp=$(q-1) row=$(i-1) column=$(j-1) error=$err",
+            )
+        end
+    end
     return nothing
 end
