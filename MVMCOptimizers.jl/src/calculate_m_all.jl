@@ -3,16 +3,14 @@ Calculate Pfaffian and inverse matrix from Slater elements.
 
 Implements calculateMAll_fcmp / calculate_m_all_real / FSZ variants which
 compute Pfaffian and inverse matrix for a given electron configuration.
-Uses PfaPack (external dep) for LTL decomposition + utu2 routines, and
-local workspace.jl (same module) for thread-local buffers.
+Uses the local factorization and inverse kernels with PfaPack's utu2pfa
+and thread-local buffers from workspace.jl.
 
 Reference implementation:
 - C code: mVMC/src/mVMC/matrix.c:285-387
 """
 
 using LinearAlgebra
-using PfaPack: cimpl_utu2inv!, utu2pfa, utu2inv!
-using PfaPack: julia_zsktf2!, julia_dsktf2!, julia_zsktf2_turbo!
 using Base.Threads
 
 include("ordinary_pivot.jl")
@@ -155,7 +153,6 @@ function calculate_m_all_child_fcmp!(
     # Output: inv_m contains the inverse matrix
 
     _ordinary_utu2inv_complex_c_order!(n_size, inv_m, n_size, iwork, v_t, m_work, n_size)
-    #cimpl_utu2inv!(n_size, inv_m, n_size, iwork, v_t, m_work, n_size)
 
     # C implementation applies M_ZSCAL(&nsq, &minus_one, invM, &one) for row-major
     # to column-major conversion: InvM -> -InvM

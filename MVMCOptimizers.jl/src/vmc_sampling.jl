@@ -1011,9 +1011,6 @@ function calculate_m_all_fcmp!(
     return info
 end
 
-# Note: calculate_m_all_fsz! is defined later in this file (around line 2490)
-# using direct julia_zsktf2!, utu2pfa, cimpl_utu2inv! calls.
-
 """
     calculate_new_pf_m2!(ma::Int, s::Int, pf_m_new::Vector{ComplexF64},
                         ele_idx::Vector{Int}, qp_start::Int, qp_end::Int,
@@ -2915,8 +2912,8 @@ function calculate_m_all_fsz!(
         work_vec = thread_ws.v_t_complex
         buf_m = thread_ws.buf_m_complex
 
-        # Call the LTL factorization (zsktf2) - only needs matrix and pivot array
-        info = julia_zsktf2!(inv_m, iwork)
+        # C's full skew factorization is shared by the two spin layouts.
+        info = _ordinary_zsktf2_c_order!(inv_m, iwork)
         _full_skew_usable(info, inv_m) || return info
 
         # Calculate Pfaffian using utu2pfa(n, a, lda, ipiv)
@@ -2925,9 +2922,7 @@ function calculate_m_all_fsz!(
             return qp_local
         end
 
-        # Calculate inverse matrix
-        # cimpl_utu2inv!(n, a, lda, ipiv, work, buf, ldb)
-        cimpl_utu2inv!(n_size, inv_m, n_size, iwork, work_vec, buf_m, n_size)
+        _ordinary_utu2inv_complex_c_order!(n_size, inv_m, n_size, iwork, work_vec, buf_m, n_size)
 
         # Negate (InvM = -InvM)
         @inbounds for i = 1:n_size
@@ -4531,11 +4526,11 @@ function calculate_m_all_fsz_real!(
                 slater_offset + rsi * n_site2 + rsj + 1
             ]
         end
-        info = julia_dsktf2!(inv_m, thread_ws.iwork)
+        info = _ordinary_dsktf2_c_order!(inv_m, thread_ws.iwork)
         _full_skew_usable(info, inv_m) || return info
         pfaff = utu2pfa(n_size, inv_m, n_size, thread_ws.iwork)
         !isfinite(pfaff) && return qp_local
-        cimpl_utu2inv!(n_size, inv_m, n_size, thread_ws.iwork,
+        _ordinary_utu2inv_real_c_order!(n_size, inv_m, n_size, thread_ws.iwork,
             thread_ws.v_t_real, thread_ws.buf_m_real, n_size)
         inv_m .*= -1
         info > 0 && !all(isfinite, inv_m) && return qp_local

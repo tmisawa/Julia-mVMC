@@ -210,9 +210,9 @@ end
     test_update_qp_weight()
     test_init_qp_weight_trigonometric()
 
-    @testset "GC spin quadrature with translation projection" begin
+    @testset "Spin quadrature with translation projection, GC=$gc" for gc in (false, true)
         data = ExpertModeData()
-        data.modpara.grand_canonical = true
+        data.modpara.grand_canonical = gc
         data.modpara.nsp_gauss_leg = 8
         data.modpara.nsp_stot = 1
         data.modpara.nmp_trans = 4

@@ -96,3 +96,34 @@ end
         end
     end
 end
+
+@testset "FSZ and antiparallel full factorizations agree in the same label order" begin
+    M = MVMCOptimizers
+    for T in (Float64, ComplexF64), n in (2, 3, 5, 9)
+        data = ExpertModeData()
+        data.modpara = ModParaParameters(nsite=n, nelec=n)
+        real_mode = T === Float64
+        child! = real_mode ? M.calculate_m_all_child_real! : M.calculate_m_all_child_fcmp!
+        fsz! = real_mode ? M.calculate_m_all_fsz_real! : M.calculate_m_all_fsz!
+        state = M.VMCOptimizationState(n, n, 0, 0, 2, 1, !real_mode, true)
+        sm = state.slater_matrix
+        slater = real_mode ? sm.slater_elm_real : sm.slater_elm
+        pf = real_mode ? sm.pf_m_real : sm.pf_m
+        inverse = real_mode ? sm.inv_m_real : sm.inv_m
+        fill!(pf, 13)
+        fill!(inverse, 17)
+        idx = [collect(0:n-1); collect(n-1:-1:0)]
+        spins = [zeros(Int,n); ones(Int,n)]
+        z = real_mode ? 0.0 : 0.37im
+        A = [sin(i*j + j) + z*cos(2i - j*j) for i in 1:2n, j in 1:2n]
+        plane = vec(copy(transpose(A - transpose(A))))
+        slater[4n^2+1:8n^2] .= plane
+        mat, p = similar(A), Ref(zero(T))
+        @test child!(idx, plane, mat, p, similar(mat), zeros(Int32,2n), zeros(T,2n),
+                     similar(mat), n, 2n) == 0
+        @test fsz!(idx, spins, 2, 3, data, state) == 0
+        @test pf[1:2] == [13, p[]]
+        @test all(==(17), @view inverse[1:4n^2])
+        @test inverse[4n^2+1:8n^2] == vec(mat)
+    end
+end

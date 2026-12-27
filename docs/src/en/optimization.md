@@ -72,8 +72,13 @@ the real hopping kernel sums integer changes for each parameter before
 multiplying by its value. It adds transfer terms to the diagonal energy in
 file order. Real two-electron updates use two partial sums for each row.
 The proposal adds row contributions in order. The accepted update uses
-two partial sums for that outer sum as well. Complex Green functions and orbital
-derivatives follow the platform's C division order. Differences in the
+two partial sums for that outer sum as well.
+
+The two spin layouts use the same pivot selection and arithmetic for a
+full Pfaffian and inverse rebuild. The fixed-number and grand canonical
+spin projections share the quadrature nodes, weights and spin rotations.
+Complex Green functions and orbital derivatives follow the platform's C
+division order. Differences in the
 math library or BLAS can still change rounding and affect a long SR-CG run.
 
 ## Projected sampling
