@@ -324,6 +324,10 @@ BackFlow には `BFRange` と `BF` を組で指定する。グループ番号は
 Lanczos は `NLanczosMode=1` で使用する。BackFlow と `NBodyG`・`NBodyInterAll` の併用には複素パラメータと `NLanczosMode=0` が必要。
 [入力例](../test/integration/backflow_inputs.jl) では相関因子と軌道の間に BackFlow パラメータを挿入している。
 非一般軌道では `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` で C 版の全再構築経路を指定できる。Julia 版は既定でも配置ごとに行列を再構築し、計算済みの振幅を再利用する。設定値は未指定、空文字、`0`、`1` を受け付け、MPI ではランク 0 の指定を共有する。
+複素数の SR では、並進が符号のすべて正の恒等変換 1 つだけの場合、既定で
+C 版と同様に `ProjBF[0]` の虚部方向も対角成分の範囲に含める。
+上記の設定を `1` にすると、この方向はゼロになり、`DSROptRedCut` による
+更新対象の選択が変わることがある。どちらも `ProjBF[0]` の虚部は更新しない。
 
 第2ステップは `zvo_ls2_moment_001.dat` に中心化したモーメント行列、
 `zvo_ls2_out_001.dat` にエネルギー、相対分散、多項式係数と診断値を保存する。

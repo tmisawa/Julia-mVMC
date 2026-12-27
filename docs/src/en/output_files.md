@@ -39,6 +39,18 @@ in summation order can strongly affect this column. At exactly zero mean
 energy the ratio is undefined. As in C mVMC, the output can contain `NaN`
 or `Inf` here. The same convention applies to `zvo_out_*.dat` in PhysCal.
 
+### BackFlow SR cutoff
+
+The solver records the largest and smallest diagonal entries of the SR matrix
+in `zvo_SRinfo.dat` before it removes fixed directions. It multiplies the
+largest entry by `DSROptRedCut` to set the threshold for the remaining entries.
+
+In complex BackFlow with antiparallel orbitals and a single identity
+translation with all positive signs, mVMC 1.5.0 includes the imaginary
+direction of the first BackFlow parameter in this calculation. The parameter
+itself stays real. Setting `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` uses zero for
+that direction, which can change the threshold and the number of updates.
+
 ## PhysCal Green output
 
 | File | Input |

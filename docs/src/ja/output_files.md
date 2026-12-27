@@ -38,6 +38,18 @@ real(<H>) imag(<H>) <H^2> variance <Sz> <Sz^2>
 平均エネルギーが厳密にゼロの場合、比は未定義となり、C 版と同様にこの列が `NaN` または
 `Inf` になることがあります。物理量測定の `zvo_out_*.dat` も同様です。
 
+### BackFlow の SR で使うしきい値
+
+`zvo_SRinfo.dat` の `sDiagMax` と `sDiagMin` は、固定した方向を除く前の
+SR 行列の対角成分の最大値と最小値です。最適化では `sDiagMax` に
+`DSROptRedCut` を掛けた値をしきい値に使います。
+
+反平行軌道を使う複素数の BackFlow で、並進が符号のすべて正の恒等変換
+1 つだけの場合、mVMC 1.5.0 は先頭の BackFlow パラメータの虚部方向も
+この計算に含めます。パラメータ自体は実数のままです。
+`MVMC_BF_FORCE_CANONICAL_NONFSZ=1` を指定するとこの方向がゼロになり、
+しきい値と更新する方向の数が変わることがあります。
+
 ## PhysCal Green output
 
 | File | Input |
