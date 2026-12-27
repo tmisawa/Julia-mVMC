@@ -64,14 +64,14 @@ Julia での入力生成だけを行う場合は `tool/vmcdry.jl stan.in` また
 
 Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "chain"`
 に対応する。長さ `L` は 2 以上、`Lsub` は `L` の約数（省略時は `L`）。
-`nelec` または `ncond` で偶数の電子数を指定し、`2Sz = 0` とする。
+`nelec` または `ncond` で偶数の電子数を指定する。`2Sz` の既定値は 0。
 実数の `t`、`V` は第 3 近接まで（`t'`、`t''`、`V'`、`V''`）、`U`、`mu`、
 `phase0`（0 または 180 度）、`ComplexType`（0 または 1）を使用できる。
 `NMPTrans` の絶対値は 1 以上 `Lsub` 以下。反周期境界の符号を使う場合は負にする。
 `OutputMode` は `correlation`（既定）または `none`。未対応の指定はエラーになる。
 
 [スピン 1/2 鎖](../test/integration/reference/mvmc150/standard/spin.in)は
-`model = "Spin"` と `2Sz = 0` を指定し、`nelec` は省略する。`J`、`J'`、`J''`
+`model = "Spin"` と `2Sz` を指定し、`nelec` は省略する。`J`、`J'`、`J''`
 で第 3 近接までの交換相互作用を指定できる。
 [近藤格子鎖](../test/integration/reference/mvmc150/standard/kondo.in)は
 `model = "Kondo"` または `"KondoLattice"` とし、`J` は各サイトの局在スピンと
@@ -79,6 +79,21 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 出力は先頭の `L` サイトが局在スピン、後半が伝導電子となる。両模型で
 等方的な `J` の代わりに `Jx`、`Jy`、`Jz`（`Jx = Jy`）を指定できる。
 全模型で縦磁場 `h` に対応する。未対応の模型や設定には C 版を使う。
+
+### 磁化と平行スピン軌道
+
+`2Sz` に系が取り得る偶数を指定すると磁化を固定する。
+[磁化のある Hubbard 鎖](../test/integration/reference/mvmc150/standard/hubmz.in)
+では `2Sz = 2` を使う。`HubbardGC`、`SpinGC`、[KondoGC](../test/integration/reference/mvmc150/standard/kondogc.in)
+では `2Sz` を省略し、粒子数を固定したままスピンの変化を許す。
+この接尾辞は Expert モードの粒子数可変計算 `NGrandCanonical` とは別の指定である。
+
+`2Sz` が 0 以外の場合と GC 模型には `OrbitalParallel` が加わり、
+`ComplexType` の既定値は 1 になる。`NSPGaussLeg` と `NSPStot` は省略する。
+一般軌道の定義 `orbitalidxgen.def` も生成する。これを使うには `namelist.def` の
+`Orbital` と `OrbitalParallel` をコメントアウトし、`OrbitalGeneral` を有効にする。
+平行スピンのパラメータは前者では上向きと下向きが交互、後者ではスピン別の並びになる。
+再開ファイルを流用する場合は並び順に注意する。
 
 ## Expert モードのコマンドライン実行
 

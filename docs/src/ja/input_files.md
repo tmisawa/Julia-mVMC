@@ -20,17 +20,25 @@ Julia-mVMC は C-mVMC expert-mode の `.def` file を読み込みます。entry 
 を使います。計算まで行う `tool/vmc.jl -s stan.in` は、`MVMC_150_DRY_BIN`、
 PATH 上の `vmcdry.out`、Julia の順に入力生成を選びます。
 
-Julia では Hubbard 鎖の偶数電子数（`nelec` または `ncond`）、`2Sz = 0`、
+Julia では Hubbard 鎖の偶数電子数（`nelec` または `ncond`）、
 `L` の約数の `Lsub`、第3近接までの実数のホッピングと密度相互作用、
 `U`、`mu`、`phase0`（0 または 180 度）、`ComplexType`（0 または 1）に対応します。
 反周期境界の符号を使う場合は `NMPTrans` を負にします。`OutputMode` は
 `correlation`（既定）または `none` です。
 
-スピン 1/2 鎖は `model = "Spin"` と `2Sz = 0` を指定し、`nelec` は省略します。
+スピン 1/2 鎖は `model = "Spin"` と `2Sz` を指定し、`nelec` は省略します。
 `J`、`J'`、`J''` で第 3 近接までの交換相互作用を指定します。近藤格子鎖は
 `model = "Kondo"` として、`J` で局在スピンと伝導電子の結合を、`nelec` で
 伝導電子数を指定します。`L + nelec` が偶数になるようにします。いずれも
 `Jx = Jy` と独立の `Jz` による XXZ 模型、縦磁場 `h` に対応します。
+
+磁化を固定する場合は取り得る偶数を `2Sz` に指定します。Hubbard と Kondo では
+既定値は 0 です。`HubbardGC`、`SpinGC`、`KondoGC` では `2Sz` を省略し、
+粒子数を固定したままスピンの変化を許します。粒子数可変の計算は Expert の
+`NGrandCanonical` で指定します。`2Sz` が 0 以外の場合と GC 模型では
+`NSPGaussLeg`、`NSPStot` を省略します。`OrbitalParallel` が加わり、軌道は既定で
+複素数になります。平行スピン軌道のパラメータは `OrbitalParallel` では上向きと
+下向きが交互、代替の `OrbitalGeneral` ではスピン別の順序です。
 
 以下は Hubbard 鎖の例です。
 
