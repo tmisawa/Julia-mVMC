@@ -89,7 +89,8 @@ struct GrandCanonicalCache{K,B}
     backflow::B
 end
 
-function GrandCanonicalCache(::Type{K}, data, state) where {K}
+function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
+                             timer = CTIMER_DISABLED) where {K}
     n = 2data.modpara.nsite
     counts = zeros(Int, MVMCExpertModeParsers.projection_layout(data).n_proj)
     cfg = LanczosElectronConfig(zeros(Int, n), Int[], zeros(Int, n), counts)
@@ -117,7 +118,8 @@ function GrandCanonicalCache(::Type{K}, data, state) where {K}
         state.electron_config.counter,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
-        isempty(data.bf_params) ? nothing : BackflowBasis(data),
+        isempty(data.bf_params) ? nothing :
+            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer),
     )
 end
 

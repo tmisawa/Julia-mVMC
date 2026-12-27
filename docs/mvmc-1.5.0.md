@@ -325,11 +325,21 @@ BackFlow には `BFRange` と `BF` を組で指定する。グループ番号は
 反平行ペアリングは `NExUpdatePath=0,1`、一般軌道は `0` で使用する。
 Lanczos は `NLanczosMode=1` で使用する。BackFlow と `NBodyG`・`NBodyInterAll` の併用には複素パラメータと `NLanczosMode=0` が必要。
 [入力例](../test/integration/backflow_inputs.jl) では相関因子と軌道の間に BackFlow パラメータを挿入している。
-非一般軌道では `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` で C 版の全再構築経路を指定できる。Julia 版は既定でも配置ごとに行列を再構築し、計算済みの振幅を再利用する。設定値は未指定、空文字、`0`、`1` を受け付け、MPI ではランク 0 の指定を共有する。
+一般軌道と、全符号が正の恒等変換を 1 つだけ使う反平行軌道では、
+中心または `BFRange` の近傍の占有数が変わった行と、対応する列だけを再計算する。
+棄却した提案や振幅のキャッシュを挟んでも、最後に行列を構築した配置との差を使う。
+Pfaffian は更新後の行列から計算する。
+反平行軌道では `MVMC_BF_FORCE_CANONICAL_NONFSZ=1` で全再構築経路を指定できる。
+設定値は未指定、空文字、`0`、`1` を受け付け、MPI ではランク 0 の指定を共有する。
 複素数の SR では、並進が符号のすべて正の恒等変換 1 つだけの場合、既定で
 C 版と同様に `ProjBF[0]` の虚部方向も対角成分の範囲に含める。
 上記の設定を `1` にすると、この方向はゼロになり、`DSROptRedCut` による
 更新対象の選択が変わることがある。どちらも `ProjBF[0]` の虚部は更新しない。
+
+`MVMC_BF_PROFILE=1` で `CalcTimer.dat` に行・ペアの再利用、提案の採否、
+FSZ の変更点数などを出力する。Julia API では `MVMC_C_TIMER=1` も指定する。
+回数は Julia での処理を数えるため、振幅を再利用した場合や MPI の分割方法で
+C 版と差が出る。詳細は [出力ファイル](src/ja/output_files.md) を参照。
 
 第2ステップは `zvo_ls2_moment_001.dat` に中心化したモーメント行列、
 `zvo_ls2_out_001.dat` にエネルギー、相対分散、多項式係数と診断値を保存する。

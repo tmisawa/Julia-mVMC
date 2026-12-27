@@ -34,6 +34,7 @@ struct CTimer{E}
     enabled::E                      # Val{true} or Val{false}
     elapsed_ns::Vector{UInt64}      # per-id accumulated time [ns]; index = id + 1
     start_ns::Vector{UInt64}        # per-id start timestamp [ns]; index = id + 1
+    profile::Union{Nothing,BackflowProfile}
 end
 
 """
@@ -44,7 +45,7 @@ start/stop calls compile to no-ops. The `Val(enabled)` conversion here is the
 intended one-time dynamic dispatch; pass the result through a function barrier.
 """
 CTimer(enabled::Bool) =
-    CTimer(Val(enabled), zeros(UInt64, CTIMER_N), zeros(UInt64, CTIMER_N))
+    CTimer(Val(enabled), zeros(UInt64, CTIMER_N), zeros(UInt64, CTIMER_N), nothing)
 
 # Disabled-by-default singleton, used when a caller passes `c_timer = nothing`.
 const CTIMER_DISABLED = CTimer(false)
@@ -133,6 +134,7 @@ function write_ctimer_sections(path, timer, sections)
                 println(fp, label)
             else
                 @printf(fp, "%s%12.5f\n", label, ctimer_seconds(timer, id))
+                id == 93 && write_bf_profile(fp, timer.profile)
             end
         end
     end

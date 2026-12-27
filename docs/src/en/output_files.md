@@ -85,8 +85,29 @@ in the working directory. With `-m`, each job uses its own directory and
 `NNNN` is the MPI world rank. The Julia API writes both files in `output_dir`.
 Anomalous correlations and timers use the data prefix and output directory.
 Set `MVMC_C_TIMER=0` to disable the default CLI timing report.
-The timer follows the 1.5.0 section order. Sections without a separate Julia
-measurement, including the C BackFlow row updates, show zero.
+The timer follows the 1.5.0 section order. For BackFlow, `[91]` measures
+row selection and channel preparation, and `[92]` measures recomputation
+of the selected rows. Julia writes each entry and its skew partner in place,
+so the separate copy timer `[93]` stays zero.
+
+BackFlow updates a row when either spin occupation changes at its center or
+at one of its `BFRange` neighbors. General orbitals use this rule for each
+projection. For antiparallel pairing, the `legacy` path applies it to a
+single positive identity translation. Other translations and
+`MVMC_BF_FORCE_CANONICAL_NONFSZ=1` select a full rebuild.
+
+Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
+For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
+profiling, and counts are summed over the job. The report includes row and pair
+reuse, channel counts, hopping and exchange attempts and outcomes, and
+histograms of changed and affected endpoints for general orbitals (FSZ).
+
+The counters measure work done in Julia. Cached amplitudes can skip matrix
+builds, and a split chain can run proposals on one rank. The FSZ sample
+histograms include cache hits. The green histograms compare successive
+materialized configurations. Julia counts complex hops even where C 1.5.0
+leaves `[940]`–`[944]` at zero. The C-specific breakdown of incremental
+FSZ Pfaffian and inverse updates is omitted.
 
 ## Power-Lanczos diagnostics
 
