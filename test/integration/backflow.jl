@@ -565,7 +565,7 @@ end
     M = MVMCOptimizers
     ctx = M.serial_context()
     for flag in (nothing, "", "0", "000", "x", "  +1", "-2ignored")
-        withenv("MVMC_BF_PF_UPDATE_CHECK"=>flag) do
+        withenv("MVMC_BF_PF_UPDATE_CHECK"=>flag, "MVMC_BF_SAMPLER_REBUILD_CHECK"=>nothing) do
             enabled = flag in ("  +1", "-2ignored")
             @test (M.bf_check_options(ctx, :legacy) !== nothing) == enabled
             @test M.bf_check_options(ctx, :canonical) === nothing
@@ -584,6 +584,18 @@ end
             return (first(split(line, " hopping")), counts)
         end
     end
+    function read_rebuilds(path)
+        return map(readlines(path * ".rank0")) do row
+            values = split(row)
+            fields = Dict(zip(values[1:2:end], values[2:2:end]))
+            @test length(fields) == 19
+            @test fields["qp_count"] == fields["nqp_full"] == "1"
+            @test all(parse(Float64, v) < 1e-8 for (k,v) in fields if startswith(k, "max_"))
+            @test parse(Int, fields["row_select_adds"]) >=
+                  parse(Int, fields["row_select_low_count_adds"]) >= 0
+            return [parse(Int, fields[k]) for k in ("proposals", "accepts", "rejects")]
+        end
+    end
     withenv("MVMC_BF_PF_UPDATE_CHECK"=>"1", "MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"0") do
         for (name, cal) in (("real", 1), ("cmp", 0))
             mktempdir() do dir
@@ -591,24 +603,32 @@ end
                 file = joinpath(input, "modpara.def")
                 write(file, replace(read(file, String), "NExUpdatePath 0"=>"NExUpdatePath 1"))
                 log = joinpath(dir, "stderr")
+                dump = joinpath(dir, "state")
                 output_dir = joinpath(dir, "results")
-                redirect_stdio(stderr=log) do
-                    if cal == 1
-                        run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
-                    else
-                        run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+                withenv("MVMC_BF_SAMPLER_REBUILD_CHECK"=>dump) do
+                    redirect_stdio(stderr=log) do
+                        if cal == 1
+                            run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                        else
+                            run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+                        end
                     end
                 end
                 checks = read_checks(log)
+                rebuilds = read_rebuilds(dump)
                 @test length(checks) == (cal == 1 ? 1 : 3)
+                @test cumsum(rebuilds) == [counts[1:3] for (_,counts) in checks]
                 @test all(n -> n > 0, last(last(checks)))
                 @test all(i -> all(checks[i][2] .> checks[i-1][2]), 2:length(checks))
                 if haskey(ENV, "MVMC_150_BIN")
                     ref = joinpath(dir, "oracle")
-                    redirect_stdio(stderr=ref) do
-                        run_mvmc_150(list; opt_para=initial)
+                    withenv("MVMC_BF_SAMPLER_REBUILD_CHECK"=>ref) do
+                        redirect_stdio(stderr=ref) do
+                            run_mvmc_150(list; opt_para=initial)
+                        end
                     end
                     @test checks == read_checks(ref)
+                    @test rebuilds == read_rebuilds(ref)
                 end
             end
         end

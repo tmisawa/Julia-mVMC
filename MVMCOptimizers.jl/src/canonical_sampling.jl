@@ -85,14 +85,18 @@ end
 
 function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
     check = updates.check
-    check === nothing || bf_check_snapshot!(check, updates, cache, mask)
+    if check !== nothing && !hop && !check.options.check_pf
+        check = nothing
+    end
+    check === nothing || bf_check_snapshot!(check, updates, cache, mask, hop)
     psi, proj = bf_trial!(updates, cache, mask, proposed)
+    optimized = updates.path === :optimized
     lognew = log(abs(psi)) + proj
     accepted = log(rng_real2(rng)) < 2*(lognew-logold)
     accepted && bf_accept!(updates, cache, proposed)
     if check !== nothing
         accepted || bf_check_reject!(check, updates, mask)
-        bf_check_legacy!(check, updates, proposed, psi, hop, accepted)
+        bf_check_legacy!(check, updates, proposed, psi, hop, accepted, optimized)
     end
     return lognew, accepted
 end
@@ -249,10 +253,15 @@ end
 # initialization failures before waiting for the sequence or histogram.
 function canonical_sample_chain!(cache::GrandCanonicalCache{K}, rng, ctx, step, burn,
                                  sequence=nothing, samples=nothing, drift=nothing) where {K}
-    return collective_stage(ctx, "Canonical sampling") do
+    result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
         canonical_sample!(cache, rng, step, burn, sequence, samples, drift)
     end
+    updates = cache.backflow === nothing ? nothing : cache.backflow.updates
+    if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)
+        bf_write_rebuild!(ctx, updates.check)
+    end
+    return result
 end
 
 function canonical_phys!(

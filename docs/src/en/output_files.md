@@ -118,6 +118,16 @@ error after each sampling call. Deviations above `1e-6` produce warnings.
 An accepted singular candidate or a rejected move that changed the saved
 state stops the run. These checks use extra memory and computation.
 
+Set `MVMC_BF_SAMPLER_REBUILD_CHECK` to a path prefix for a separate
+hopping check on the same sampler. Each rank appends one line per bin or
+SR step to `<prefix>.rank<world rank>`. The report includes the local
+projection range, accept and reject counts and maximum Slater, Pfaffian
+and inverse differences. Split chains share the leader's statistics.
+Ranks without local projections write zero for the Pfaffian and inverse
+differences. Julia counts selected rows from changed pairs of occupied
+endpoints in column updates, so the two `row_select` counts can differ
+from C. Either check can run independently.
+
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
 profiling, and counts are summed over the job. The report includes row and pair

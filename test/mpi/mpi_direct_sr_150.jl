@@ -7,6 +7,8 @@ using Test
 using Random
 using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
 
+include(joinpath(@__DIR__, "..", "integration", "backflow_inputs.jl"))
+
 struct InitialSites <: AbstractRNG
     draws::Vector{UInt32}
 end
@@ -260,6 +262,36 @@ function compare_split_fsz_lanczos(rank, split_size, samples, energies)
     end
 end
 
+function check_backflow_rebuild(rank)
+    mktempdir() do dir
+        (; input, list, initial) = prepare_backflow(dir, "real", 1)
+        file = joinpath(input, "modpara.def")
+        write(file, replace(read(file, String), r"NSplitSize +1"=>"NSplitSize 2"))
+        shared = MPI.bcast(dir, 0, MPI.COMM_WORLD)
+        dump = joinpath(shared, "sampler")
+        rank == 0 && mkdir(dump * ".rank1")
+        withenv("MVMC_BF_SAMPLER_REBUILD_CHECK" => (rank == 0 ? dump : nothing),
+                "MVMC_BF_FORCE_CANONICAL_NONFSZ" => nothing) do
+            # Rank 1 has no local projection, but its log still belongs
+            # to the split chain. A failure there must reach both chains.
+            result(out) = run_phys_cal_from_namelist(list; mode=:real, opt_para=initial,
+                                                      output_dir=joinpath(dir, out))
+            failure = rank == 1 ? "sampler.rank1" : "another rank"
+            @test_throws failure result("bad")
+            rank == 0 && rm(dump * ".rank1")
+            @test result("good").status == 0
+            line = split(last(readlines(dump * ".rank$rank")))
+            fields = Dict(zip(line[1:2:end], line[2:2:end]))
+            @test fields["world_rank"] == string(rank)
+            @test fields["comm_rank"] == string(rank % 2)
+            @test fields["qp_count"] == (iseven(rank) ? "1" : "0")
+            @test parse(Int, fields["proposals"]) > 0
+            @test parse(Float64, fields["max_accept_inv_reldiff"]) < 1e-8
+            MPI.Barrier(MPI.COMM_WORLD)
+        end
+    end
+end
+
 function check_split_gc_failures(rank)
     root = joinpath(@__DIR__, "..", "integration", "reference", "mvmc150", "gc")
     mktempdir() do dir
@@ -376,6 +408,7 @@ try
         check_initial_vote(rank)
     end
     @testset "BackFlow profile across both chains" begin
+        check_backflow_rebuild(rank)
         M = MVMCOptimizers
         ctx = M.build_parallel_context(2)
         withenv("MVMC_BF_PROFILE" => (rank == 0 ? "1" : "0")) do
