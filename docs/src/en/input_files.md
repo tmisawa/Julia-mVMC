@@ -98,6 +98,34 @@ Pyrochlore has four sites per primitive cell. Its six nearest-neighbor
 directions take a shared `J` or independent `J0`, `J1`, `J2`, `J0'`, `J1'`,
 `J2'` for spins. The same suffixes apply to `t` and `V`.
 
+Use `lattice = Wannier90` with a Hubbard or spin model. Julia looks for
+`zvo_geom.dat` in the output directory first, then beside the Standard
+input. The geometry fixes the lattice vectors, orbital count and
+fractional centres. All matrices come from the same directory. Omit
+`zvo_hr.dat` (hopping), `zvo_ur.dat` (Coulomb) or `zvo_jr.dat` (Hund)
+to leave out those terms. Spin superexchange requires nonzero on-site
+Coulomb integrals for both orbitals of each retained hopping.
+The additional `wan2site.dat` maps zero-based sites to cells and orbitals.
+
+Set `lambda` to scale both interactions or override it separately with
+`lambda_U` and `lambda_J`. The magnitude thresholds `cutoff_t`, `cutoff_u`
+and `cutoff_j` default to `1e-8`. Distance cutoffs `cutoff_length_t`,
+`cutoff_length_u` and `cutoff_length_j` default to `-1`, `0.3` and `0.3`
+in the geometry's length units. Nonpositive values disable the distance
+test. Each integral also has a cutoff box whose vectors default to half
+the periodic box vectors. Override components with e.g. `cutoff_t_a0W`.
+
+For double-counting corrections, supply a spin-summed density matrix
+`zvo_dr.dat` with the same block format as `zvo_hr.dat`. Missing translation
+blocks contribute zero. The default `doublecounting = none` disables the
+correction. Use `hartree_u` for the Coulomb shift, `hartree` to include
+the Hund shift in a Hubbard model, or `full` to also correct hopping.
+`alpha` ranges from 0 to 1 and defaults to 0.5.
+
+Enabling the correction also writes `initial.def` with a density matrix
+for ComplexUHF. Add `Initial initial.def` to a copy of the namelist for
+UHF. The VMC optimizer skips this file during automatic restart discovery.
+
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and
 `KondoGC`, omit `2Sz` to allow spin changes at fixed particle number.

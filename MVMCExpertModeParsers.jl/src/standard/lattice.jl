@@ -1,4 +1,5 @@
 include("supercell.jl")
+include("wannier_reader.jl")
 
 # A bond connects two basis sites in cells separated by a lattice vector.
 struct Bond
@@ -105,7 +106,7 @@ function lattice_vectors!(options, kind, basis, three_dimensional)
             (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
 end
 
-function lattice_settings!(options)
+function lattice_settings!(options, input_dir)
     take(name, default) = option!(options, name, default)
     name = replace(lowercase(take("lattice", "")), r"\s+" => "")
     kind = if name in ("chain", "chainlattice")
@@ -127,14 +128,24 @@ function lattice_settings!(options)
         :fco
     elseif name == "pyrochlore"
         :pyrochlore
+    elseif name == "wannier90"
+        :wannier90
     else
         throw(ArgumentError("Unsupported Standard lattice $name"))
     end
     ladder = kind == :ladder
-    basis = ladder ? take("W", 0) : get((honeycomb=2, kagome=3, pyrochlore=4), kind, 1)
+    wannier = kind == :wannier90 ? wannier_geometry(input_dir) : nothing
+    basis = if ladder
+        take("W", 0)
+    elseif !isnothing(wannier)
+        length(wannier.centres)
+    else
+        get((honeycomb=2, kagome=3, pyrochlore=4), kind, 1)
+    end
     basis > 0 || throw(ArgumentError("Expected a positive number of ladder legs W"))
     linear = kind in (:chain, :ladder)
-    three_dimensional = kind in (:orthorhombic, :fco, :pyrochlore)
+    three_dimensional = kind in (:orthorhombic, :fco, :pyrochlore, :wannier90)
+    rectangular = any(key -> haskey(options, key), ("w", "l", "height"))
     box = if linear
         l = take("L", 0)
         l > 0 || throw(ArgumentError("Expected positive length L"))
@@ -153,14 +164,14 @@ function lattice_settings!(options)
     # The phase on a hopping can be complex. Orbital and translation
     # signs recognise only an antiperiodic boundary, as in StdFace.
     anti = map(z -> abs(z + 1) < 1e-6, twists)
-    vectors = lattice_vectors!(options, kind, basis, three_dimensional)
+    vectors = isnothing(wannier) ? lattice_vectors!(options, kind, basis, three_dimensional) : wannier.vectors
     if ladder
         bonds, groups = ladder_bonds(basis)
     else
-        bonds = lattice_bonds(kind)
+        bonds = isnothing(wannier) ? lattice_bonds(kind) : Bond[]
         groups = [(0:basis-1, 1:length(bonds))]
     end
-    return (; mapping..., kind, basis, phases, twists, anti, vectors, bonds, groups)
+    return (; mapping..., kind, basis, phases, twists, anti, vectors, bonds, groups, wannier, rectangular)
 end
 
 function write_geometry(io, p)

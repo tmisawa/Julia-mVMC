@@ -11,6 +11,10 @@
   exchange tensors, transverse fields and parallel orbitals for magnetized
   or spin-unrestricted systems. `OutputMode = full` generates all one- and
   two-body Green function requests.
+- Standard-mode Wannier90 support for Hubbard and spin inputs. Julia reads
+  geometry, hopping, Coulomb and Hund matrices, applies the real-space
+  cutoffs and writes the site map and Expert files. Wannier90 density
+  matrices can supply double-counting corrections and a UHF initial guess.
   `tool/vmcdry.jl` generates Expert definitions. `tool/vmc.jl -s` uses Julia
   when no external generator is configured or on PATH.
 - CPU sample reweighting for ordinary fixed-number runs. Real RBM

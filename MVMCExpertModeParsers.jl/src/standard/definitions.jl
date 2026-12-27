@@ -15,18 +15,32 @@ function merge_terms(terms::Vector{Pair{K,V}}; symmetric=false) where {K,V}
     return [key => sums[key] for key in order if abs(sums[key]) > 1e-6]
 end
 
+function add_spin!(terms, i, j, coupling)
+    # StdFace_GeneralJ uses Hund and CoulombInter for the longitudinal
+    # part. The transverse terms use Exchange or InterAll.
+    push!(terms.density, (i, j) => -coupling.z / 4)
+    push!(terms.hund, (i, j) => -coupling.z / 2)
+    add_transverse!(terms.exchange, terms.products, i, j, coupling)
+end
+
+function add_hopping!(terms, to, from, value)
+    abs(value) < 1e-12 && return
+    for spin in 0:1
+        push!(terms.hops, (to, spin, from, spin) => value, (from, spin, to, spin) => conj(value))
+    end
+end
+
 function lattice_terms(p)
     c = p.couplings
     hops = Pair{NTuple{4,Int},ComplexF64}[]
     products = Pair{SpinProduct,ComplexF64}[]
+    intra = Pair{Int,Float64}[]
     density = Pair{NTuple{2,Int},Float64}[]
-    hund, exchange = similar(density, 0), similar(density, 0)
-    function add_spin(i, j, coupling)
-        # StdFace_GeneralJ uses Hund and CoulombInter for the longitudinal
-        # part. The transverse terms use Exchange or InterAll.
-        push!(density, (i, j) => -coupling.z / 4)
-        push!(hund, (i, j) => -coupling.z / 2)
-        add_transverse!(exchange, products, i, j, coupling)
+    terms = (; hops, products, intra, density, hund=similar(density), exchange=similar(density),
+             pairhop=similar(density))
+    wannier = p.grid.kind == :wannier90
+    if !wannier && p.model != :spin && abs(c.u) > 1e-6
+        append!(intra, (site => c.u for site in p.nlocal:p.nsite-1))
     end
     function add_field(i, mu)
         for spin in 0:1
@@ -47,7 +61,7 @@ function lattice_terms(p)
                 add_field(site, 0.0)
                 # Include a zero D term so bonds wrapping onto the same
                 # site merge into it in the same order as StdFace.
-                add_spin(site, site, spin_tensor(0.0, 0.0, c.anisotropy))
+                wannier || add_spin!(terms, site, site, spin_tensor(0.0, 0.0, c.anisotropy))
             end
         else
             for site in sites
@@ -55,10 +69,14 @@ function lattice_terms(p)
             end
             if p.model == :kondo
                 for site in sites
-                    add_spin(site + p.nlocal, site, c.j)
+                    add_spin!(terms, site + p.nlocal, site, c.j)
                     add_field(site, 0.0)
                 end
             end
+        end
+        if wannier
+            wannier_cell!(terms, p, origin, offset)
+            continue
         end
         for d in indices
             bond = p.grid.bonds[d]
@@ -66,7 +84,7 @@ function lattice_terms(p)
             i = offset + bond.source
             j = grid_index(p.grid, position) * basis + bond.target
             if p.model == :spin
-                add_spin(i, j, c.j[d])
+                add_spin!(terms, i, j, c.j[d])
                 continue
             end
             i += p.nlocal
@@ -74,11 +92,9 @@ function lattice_terms(p)
             push!(density, (i, j) => c.v[d])
             # StdFace_trans skips zero hoppings before merging. Coulomb
             # terms, even when zero, establish the ordering of later bonds.
-            abs(c.t[d]) < 1e-12 && continue
+            iszero(c.t[d]) && continue
             value = hopping_phase(p.grid, position) * c.t[d]
-            for spin in 0:1
-                push!(hops, (j, spin, i, spin) => value, (i, spin, j, spin) => conj(value))
-            end
+            add_hopping!(terms, j, i, value)
         end
     end
     symmetric(terms) = merge_terms(terms; symmetric=true)
@@ -94,13 +110,17 @@ function lattice_terms(p)
        (any(t -> !isreal(t.second), transfer) || any(t -> !isreal(t.second), interall))
         throw(ArgumentError("Complex interactions require ComplexType=1"))
     end
-    return transfer, symmetric(density), symmetric(hund), symmetric(exchange), interall
+    return (; transfer, intra=merge_terms(intra), density=symmetric(density),
+            hund=symmetric(terms.hund), exchange=symmetric(terms.exchange),
+            pairhop=symmetric(terms.pairhop), interall)
 end
 
 function write_pairs(emit, name, description, pairs)
     isempty(pairs) && return
-    emit(name, lowercase(name) * ".def") do io
-        header(io, "N" * name, length(pairs), description)
+    # C uses PairHop in the namelist and PairHopp in the file and header.
+    label = name == "PairHop" ? "PairHopp" : name
+    emit(name, lowercase(label) * ".def") do io
+        header(io, "N" * label, length(pairs), description)
         for ((i, j), value) in pairs
             @printf(io, "%5d %5d %25.15f\n", i, j, value)
         end
@@ -114,25 +134,26 @@ function write_hamiltonian(emit, p)
             @printf(io, "%5d  %5d\n", i, Int(i < p.nlocal))
         end
     end
-    hops, density, hund, exchange, interall = lattice_terms(p)
+    terms = lattice_terms(p)
     emit("Trans", "trans.def") do io
-        header(io, "NTransfer", length(hops), "========i_j_s_tijs======"; width=24)
-        for (indices, value) in hops
+        header(io, "NTransfer", length(terms.transfer), "========i_j_s_tijs======"; width=24)
+        for (indices, value) in terms.transfer
             @printf(io, "%5d %5d %5d %5d %25.15f %25.15f\n", indices..., real(value), imag(value))
         end
     end
-    if p.model != :spin && abs(p.couplings.u) > 1e-6
+    if !isempty(terms.intra)
         emit("CoulombIntra", "coulombintra.def") do io
-            header(io, "NCoulombIntra", p.n, "================== CoulombIntra ================")
-            for i in p.nlocal:p.nsite-1
-                @printf(io, "%5d %25.15f\n", i, p.couplings.u)
+            header(io, "NCoulombIntra", length(terms.intra), "================== CoulombIntra ================")
+            for (i, value) in terms.intra
+                @printf(io, "%5d %25.15f\n", i, value)
             end
         end
     end
-    write_pairs(emit, "CoulombInter", "================== CoulombInter ================", density)
-    write_pairs(emit, "Hund", "=============== Hund coupling ===============", hund)
-    write_pairs(emit, "Exchange", "====== ExchangeCoupling coupling ============", exchange)
-    write_spin_products(emit, interall)
+    write_pairs(emit, "CoulombInter", "================== CoulombInter ================", terms.density)
+    write_pairs(emit, "Hund", "=============== Hund coupling ===============", terms.hund)
+    write_pairs(emit, "Exchange", "====== ExchangeCoupling coupling ============", terms.exchange)
+    write_pairs(emit, "PairHop", "====== Pair-Hopping term ============", terms.pairhop)
+    write_spin_products(emit, terms.interall)
 end
 
 function write_full_correlations(emit, p)

@@ -47,7 +47,8 @@ Set `binary_output=true` for C 1.5.0 binary parameter records (`-b`).
   explicit integer overrides the table (still `+ group1` under MPI).
 - `initial_def`: starting variational parameters. `:auto` (default) loads
   `initial.def` from the namelist directory if present (mirrors C's
-  `vmc.out -s StdFace.def initial.def` test driver). Pass a path to load
+  `vmc.out -s StdFace.def initial.def` test driver). An `NInitialGuess`
+  density matrix for UHF is skipped in automatic mode. Pass a path to load
   from a specific file, or `nothing` / `:none` to skip even when one is
   present and rely solely on the RNG-seeded defaults.
 
@@ -166,8 +167,8 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
 
     # 4. Optional initial.def overlay (C's ReadInitParameter, vmcmain.c:265).
     #    Resolution rules:
-    #      - `:auto` (default): if `inputs/initial.def` is absent → silently
-    #        skip; if present but read fails → ERROR. Random-init fallback
+    #      - `:auto` (default): skip missing files and UHF density matrices.
+    #        Fail if a variational restart cannot be read. Random-init fallback
     #        for a present-but-broken fixture would mask reproducibility
     #        regressions, so we fail loud.
     #      - explicit path: ERROR on any failure (missing or malformed).
@@ -177,7 +178,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
     #    `vmc.out -s StdFace.def initial.def` (HubbardChain, *_fsz fixtures).
     initial_path, present_for_auto = if initial_def === :auto
         candidate = joinpath(dirname(namelist_str), "initial.def")
-        if isfile(candidate)
+        if isfile(candidate) && !is_uhf_initial_guess(candidate)
             (candidate, true)
         else
             (nothing, false)

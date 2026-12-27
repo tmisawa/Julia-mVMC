@@ -53,6 +53,8 @@ zqp_*.dat
 !test/integration/reference/**/variants/*/zvo_SRinfo.dat
 !test/integration/reference/**/inputs/zqp_opt.dat
 !test/integration/reference/**/inputs/initial.def
+!test/integration/reference/mvmc150/standard/wannier90/zvo_geom.dat
+!test/integration/reference/mvmc150/standard/wannier90/zvo_[dhuj]r.dat
 # PhysCal e2e gate fixtures (Plan 3b): committed fixed params + C Green references.
 !test/integration/reference/**/physcal_ref/zqp_opt.dat
 !test/integration/reference/**/physcal_ref/expected/zvo_*.dat

@@ -28,6 +28,8 @@ lattices. Run `julia --project=. tool/vmc.jl -s stan.in` in the working
 directory for the calculation. To generate only the Expert files
 with Julia, use `julia --project=. tool/vmcdry.jl stan.in`.
 See the [example inputs](test/integration/reference/mvmc150/standard).
+For a [Wannier90 model](test/integration/reference/mvmc150/standard/wannier90),
+place the `zvo_*.dat` inputs from `tool/respack2wan90.jl` beside `stan.in`.
 
 ## Installation
 

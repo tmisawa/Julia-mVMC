@@ -14,8 +14,12 @@ function compare_standard_files(input, dir)
     haskey(ENV, "MVMC_150_DRY_BIN") || return
     generator = abspath(ENV["MVMC_150_DRY_BIN"])
     mktempdir() do reference
+        for file in ("zvo_geom.dat", "zvo_hr.dat", "zvo_ur.dat", "zvo_jr.dat", "zvo_dr.dat")
+            src = joinpath(dirname(input), file)
+            isfile(src) && cp(src, joinpath(reference, file))
+        end
         run(pipeline(Cmd(`$generator $input`; dir=reference), stdout=devnull))
-        names = filter(f -> endswith(f, ".def") || f == "geometry.dat", readdir(reference))
+        names = filter(f -> endswith(f, ".def") || f in ("geometry.dat", "wan2site.dat"), readdir(reference))
         @test readdir(dir) == names
         for name in names
             @test standard_rows(joinpath(dir, name)) == standard_rows(joinpath(reference, name))
@@ -717,3 +721,5 @@ end
         end
     end
 end
+
+include("standard_wannier.jl")

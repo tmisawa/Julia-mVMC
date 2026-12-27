@@ -1,4 +1,5 @@
 using Test
+using MVMCExpertModeParsers: generate_standard_inputs
 
 include(joinpath(@__DIR__, "..", "..", "tool", "uhf.jl"))
 
@@ -144,5 +145,18 @@ include(joinpath(@__DIR__, "..", "..", "tool", "uhf.jl"))
         @test state.G[1,2] ≈ 0.1058046701 - 0.4403973013im atol=1e-10
         first_step = parse.(Float64, split(readlines(path("zvo_check.dat"))[2]))
         @test first_step[2:3] ≈ [0.176353366244, -1.631474177653] atol=1e-10
+    end
+end
+
+@testset "ComplexUHF reads the Wannier90 initial density" begin
+    mktempdir() do dir
+        input = joinpath(@__DIR__, "reference", "mvmc150", "standard", "wannier90", "full.in")
+        list = generate_standard_inputs(input; output_dir=dir)
+        uhf = joinpath(dir, "uhf.def")
+        write(uhf, read(list, String), "Initial initial.def\n")
+        model = ComplexUHF.read_model(uhf, dir)
+        @test model.initialized
+        @test model.initial[1:2,1:2] == [0.625 0.125; 0.125 0.375]
+        @test model.initial[9:10,9:10] == model.initial[1:2,1:2]
     end
 end
