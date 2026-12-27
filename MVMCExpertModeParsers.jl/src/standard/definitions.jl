@@ -38,28 +38,30 @@ function lattice_terms(p)
         end
     end
     basis = p.grid.basis
-    for cell in 0:p.ncells-1
+    for cell in 0:p.ncells-1, (group, indices) in p.grid.groups
         origin = grid_coordinates(p.grid, cell)
         offset = cell * basis
+        sites = (offset + first(group)):(offset + last(group))
         if p.model == :spin
-            for site in offset:offset+basis-1
+            for site in sites
                 add_field(site, 0.0)
                 # Include a zero D term so bonds wrapping onto the same
                 # site merge into it in the same order as StdFace.
                 add_spin(site, site, spin_tensor(0.0, 0.0, c.anisotropy))
             end
         else
-            for site in offset:offset+basis-1
+            for site in sites
                 add_field(site + p.nlocal, c.mu)
             end
             if p.model == :kondo
-                for site in offset:offset+basis-1
+                for site in sites
                     add_spin(site + p.nlocal, site, c.j)
                     add_field(site, 0.0)
                 end
             end
         end
-        for (d, bond) in enumerate(p.grid.bonds)
+        for d in indices
+            bond = p.grid.bonds[d]
             position = origin .+ bond.shift
             i = offset + bond.source
             j = grid_index(p.grid, position) * basis + bond.target

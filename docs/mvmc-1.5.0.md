@@ -90,6 +90,15 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 等方的な `J` の代わりに `Jx`、`Jy`、`Jz`（`Jx = Jy`）を指定できる。
 全模型で縦磁場 `h` に対応する。未対応の模型や設定には C 版を使う。
 
+### はしご格子
+
+[2 本脚のスピンはしご](../test/integration/reference/mvmc150/standard/ladder.in)では
+`lattice = "Ladder"`、`W = 2`、`L = 4` とする。幅方向は開境界で、
+長さ方向に `phase0` と `Lsub` を指定する。横木に `J0`、脚に `J1` と `J1'`、
+2 方向の対角線に `J2` と `J2'` を使う。ホッピングと密度相互作用も同じ添字を持つ。
+C 版 1.5.0 と同様、共通の `J`、`t`、`V` は指定できない。この制限は
+はしご格子の近藤模型のサイト内結合 `J` にも適用される。
+
 ### 正方格子と三角格子
 
 [正方格子](../test/integration/reference/mvmc150/standard/square.in)では

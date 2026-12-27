@@ -33,8 +33,14 @@ include("spin.jl")
 
 # Each neighbor shell accepts either a shared coefficient or individual
 # directions. Consume shared values once and reject conflicting names.
-function bond_parameters!(read!, options, bonds, prefix)
-    names = map(bonds) do bond
+function bond_parameters!(read!, options, grid, prefix)
+    if grid.ladder
+        # Ladder inputs use only directional coefficients, even when
+        # the width is one and the transverse bonds do not contribute.
+        values = Dict(s => read!(options, prefix * s) for s in ("0", "1", "1'", "2", "2'"))
+        return [values[b.suffix] for b in grid.bonds]
+    end
+    names = map(grid.bonds) do bond
         suffix = bond.suffix
         key = prefix * suffix[2:end]
         shared = haskey(options, key) ||
@@ -62,18 +68,21 @@ function hopping!(options, key)
     return complex(component(parts[1]), length(parts) == 2 ? component(parts[2]) : 0.0)
 end
 
-function model_parameters!(options, model, bonds)
+function model_parameters!(options, model, grid)
     field = option!(options, "h", 0.0)
     transverse = complex(option!(options, "Gamma", 0.0), option!(options, "Gamma_y", 0.0)) / 2
     if model == :spin
-        j = bond_parameters!(spin_coupling!, options, bonds, "j")
+        j = bond_parameters!(spin_coupling!, options, grid, "j")
         return (; field, transverse, j, anisotropy=option!(options, "D", 0.0))
     end
     scalar!(options, key) = option!(options, key, 0.0)
-    t = bond_parameters!(hopping!, options, bonds, "t")
-    v = bond_parameters!(scalar!, options, bonds, "v")
+    t = bond_parameters!(hopping!, options, grid, "t")
+    v = bond_parameters!(scalar!, options, grid, "v")
     u, mu = option!(options, "U", 0.0), option!(options, "mu", 0.0)
-    j = model == :kondo ? spin_coupling!(options, "j") : nothing
+    # C mVMC 1.5.0 rejects the J keyword on all ladders, including Kondo.
+    j = if model == :kondo
+        grid.ladder ? spin_tensor(0.0, 0.0, 0.0) : spin_coupling!(options, "j")
+    end
     return (; field, transverse, t, v, u, mu, j)
 end
 
@@ -160,7 +169,7 @@ function settings(options)
         NExUpdatePath=update, RndSeed=take("RndSeed", 123456789),
         NSplitSize=take("NSplitSize", 1), NStore=take("NStore", 1), NSRCG=take("NSRCG", 0),
     )
-    couplings = model_parameters!(options, model, grid.bonds)
+    couplings = model_parameters!(options, model, grid)
     isempty(options) || throw(ArgumentError("Unsupported Standard keywords: " *
                                              join(sort!(collect(keys(options))), ", ")))
     return (; model, n, ncells, sub, nsite, nlocal, layers, parallel, grid, complex_type, correlations,
@@ -199,7 +208,7 @@ include("parallel_orbitals.jl")
     generate_standard_inputs(path; output_dir=pwd())
 
 Generate Expert definition files and geometry.dat for a Standard-mode Hubbard,
-spin or Kondo model on a chain, square, triangular, honeycomb or kagome lattice.
+spin or Kondo model on a chain, ladder, square, triangular, honeycomb or kagome lattice.
 For nonzero 2Sz or a GC model suffix, include parallel
 orbitals and the equivalent general orbital table. GC here denotes unfixed
 spin at fixed particle number, distinct from Expert NGrandCanonical.

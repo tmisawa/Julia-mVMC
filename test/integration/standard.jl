@@ -563,3 +563,61 @@ end
         end
     end
 end
+
+@testset "Standard ladders" begin
+    spin = standard_reference("ladder")
+    @test spin.modpara.nsite == spin.modpara.nlocspin == 8
+    @test length(spin.exchange_terms) == 24
+    @test length(spin.green_one_terms) == 4
+    @test length(spin.green_two_terms) == 96
+    @test length(spin.qp_trans) == 1
+    # First leg, second neighbor, rung and both diagonals in C order.
+    @test [t.site2 for t in spin.exchange_terms[1:5]] == [2, 4, 1, 3, 7]
+    @test [t.value for t in spin.exchange_terms[1:5]] == [-0.5, -0.25, -0.375, 0.0625, -0.25]
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        base = """
+            model=HubbardGC
+            lattice=ladder
+            W=2
+            L=4
+            nelec=8
+            t0=0.75
+            t1=1
+            t2=0.25
+            t2'=-0.125
+            Gamma_y=0.25
+            NMPTrans=-4
+            phase0=180
+            """
+        write(input, base)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test data.qp_trans[2] == [2:7; 0:1]
+        @test data.qp_trans_sgn[2] == [1, 1, 1, 1, 1, 1, -1, -1]
+        @test length(data.green_one_terms) == 32
+        @test [t.value for t in data.transfer_terms[1:2]] == [0.125im, -0.125im]
+        @test only(t.value for t in data.transfer_terms
+                   if (t.site1, t.spin1, t.site2, t.spin2) == (7, 0, 0, 0)) == 0.125
+        geometry = standard_rows(joinpath(out, "geometry.dat"))
+        @test geometry[1] == [2, 0, 0]
+        @test geometry[8:10] == [[0,0,0,0], [0,0,0,1], [0,1,0,0]]
+
+        # The transverse direction has open ends, including on three legs.
+        kondo = replace(base, "HubbardGC" => "KondoGC", "W=2" => "W=3")
+        write(input, kondo)
+        out = mktempdir(dir)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test data.modpara.nlocspin == 12
+        @test data.qp_trans[2] == [3:11; 0:2; 15:23; 12:14]
+        @test !any(t -> t.site1 == 12 && t.site2 == 14, data.transfer_terms)
+        for invalid in (base*"t=1", base*"V=1", base*"phase1=180", base*"Wsub=2",
+                        kondo*"J=1", replace(base, "W=2" => "W=0"), replace(base, "W=2" => ""))
+            write(input, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end
