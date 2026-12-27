@@ -55,6 +55,25 @@ can increase the work reported by the profiler.
 Both checks stop the calculation if the state changes. Unset the variable
 or give it an empty value or `0` to disable the corresponding check.
 
+## Second-step Lanczos diagnostics
+
+In the ordinary `NLanczosStep 2` estimator, the following C testing
+controls are enabled by any nonempty value except `0`.
+
+- `MVMC_LANCZOS2_TEST_NONFINITE_SAMPLE=1` injects a nonfinite third power
+  at the first sample on rank 0. The run stops on all ranks before the
+  affected bin is written.
+- `MVMC_LANCZOS2_TEST_CALHCA_GUARD_AUDIT=1` requires a single rank with
+  multiple projection components. It counts nonzero projected hops,
+  including two transfers that reduce to one hop, and requires at least
+  one with a vanishing component. Julia evaluates powers directly at
+  intermediate configurations, including nodes.
+- `MVMC_LANCZOS2_HEISENBERG_AUDIT=1` applies to pure-spin exchange
+  calculations on a single rank. It expands the paths through three
+  exchanges and compares their local powers with the cached calculation.
+  It reports the number of two-, four- and six-body paths and requires
+  an intermediate state with zero overlap.
+
 ## Rejected first-step samples
 
 FSZ and BackFlow exclude failed candidate rebuilds and nonfinite local

@@ -81,9 +81,7 @@ function _power_config!(cache, mask, n)
     return cfg
 end
 
-function _power_amplitude!(cache, cfg, data, state, all_complex)
-    _lanczos_recompute_proj_cnt!(cfg, data)
-    z = proj_ratio(cfg.ele_proj_cnt, cache.reference, data)
+function _power_overlap!(cfg, data, state, all_complex)
     ws = state.workspace
     sm = state.slater_matrix
     work = ws.pfapack_workspace.workspaces[1]
@@ -97,7 +95,7 @@ function _power_amplitude!(cache, cfg, data, state, all_complex)
             cfg.ele_idx,
             data.modpara.nsite,
         )
-        return z * conj(calculate_ip_fcmp(pf, 1, length(pf)+1, data; reduce = :none))
+        return calculate_ip_fcmp(pf, 1, length(pf)+1, data; reduce = :none), pf
     else
         pf = ws.pf_m_real_temp
         _full_pfaffians!(
@@ -108,8 +106,15 @@ function _power_amplitude!(cache, cfg, data, state, all_complex)
             cfg.ele_idx,
             data.modpara.nsite,
         )
-        return z * calculate_ip_real(pf, 1, length(pf)+1, data; reduce = :none)
+        return calculate_ip_real(pf, 1, length(pf)+1, data; reduce = :none), pf
     end
+end
+
+function _power_amplitude!(cache, cfg, data, state, all_complex)
+    _lanczos_recompute_proj_cnt!(cfg, data)
+    z = proj_ratio(cfg.ele_proj_cnt, cache.reference, data)
+    ip, _ = _power_overlap!(cfg, data, state, all_complex)
+    return z * conj(ip)
 end
 
 function _power!(cache, mask, order, data, state, all_complex)::ComplexF64
@@ -135,12 +140,17 @@ function _power!(cache, mask, order, data, state, all_complex)::ComplexF64
     return value
 end
 
+include("lanczos2_audit.jl")
+
 function lanczos_powers!(
     cache::LanczosPowerCache{K},
     num,
     data,
     state,
     all_complex,
+    audit=nothing,
+    ip=nothing,
+    energy=nothing,
 ) where {K}
     mask = zero(K)
     for i in eachindex(num)
@@ -157,6 +167,11 @@ function lanczos_powers!(
     iszero(psi) && error("Zero amplitude at a sampled Lanczos configuration")
     h2 = _power!(cache, mask, 2, data, state, all_complex) / psi
     h3 = _power!(cache, mask, 3, data, state, all_complex) / psi
+    if audit !== nothing
+        audit.guard && lanczos2_guard!(audit, cache, mask, ip, data, state, all_complex)
+        audit.exchange && lanczos2_exchange!(audit, cache, mask, ip, psi, (energy, h2, h3),
+                                              data, state, all_complex)
+    end
     return h2, h3
 end
 

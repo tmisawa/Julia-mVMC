@@ -234,6 +234,7 @@ end
 end
 
 include("lanczos2.jl")
+include("lanczos2_audit.jl")
 include("lanczos_sampling.jl")
 include("grand_canonical.jl")
 include("gc_input_dump.jl")

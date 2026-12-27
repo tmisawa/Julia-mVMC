@@ -3760,6 +3760,7 @@ function vmc_main_cal!(
         ls2 = data.modpara.lanczos_step == 2 ? LanczosPowerCache(data) : nothing
         check_ls2 = ls2 !== nothing && lanczos_check_enabled("MVMC_LANCZOS2_STATE_CHECK")
         ls2_saved = nothing
+        ls2_audit = lanczos2_controls(data, ctx, n_qp_full)
 
         # Repeated configurations are common on small lattices. Reuse the
         # already stored SR row within this parameter step only. Hash collisions
@@ -4141,11 +4142,20 @@ function vmc_main_cal!(
                                                  worker_state.slater_matrix, all_complex)
                         ls2_saved = capture_lanczos_state!(ls2_saved, current)
                     end
-                    lanczos_h2, h3 = lanczos_powers!(ls2, ele_num, data, worker_state, all_complex)
+                    lanczos_h2, h3 = lanczos_powers!(
+                        ls2, ele_num, data, worker_state, all_complex, ls2_audit, ip, e,
+                    )
+                    if ls2_audit !== nothing && ls2_audit.inject && sample == first(sample_range)
+                        h3 = complex(NaN)
+                    end
                     if check_ls2
                         current = lanczos2_state(ele_idx, ele_cfg, ele_num, ele_proj_cnt,
                                                  worker_state.slater_matrix, all_complex)
                         check_lanczos_state(ls2_saved, current, sample)
+                    end
+                    if !(isfinite(e) && isfinite(lanczos_h2) && isfinite(h3))
+                        error("Lanczos2 local power failure on rank $(ctx.rank0), sample $sample, " *
+                              "stage accumulation: Lanczos2 moment or transformed matrix is not finite.")
                     end
                     ctimer_stop!(c_timer, 95)
                 end
@@ -4266,6 +4276,8 @@ function vmc_main_cal!(
             end
         end
 
+        ls2_audit === nothing || lanczos2_report(stdout, ls2_audit, all_complex)
+
         # Keep the externally visible complex cache synchronized to the final
         # sample, while real Opt derivatives avoid copying it for every sample.
         if !all_complex && nvmc_cal_mode == 0 && !isempty(sample_range)
@@ -4323,6 +4335,8 @@ function vmc_main_cal!(
                               sleep_workers=true) do
                 run_samples()
             end
+        elseif data.modpara.lanczos_step == 2
+            collective_stage(run_samples, ctx, "Lanczos2 local power")
         else
             run_samples()
         end
