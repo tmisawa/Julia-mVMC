@@ -55,6 +55,16 @@ The generator adds `OrbitalParallel` and defaults to complex orbitals.
 The alternative `OrbitalGeneral` file groups parallel parameters by spin.
 The active `Orbital` and `OrbitalParallel` pair interleaves them.
 
+To model spin flips, use a GC model or `2Sz = -1`. The transverse fields
+`Gamma` and `Gamma_y` couple to the x and y spin components. For the spin
+exchange or on-site Kondo interaction, specify the diagonal components
+`Jx`, `Jy`, `Jz` and any of `Jxy`, `Jyx`, `Jxz`, `Jzx`, `Jyz`, `Jzy`.
+Unspecified components are zero. For a direction-dependent bond, put the
+direction and primes before the axes, for example `J0x` or `J1'yz`.
+A scalar `J` specifies isotropic exchange and excludes tensor components.
+Generated spin-changing `InterAll` terms require unfixed magnetization.
+Use `ComplexType = 1` when the generated coefficients have imaginary parts.
+
 A short Hubbard chain example follows.
 
 ```text

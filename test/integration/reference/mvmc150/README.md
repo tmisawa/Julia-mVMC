@@ -132,7 +132,7 @@ separate parameter file when `MVMC_150_BIN` is set.
 
 For the [native input generator](../../standard.jl), run
 `OMP_NUM_THREADS=1 vmc.out -s MODEL.in` for each of `hubbard`, `spin`,
-`kondo`, `hubmz`, `kondogc`, `square` and `triangular` in a separate clean copy of
+`kondo`, `hubmz`, `kondogc`, `square`, `triangular` and `spintensor` in a separate clean copy of
 `standard/`. Save
 `output/zvo_out_001.dat` as `MODEL_out.dat`.
 Set `MVMC_150_DRY_BIN` to the absolute path of the corresponding

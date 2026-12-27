@@ -29,43 +29,34 @@ function option!(options, name, default)
 end
 
 include("lattice.jl")
+include("spin.jl")
 
 # Each neighbor shell accepts either a shared coefficient or individual
 # directions. Consume shared values once and reject conflicting names.
 function bond_parameters!(read!, options, bonds, prefix)
     names = map(bonds) do (suffix, _)
         key = prefix * suffix[2:end]
-        shared = any(axis -> haskey(options, key * axis), ("", "x", "y", "z"))
+        shared = haskey(options, key) ||
+                 (prefix == "j" && any(axis -> haskey(options, key * axis), SPIN_COMPONENTS))
         return shared ? key : prefix * suffix
     end
     values = Dict(key => read!(options, key) for key in unique(names))
     return [values[key] for key in names]
 end
 
-# In the fixed-Sz sector Jx = Jy. An isotropic J and individual components
-# are mutually exclusive. Leave conflicting keys for the unused-key check.
-function spin_coupling!(options, key)
-    if haskey(options, key)
-        j = option!(options, key, 0.0)
-        return (xy=j, z=j)
-    end
-    x, y, z = (option!(options, key * axis, 0.0) for axis in ("x", "y", "z"))
-    x == y || throw(ArgumentError("$key requires equal x and y couplings at fixed Sz"))
-    return (xy=x, z=z)
-end
-
 function model_parameters!(options, model, bonds)
     field = option!(options, "h", 0.0)
+    transverse = complex(option!(options, "Gamma", 0.0), option!(options, "Gamma_y", 0.0)) / 2
     if model == :spin
         j = bond_parameters!(spin_coupling!, options, bonds, "j")
-        return (; field, j, anisotropy=option!(options, "D", 0.0))
+        return (; field, transverse, j, anisotropy=option!(options, "D", 0.0))
     end
     scalar!(options, key) = option!(options, key, 0.0)
     t = bond_parameters!(scalar!, options, bonds, "t")
     v = bond_parameters!(scalar!, options, bonds, "v")
     u, mu = option!(options, "U", 0.0), option!(options, "mu", 0.0)
     j = model == :kondo ? spin_coupling!(options, "j") : nothing
-    return (; field, t, v, u, mu, j)
+    return (; field, transverse, t, v, u, mu, j)
 end
 
 function settings(options)

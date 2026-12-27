@@ -1,15 +1,15 @@
 # StdFace sums repeated couplings in order of first occurrence, then
 # drops small coefficients. On short rings different distances can give
 # the same bond. Density interactions also identify the reversed pair.
-function merge_terms(terms::Vector{Pair{K,Float64}}; symmetric=false) where {K}
+function merge_terms(terms::Vector{Pair{K,V}}; symmetric=false) where {K,V}
     order = K[]
-    sums = Dict{K,Float64}()
+    sums = Dict{K,V}()
     for (key, value) in terms
         if symmetric && haskey(sums, reverse(key))
             key = reverse(key)
         end
         haskey(sums, key) || push!(order, key)
-        sums[key] = get(sums, key, 0.0) + value
+        sums[key] = get(sums, key, zero(V)) + value
         isfinite(sums[key]) || throw(ArgumentError("Nonfinite coefficient at $key"))
     end
     return [key => sums[key] for key in order if abs(sums[key]) > 1e-6]
@@ -17,20 +17,24 @@ end
 
 function lattice_terms(p)
     c = p.couplings
-    hops = Pair{NTuple{4,Int},Float64}[]
+    hops = Pair{NTuple{4,Int},ComplexF64}[]
+    products = Pair{SpinProduct,ComplexF64}[]
     density = Pair{NTuple{2,Int},Float64}[]
     hund, exchange = similar(density, 0), similar(density, 0)
     function add_spin(i, j, coupling)
         # StdFace_GeneralJ uses Hund and CoulombInter for the longitudinal
-        # part and Exchange for the transverse part of spin-1/2 exchange.
+        # part. The transverse terms use Exchange or InterAll.
         push!(density, (i, j) => -coupling.z / 4)
         push!(hund, (i, j) => -coupling.z / 2)
-        push!(exchange, (i, j) => -coupling.xy / 2)
+        add_transverse!(exchange, products, i, j, coupling)
     end
     function add_field(i, mu)
         for spin in 0:1
             value = mu + (spin == 0 ? c.field : -c.field) / 2
             abs(value) >= 1e-12 && push!(hops, (i, spin, i, spin) => value)
+        end
+        if abs(c.transverse) >= 1e-12
+            push!(hops, (i,1,i,0) => c.transverse, (i,0,i,1) => conj(c.transverse))
         end
     end
     for cell in 0:p.n-1
@@ -39,7 +43,7 @@ function lattice_terms(p)
             add_field(cell, 0.0)
             # The single-ion term comes first, even if D = 0. A bond
             # wrapping onto the same site then merges into this entry.
-            add_spin(cell, cell, (xy=0.0, z=c.anisotropy))
+            add_spin(cell, cell, spin_tensor(0.0, 0.0, c.anisotropy))
             for (d, (_, shift)) in enumerate(p.grid.bonds)
                 add_spin(cell, grid_index(p.grid.dims, origin .+ shift), c.j[d])
             end
@@ -65,7 +69,19 @@ function lattice_terms(p)
         end
     end
     symmetric(terms) = merge_terms(terms; symmetric=true)
-    return merge_terms(hops), symmetric(density), symmetric(hund), symmetric(exchange)
+    transfer = merge_terms(hops)
+    interall = merge_spin_products(products)
+    # Every InterAll product generated here changes spin in at least one
+    # bilinear. At fixed Sz C checks each bilinear separately, even if their
+    # product conserves Sz. The spin-conserving XXZ case uses Exchange.
+    if !isempty(interall) && p.parameters.var"2Sz" ∉ (nothing, -1)
+        throw(ArgumentError("Spin-changing InterAll requires a GC model or 2Sz=-1"))
+    end
+    if p.complex_type == 0 &&
+       (any(t -> !isreal(t.second), transfer) || any(t -> !isreal(t.second), interall))
+        throw(ArgumentError("Complex interactions require ComplexType=1"))
+    end
+    return transfer, symmetric(density), symmetric(hund), symmetric(exchange), interall
 end
 
 function write_pairs(emit, name, description, pairs)
@@ -85,11 +101,11 @@ function write_hamiltonian(emit, p)
             @printf(io, "%5d  %5d\n", i, Int(i < p.nlocal))
         end
     end
-    hops, density, hund, exchange = lattice_terms(p)
+    hops, density, hund, exchange, interall = lattice_terms(p)
     emit("Trans", "trans.def") do io
         header(io, "NTransfer", length(hops), "========i_j_s_tijs======"; width=24)
         for (indices, value) in hops
-            @printf(io, "%5d %5d %5d %5d %25.15f %25.15f\n", indices..., value, 0.0)
+            @printf(io, "%5d %5d %5d %5d %25.15f %25.15f\n", indices..., real(value), imag(value))
         end
     end
     if p.model != :spin && abs(p.couplings.u) > 1e-6
@@ -103,6 +119,7 @@ function write_hamiltonian(emit, p)
     write_pairs(emit, "CoulombInter", "================== CoulombInter ================", density)
     write_pairs(emit, "Hund", "=============== Hund coupling ===============", hund)
     write_pairs(emit, "Exchange", "====== ExchangeCoupling coupling ============", exchange)
+    write_spin_products(emit, interall)
 end
 
 function write_correlations(emit, p)
