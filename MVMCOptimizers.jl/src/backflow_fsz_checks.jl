@@ -97,7 +97,7 @@ function bf_explicit_pf!(u, cache, parity)
     return value
 end
 
-function bf_explicit_inverse!(u, q)
+function bf_explicit_inverse!(u, q, profile=nothing)
     m = 2length(u.affected)
     small = view(u.small, 1:m, 1:m, q)
     before = copy(small)
@@ -111,7 +111,7 @@ function bf_explicit_inverse!(u, q)
         B[1] = saved
         copyto!(small, before)
     end
-    ok = bf_commit_component!(u, q)
+    ok = bf_commit_component!(u, q, B, profile)
     status == ok && (!ok || isequal(trial, B)) ||
         error("BackFlow FSZ explicit inverse state mismatch at qp=$(q-1)")
     return ok

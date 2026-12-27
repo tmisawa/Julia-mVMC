@@ -572,6 +572,17 @@ try
                 "MVMC_BF_FSZ_INV_UPDATE_INJECT_RANK"=>"2") do
             @test M.bf_fsz_check_options(ctx) === nothing
         end
+        withenv("MVMC_BF_FSZ_INV_GEMM_CHECK" => (rank == 0 ? "1" : "0"),
+                "MVMC_BF_FSZ_INV_DETAIL_PROFILE" => (rank == 0 ? "1" : "0")) do
+            timer = M.profile_bf_timer(M.CTimer(true), (; bf_params=[1.0]), ctx)
+            inv = timer.profile.inverse
+            inv.calls = rank + 1
+            inv.difference = 1e-14 * (rank + 1)
+            inv.seconds[4] = rank + 1
+            M.reduce_bf_profile!(timer.profile, ctx)
+            @test inv.calls == 10 && inv.difference == 4e-14
+            @test inv.seconds[4] == rank + 1 && inv.max_seconds[4] == 4.0
+        end
         withenv("MVMC_BF_PROFILE" => (rank == 0 ? "1" : "0")) do
             timer = M.profile_bf_timer(M.CTimer(true), (; bf_params=[1.0]), ctx)
             p = timer.profile

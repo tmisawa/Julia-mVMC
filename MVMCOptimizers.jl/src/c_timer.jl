@@ -134,7 +134,7 @@ function write_ctimer_sections(path, timer, sections)
                 println(fp, label)
             else
                 @printf(fp, "%s%12.5f\n", label, ctimer_seconds(timer, id))
-                id == 93 && write_bf_profile(fp, timer.profile)
+                id == 93 && write_bf_profile(fp, timer.profile, ctimer_seconds(timer, 63))
             end
         end
     end

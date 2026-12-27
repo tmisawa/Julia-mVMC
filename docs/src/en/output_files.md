@@ -187,6 +187,19 @@ of order twice their count. Only accepted moves update the stored inverse.
 A singular component or an unreliable update triggers a full evaluation
 (`fallback`). A full evaluation can reuse an exact cached amplitude.
 
+Two inverse diagnostics can be used independently of `MVMC_BF_PROFILE`.
+Set `MVMC_BF_FSZ_INV_GEMM_CHECK=1` to verify the products in accepted
+updates by scalar summation. The run stops if the scaled difference
+exceeds `1e-11`. The timer reports the number of checks and maximum error
+over the job.
+
+Set `MVMC_BF_FSZ_INV_DETAIL_PROFILE=1` to break down timer 63 by stage.
+Each line gives the time on rank zero, the largest time on any rank,
+and the fraction of timer 63 on rank zero. Julia reuses the proposal's
+matrix products, and the sampling leader commits one shared update.
+The `w`, `small-transpose`, `u` and `mpi-agreement` entries therefore
+take zero time in this stage. Enable `MVMC_C_TIMER=1` for API reports.
+
 Set `MVMC_BF_FSZ_PF_UPDATE_KFULL` to a number from 1 to 32 on rank zero.
 The default is 32. When the number of changed columns reaches this threshold
 or the electron count, Julia uses the full evaluation (`direct-full`).

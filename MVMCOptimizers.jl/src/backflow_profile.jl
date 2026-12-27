@@ -13,7 +13,11 @@ end
 
 BFMoveStats() = BFMoveStats(zeros(Int64, 22), zeros(Int64, 22), zeros(Int64, 8), 0, 0, 0, 0)
 
+include("backflow_inverse_profile.jl")
+
 mutable struct BackflowProfile
+    enabled::Bool
+    inverse::Union{Nothing,BFInverseProfile}
     counters::Vector{Int64}
     sample::BFMoveStats
     green::BFMoveStats
@@ -22,20 +26,29 @@ mutable struct BackflowProfile
     kfull::Int
 end
 
-BackflowProfile() = BackflowProfile(zeros(Int64, 989), BFMoveStats(), BFMoveStats(), false,
-                                    zeros(Int64, 9), 32)
+BackflowProfile(enabled=true, inverse=nothing) =
+    BackflowProfile(enabled, inverse, zeros(Int64, 989), BFMoveStats(), BFMoveStats(),
+                    false, zeros(Int64, 9), 32)
+
+@inline bf_profile_enabled(profile) = profile !== nothing && profile.enabled
 
 function profile_bf_timer(timer, data, ctx)
-    isempty(data.bf_params) && return timer
-    # C uses atoi(env) != 0. Check the decimal prefix without integer overflow.
-    enabled = timer.enabled === Val(true) &&
-        occursin(r"^\s*[+-]?0*[1-9]", get(ENV, "MVMC_BF_PROFILE", ""))
-    bcast_scalar(ctx, Int(enabled)) == 1 || return timer
-    return CTimer(timer.enabled, timer.elapsed_ns, timer.start_ns, BackflowProfile())
+    timed = timer.enabled === Val(true)
+    switches = Int[timed && !isempty(data.bf_params) && bf_debug_switch("MVMC_BF_PROFILE"),
+                   bf_debug_switch("MVMC_BF_FSZ_INV_GEMM_CHECK"),
+                   timed && bf_debug_switch("MVMC_BF_FSZ_INV_DETAIL_PROFILE")]
+    bcast!(ctx, switches)
+    all(iszero, switches) && return timer
+    enabled, gemm, detail = Bool.(switches)
+    inv = gemm || detail ? BFInverseProfile(; gemm, detail) : nothing
+    profile = BackflowProfile(enabled, inv)
+    return CTimer(timer.enabled, timer.elapsed_ns, timer.start_ns, profile)
 end
 
 function reduce_bf_profile!(p, ctx)
     p === nothing && return
+    bf_reduce_inverse!(p.inverse, ctx)
+    p.enabled || return
     allreduce_sum!(ctx, p.counters)
     allreduce_sum!(ctx, p.paths)
     for s in (p.sample, p.green)
@@ -111,7 +124,7 @@ end
 
 function bf_profile_move!(basis, hop, valid, accepted)
     p = basis.timer.profile
-    p === nothing && return
+    bf_profile_enabled(p) || return
     c = p.counters
     id = hop ? 940 : 945
     c[id] += 1
@@ -256,9 +269,16 @@ function write_bf_stats(io, name, s)
     hist("affected ratio hist  ", ("0", "<=1/16", "<=1/8", "<=1/4", "<=1/2", "<=3/4", "<1", "=1"), s.ratios)
 end
 
-function write_bf_profile(io, p)
+function write_bf_profile(io, p, seconds=0.0)
     p === nothing && return
-    any(!iszero, p.counters) || return
+    if p.enabled && (any(!iszero, p.counters) || any(!iszero, p.paths))
+        write_bf_counters(io, p)
+    end
+    bf_write_inverse(io, p.inverse, seconds)
+    return nothing
+end
+
+function write_bf_counters(io, p)
     println(io, "  BF profile counters (MVMC_BF_PROFILE=1)")
     for (id, name) in BF_PROFILE_LABELS
         @printf(io, "    BF %-29s[%d] %12d\n", name, id, p.counters[id])

@@ -258,7 +258,7 @@ function bf_trial!(u, cache, current, proposed; sampling=false)
     force_pf = sampling ? u.force_sample_pf : u.force_pf
     value = bf_low_rank!(u, cache, current, proposed, L, force_pf)
     profile = cache.backflow.timer.profile
-    if profile !== nothing && !cache.anti
+    if bf_profile_enabled(profile) && !cache.anti
         stats = profile.sampling ? profile.sample : profile.green
         bf_profile_fsz!(stats, cache.backflow, current, proposed, L)
         id = u.path === :optimized ? 1 : u.path === :direct ? 2 : 3
@@ -269,47 +269,65 @@ end
 
 # Woodbury in the old label order. Verify the new columns before storing
 # the inverse in sorted order. A failed check invalidates the whole anchor.
-function bf_commit_component!(u, q, B=view(u.inverse, :, :, q))
+function bf_commit_component!(u, q, B=view(u.inverse, :, :, q), profile=nothing)
     k = length(u.affected)
     n = length(u.labels)
     W = view(u.update, :, 1:2k, q)
     M = view(u.small, 1:2k, 1:2k, q)
     tmp = view(u.work, :, 1:2k)
-    gc_inverse!(M, u.factor) || return false
+    V = view(u.columns, :, 1:k, q)
+    check = profile !== nothing && profile.gemm
+    check && bf_check_staged_products!(profile, B, V, W, M, u.affected)
+    start = bf_inv_start(profile)
+    ok = gc_inverse!(M, u.factor)
+    start = bf_inv_stop!(profile, 4, start)
+    ok || return false
     mul!(tmp, W, M)
     C = copyto!(u.original, B)
     mul!(C, tmp, transpose(W), 1.0, 1.0)
-    bf_skew!(C) || return false
-    V = view(u.columns, :, 1:k, q)
+    if check
+        bf_check_gemm!(profile, tmp, W, M)
+        bf_check_gemm!(profile, C, tmp, transpose(W), B)
+    end
+    start = bf_inv_stop!(profile, 5, start)
+    ok = bf_skew!(C)
+    start = bf_inv_stop!(profile, 6, start)
+    ok || return false
     residual = view(tmp, :, 1:k)
     mul!(residual, C, V)
+    check && bf_check_gemm!(profile, residual, C, V)
     for j in 1:k
         residual[u.affected[j],j] -= 1
     end
     # Cap the absolute residual on changed rows as in pfupdate_fsz.c.
     # Use a tighter roundoff budget for short columns to limit drift
     # across successive accepted moves before a full refresh.
-    maximum(abs, residual) <= min(1e-9, 4096eps(Float64)*n) || return false
+    ok = maximum(abs, residual) <= min(1e-9, 4096eps(Float64)*n)
+    start = bf_inv_stop!(profile, 7, start)
+    ok || return false
     for j in 1:n, i in 1:n
         B[u.order[i],u.order[j]] = C[i,j]
     end
+    bf_inv_stop!(profile, 9, start)
     return true
 end
 
-function bf_commit!(u)
+function bf_commit!(u, profile=nothing)
     u.pair === nothing || return bf_pair_accept!(u.pair, u)
+    profile !== nothing && profile.gemm && (profile.calls += 1)
     if u.check !== nothing
         opts = u.check.options
         opts.inverse_arguments && bf_check_inv_arguments!(u.check, u)
-        opts.explicit_inverse && return all(q -> bf_explicit_inverse!(u, q), eachindex(u.pf))
+        opts.explicit_inverse && return all(q -> bf_explicit_inverse!(u, q, profile), eachindex(u.pf))
     end
-    return all(q -> bf_commit_component!(u, q), eachindex(u.pf))
+    return all(q -> bf_commit_component!(u, q, view(u.inverse, :, :, q), profile), eachindex(u.pf))
 end
 
 function bf_accept!(u, cache, proposed)
     timer = cache.backflow.timer
     ctimer_start!(timer, 63)
-    if u.path !== :optimized || u.force_inverse || !bf_commit!(u)
+    profile = timer.profile === nothing ? nothing : timer.profile.inverse
+    if u.path !== :optimized || u.force_inverse || !bf_commit!(u, profile)
         u.anchor = nothing
         id = u.path === :direct ? 8 : 9
     else
@@ -324,7 +342,7 @@ function bf_accept!(u, cache, proposed)
         end
     end
     ctimer_stop!(timer, 63)
-    timer.profile === nothing || cache.anti || (timer.profile.paths[id] += 1)
+    bf_profile_enabled(timer.profile) && !cache.anti && (timer.profile.paths[id] += 1)
     u.path = :none
     return nothing
 end

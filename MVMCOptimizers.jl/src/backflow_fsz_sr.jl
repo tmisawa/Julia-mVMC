@@ -188,7 +188,7 @@ function bf_fsz_sr_green!(work, cache, mask, ip, ops)
     end
     value, path = bf_fsz_sr_update!(work, u, cache, mask, next, L, ip, ratio)
     profile = b.timer.profile
-    if profile !== nothing
+    if bf_profile_enabled(profile)
         bf_profile_fsz!(profile.green, b, mask, next, L)
         profile.paths[path === :optimized ? 4 : path === :direct ? 5 : 6] += 1
     end
