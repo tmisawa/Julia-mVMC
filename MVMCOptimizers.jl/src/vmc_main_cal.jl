@@ -8,6 +8,7 @@
 # Import green function calculation
 include("green_func_calc.jl")
 include("nbody.jl")
+include("lanczos_state.jl")
 include("lanczos2.jl")
 
 """
@@ -4016,6 +4017,8 @@ function vmc_main_cal!(
         end
 
         ls2 = data.modpara.lanczos_step == 2 ? LanczosPowerCache(data) : nothing
+        check_ls2 = ls2 !== nothing && lanczos_check_enabled("MVMC_LANCZOS2_STATE_CHECK")
+        ls2_saved = nothing
 
         # Repeated configurations are common on small lattices. Reuse the
         # already stored SR row within this parameter step only. Hash collisions
@@ -4385,7 +4388,17 @@ function vmc_main_cal!(
                     h3 = zero(ComplexF64)
                 else
                     ctimer_start!(c_timer, 95)
+                    if check_ls2
+                        current = lanczos2_state(ele_idx, ele_cfg, ele_num, ele_proj_cnt,
+                                                 worker_state.slater_matrix, all_complex)
+                        ls2_saved = capture_lanczos_state!(ls2_saved, current)
+                    end
                     lanczos_h2, h3 = lanczos_powers!(ls2, ele_num, data, worker_state, all_complex)
+                    if check_ls2
+                        current = lanczos2_state(ele_idx, ele_cfg, ele_num, ele_proj_cnt,
+                                                 worker_state.slater_matrix, all_complex)
+                        check_lanczos_state(ls2_saved, current, sample)
+                    end
                     ctimer_stop!(c_timer, 95)
                 end
                 rows = state.phys_quantities.lanczos_samples

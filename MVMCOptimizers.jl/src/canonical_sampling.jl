@@ -310,7 +310,7 @@ function canonical_phys!(
             guide = d.modpara.lanczos_guide_eps > 0 ? lanczos_sampling(d, ctx) : nothing
             checked, rejected = collective_stage(ctx, "Canonical Lanczos measurement") do
                 canonical_lanczos!(
-                    cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift,
+                    cache, state.phys_quantities, sequence, (lo+1):hi, visits, guide, drift, burn,
                 )
             end
             if cache.backflow !== nothing && cache.anti
@@ -501,11 +501,15 @@ function check_backflow_rejections(checked, rejected, report)
 end
 
 function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owned,
-                            visits, guide, drift) where {K}
+                            visits, guide, drift, burn=nothing) where {K}
     tables=ntuple(_->Dict{K,ComplexF64}(), 3)
     checked = rejected = 0
     rows=resize!(phys.lanczos_samples, 4length(sequence))
     all_complex=get_all_complex_flag(cache.data)
+    check_state = (!cache.anti || cache.backflow !== nothing) &&
+                  lanczos_check_enabled("MVMC_BF_LANCZOS_STATE_CHECK")
+    chain = check_state ? capture_lanczos_state!(nothing, lanczos_chain_state(cache, burn)) : nothing
+    saved = nothing
     # The support estimator gathers equal-size arrays and skips zero weights.
     # Clear unowned rows on every bin, even on ranks without any samples.
     fill!(rows, 0)
@@ -520,9 +524,16 @@ function canonical_lanczos!(cache, phys, sequence::Vector{Pair{K,Float64}}, owne
         end
         iszero(weight) && continue
         length(tables[1])>65536 && foreach(empty!, tables)
+        if check_state
+            saved = capture_lanczos_state!(saved, canonical_lanczos_state(cache, mask))
+        end
         psi=fock_power!(cache, tables, mask, 0)
         h1=fock_power!(cache, tables, mask, 1)/psi
         h2=fock_power!(cache, tables, mask, 2)/psi
+        if check_state
+            check_lanczos_state(saved, canonical_lanczos_state(cache, mask), i-1)
+            check_lanczos_state(chain, lanczos_chain_state(cache, burn), i-1)
+        end
         checked += isfinite(h1)
         if cache.backflow !== nothing && cache.anti && !(isfinite(h1) && isfinite(h2))
             # The Fock evaluator has no candidate rebuild. A nonfinite energy

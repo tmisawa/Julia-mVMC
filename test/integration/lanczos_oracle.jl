@@ -1,3 +1,28 @@
+@testset "Lanczos state snapshots" begin
+    M = MVMCOptimizers
+    for key in ("MVMC_LANCZOS2_STATE_CHECK", "MVMC_BF_LANCZOS_STATE_CHECK")
+        for setting in (nothing, "", "0", "1", "check")
+            withenv(key=>setting) do
+                @test M.lanczos_check_enabled(key) == (setting in ("1", "check"))
+            end
+        end
+    end
+    for complex_mode in (false, true)
+        slater = M.SlaterMatrixData(2, 4, 1, complex_mode)
+        sample = M.lanczos2_state([0, 1], fill(-1, 8), zeros(Int, 8), Int[], slater, complex_mode)
+        saved = M.capture_lanczos_state!(nothing, sample)
+        @test isnothing(M.check_lanczos_state(saved, sample, 0))
+        for name in (:idx, :cfg, :num, :pf, :inverse)
+            sample[name][1] += 1
+            @test_throws ErrorException M.check_lanczos_state(saved, sample, 0)
+            @test M.capture_lanczos_state!(saved, sample) === saved
+            @test isnothing(M.check_lanczos_state(saved, sample, 0))
+        end
+        sample.pf[2] = -0.0
+        @test_throws ErrorException M.check_lanczos_state(saved, sample, 1)
+    end
+end
+
 @testset "mVMC 1.5.0 Lanczos sample diagnostics" begin
     for (kind, suffix) in (("real", "nonfsz"), ("fsz", "fsz"), ("step2", "nonfsz"),
                            ("bf", "bf"), ("bf_fsz", "bf_fsz"))
@@ -24,7 +49,9 @@
             end
             filename = "lanczos_oracle_$suffix.dat"
             cd(dir) do
-                withenv("MVMC_LANCZOS_ORACLE_DUMP" => "1") do
+                withenv("MVMC_LANCZOS_ORACLE_DUMP" => "1",
+                        "MVMC_LANCZOS2_STATE_CHECK" => "1",
+                        "MVMC_BF_LANCZOS_STATE_CHECK" => "1") do
                     run_phys_cal_from_namelist(list; mode, opt_para, output_dir=joinpath(dir, "native"))
                     haskey(ENV, "MVMC_150_BIN") && run_mvmc_150(list; opt_para)
                 end
