@@ -621,3 +621,99 @@ end
         end
     end
 end
+
+@testset "Standard three-dimensional lattices" begin
+    kondo = standard_reference("pyrochlore")
+    @test kondo.modpara.nsite == 16
+    @test kondo.modpara.nlocspin == 8
+    @test length(kondo.qp_trans) == 1
+    # Each of the four basis sites has its own local spin and Kondo bond.
+    @test [(t.site1, t.site2, t.value) for t in kondo.exchange_terms] ==
+          [(i+8, i, -0.25) for i in 0:7]
+    @test [t.site1 for t in kondo.transfer_terms[1:4]] == [8, 9, 10, 11]
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        function prepare(text)
+            write(input, text)
+            out = mktempdir(dir)
+            data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+            compare_standard_files(input, out)
+            return data, standard_rows(joinpath(out, "geometry.dat"))
+        end
+        cubic = """
+            model=Hubbard
+            lattice="Simple Cubic"
+            W=2
+            L=2
+            Height=4
+            nelec=16
+            t=1
+            t'=0.25
+            t''=-0.125
+            phase2=180
+            NMPTrans=-16
+            """
+        data, geometry = prepare(cubic)
+        @test geometry[4] == [0, 0, 180]
+        @test data.qp_trans[5] == [4:15; 0:3]
+        @test data.qp_trans_sgn[5] == [ones(Int, 12); -ones(Int, 4)]
+        # Third-neighbor hopping changes sign across the height boundary.
+        hopping = Dict(t.site1 => t.value for t in data.transfer_terms
+                       if t.site2 == 0 && t.spin1 == 0 && t.spin2 == 0)
+        @test hopping[4] == -hopping[12] == 1
+        @test hopping[6] == -hopping[14] == 0.5
+        @test hopping[7] == -hopping[15] == -0.5
+
+        fcc = """
+            model=Spin
+            lattice="Face-Centered Cubic"
+            a0W=2
+            a1L=2
+            a2H=2
+            a0H=-1
+            a1W=1
+            a1H=1
+            a0Wsub=1
+            a0Hsub=0
+            a1Lsub=1
+            a1Wsub=0
+            a1Hsub=0
+            a2Hsub=1
+            J0=0.75
+            J1=1
+            J2=-0.125
+            J0'=-0.375
+            J1'=0.25
+            J2'=0.5
+            2Sz=0
+            """
+        data, geometry = prepare(fcc)
+        @test geometry[1:3] == [[0,0.5,0.5], [0.5,0,0.5], [0.5,0.5,0]]
+        @test geometry[5:7] == [[2,0,-1], [1,2,1], [0,0,2]]
+        @test data.modpara.nsite == 8
+        @test length(data.qp_trans) == 1
+        @test length(data.exchange_terms) == 28
+        @test [t.site2 for t in data.exchange_terms[1:6]] == [1, 2, 6, 3, 7, 5]
+
+        pyro = """
+            model=Spin
+            lattice=Pyrochlore
+            2Sz=0
+            J0=1
+            J1=0.75
+            J2=-0.25
+            J0'=0.125
+            J1'=0.5
+            J2'=-1
+            """
+        data, geometry = prepare(pyro)
+        @test geometry[8:end] == [[0,0,0,i] for i in 0:3]
+        @test [t.value for t in data.exchange_terms] == [-1, -0.75, 0.25, -0.125, -0.5, 1]
+        for invalid in (cubic*"a0H=1", cubic*"Hsub=3", cubic*"t0''=1", fcc*"J''=1",
+                        pyro*"J=1", pyro*"J'=1", replace(cubic, "Height=4"=>"Height=0"))
+            write(input, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=mktempdir(dir))
+        end
+    end
+end

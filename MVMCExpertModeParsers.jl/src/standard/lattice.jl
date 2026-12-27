@@ -38,6 +38,28 @@ function lattice_bonds(kind)
             Bond("2'", (0,1,0), 1,0), Bond("0'", (0,1,0), 2,1),
             Bond("1'", (1,-1,0), 0,2), Bond("2'", (-1,1,0), 0,1),
         ]
+    elseif kind == :orthorhombic
+        return [
+            Bond("0", (1,0,0)), Bond("1", (0,1,0)), Bond("2", (0,0,1)),
+            Bond("0'", (0,1,1)), Bond("0'", (0,1,-1)),
+            Bond("1'", (1,0,1)), Bond("1'", (-1,0,1)),
+            Bond("2'", (1,1,0)), Bond("2'", (1,-1,0)),
+            Bond("''", (1,1,1)), Bond("''", (-1,1,1)), Bond("''", (1,-1,1)), Bond("''", (1,1,-1)),
+        ]
+    elseif kind == :fco
+        return [
+            Bond("0", (1,0,0)), Bond("0", (0,1,-1)),
+            Bond("1", (0,1,0)), Bond("1", (-1,0,1)),
+            Bond("2", (0,0,1)), Bond("2", (1,-1,0)),
+            Bond("0'", (-1,1,1)), Bond("1'", (1,-1,1)), Bond("2'", (1,1,-1)),
+        ]
+    elseif kind == :pyrochlore
+        return [
+            Bond("0", (0,0,0), 0,1), Bond("1", (0,0,0), 0,2), Bond("2", (0,0,0), 0,3),
+            Bond("0'", (0,0,0), 2,3), Bond("1'", (0,0,0), 3,1), Bond("2'", (0,0,0), 1,2),
+            Bond("0", (1,0,0), 1,0), Bond("1", (0,1,0), 2,0), Bond("2", (0,0,1), 3,0),
+            Bond("0'", (0,-1,1), 3,2), Bond("1'", (1,0,-1), 1,3), Bond("2'", (-1,1,0), 2,1),
+        ]
     end
     throw(ArgumentError("Unknown lattice $kind"))
 end
@@ -60,9 +82,32 @@ function ladder_bonds(width)
     return bonds, groups
 end
 
+function lattice_vectors!(options, kind, basis, three_dimensional)
+    take(name, default) = option!(options, name, default)
+    a = take("a", 1.0)
+    w, l = take("Wlength", a), take("Llength", a)
+    if three_dimensional
+        h = take("Hlength", a)
+        defaults = if kind in (:fco, :pyrochlore)
+            ((0.0, l/2, h/2), (w/2, 0.0, h/2), (w/2, l/2, 0.0))
+        else
+            ((w, 0.0, 0.0), (0.0, l, 0.0), (0.0, 0.0, h))
+        end
+        return map(("W", "L", "H"), defaults) do axis, row
+            (take(axis * "x", row[1]), take(axis * "y", row[2]), take(axis * "z", row[3]))
+        end
+    end
+    triangular = kind in (:triangular, :honeycomb, :kagome)
+    lx, ly = triangular ? (l / 2, l / 2 * sqrt(3.0)) : (0.0, l)
+    wx = take("Wx", w)
+    # A ladder cell spans the entire rung in geometry.dat.
+    return ((kind == :ladder ? Float64(basis) : wx, take("Wy", 0.0), 0.0),
+            (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
+end
+
 function lattice_settings!(options)
     take(name, default) = option!(options, name, default)
-    name = lowercase(take("lattice", ""))
+    name = replace(lowercase(take("lattice", "")), r"\s+" => "")
     kind = if name in ("chain", "chainlattice")
         :chain
     elseif name in ("ladder", "ladderlattice")
@@ -75,45 +120,47 @@ function lattice_settings!(options)
         :honeycomb
     elseif name in ("kagome", "kagomelattice")
         :kagome
+    elseif name in ("orthorhombic", "simpleorthorhombic", "cubic", "simplecubic")
+        :orthorhombic
+    elseif name in ("face-centeredorthorhombic", "fcorthorhombic", "fco",
+                    "face-centeredcubic", "fccubic", "fcc")
+        :fco
+    elseif name == "pyrochlore"
+        :pyrochlore
     else
         throw(ArgumentError("Unsupported Standard lattice $name"))
     end
     ladder = kind == :ladder
-    basis = ladder ? take("W", 0) : kind == :honeycomb ? 2 : kind == :kagome ? 3 : 1
+    basis = ladder ? take("W", 0) : get((honeycomb=2, kagome=3, pyrochlore=4), kind, 1)
     basis > 0 || throw(ArgumentError("Expected a positive number of ladder legs W"))
     linear = kind in (:chain, :ladder)
+    three_dimensional = kind in (:orthorhombic, :fco, :pyrochlore)
     box = if linear
         l = take("L", 0)
         l > 0 || throw(ArgumentError("Expected positive length L"))
         Supercell(((1,0,0), (0,l,0), (0,0,1)))
     else
-        read_box!(options, "", UNIT_CELL)
+        read_box!(options, "", UNIT_CELL; three_dimensional)
     end
     box.count * basis >= 2 || throw(ArgumentError("Expected at least two sites"))
     box.count <= isqrt(typemax(Cint)) ÷ basis || throw(ArgumentError("Nsite² exceeds C index range"))
-    subbox = read_box!(options, "sub", box.vectors)
+    subbox = read_box!(options, "sub", box.vectors; three_dimensional)
     mapping = cell_map(box, subbox)
     phase0 = take("phase0", 0.0)
-    phases = linear ? (0.0, phase0, 0.0) : (phase0, take("phase1", 0.0), 0.0)
+    phase2 = three_dimensional ? take("phase2", 0.0) : 0.0
+    phases = linear ? (0.0, phase0, 0.0) : (phase0, take("phase1", 0.0), phase2)
     twists = map(angle -> complex(cosd(angle), sind(angle)), phases)
     # The phase on a hopping can be complex. Orbital and translation
     # signs recognise only an antiperiodic boundary, as in StdFace.
     anti = map(z -> abs(z + 1) < 1e-6, twists)
-    a = take("a", 1.0)
-    w, l = take("Wlength", a), take("Llength", a)
-    triangular = kind in (:triangular, :honeycomb, :kagome)
-    lx, ly = triangular ? (l / 2, l / 2 * sqrt(3.0)) : (0.0, l)
-    wx = take("Wx", w)
-    # A ladder cell spans the entire rung in geometry.dat.
-    vectors = ((ladder ? Float64(basis) : wx, take("Wy", 0.0), 0.0),
-               (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
+    vectors = lattice_vectors!(options, kind, basis, three_dimensional)
     if ladder
         bonds, groups = ladder_bonds(basis)
     else
         bonds = lattice_bonds(kind)
         groups = [(0:basis-1, 1:length(bonds))]
     end
-    return (; mapping..., basis, phases, twists, anti, vectors, ladder, bonds, groups)
+    return (; mapping..., kind, basis, phases, twists, anti, vectors, bonds, groups)
 end
 
 function write_geometry(io, p)

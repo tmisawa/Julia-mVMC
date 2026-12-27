@@ -23,7 +23,8 @@ and respack2wan90 tools. For a prepared input directory, run
 or use absolute paths for both the project and the script.
 
 The native input generator supports chains, ladders, square, triangular,
-honeycomb and kagome lattices. Run `julia --project=. tool/vmc.jl -s stan.in` in the working
+honeycomb, kagome, orthorhombic, face-centered orthorhombic and pyrochlore
+lattices. Run `julia --project=. tool/vmc.jl -s stan.in` in the working
 directory for the calculation. To generate only the Expert files
 with Julia, use `julia --project=. tool/vmcdry.jl stan.in`.
 See the [example inputs](test/integration/reference/mvmc150/standard).
