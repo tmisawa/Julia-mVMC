@@ -8,7 +8,8 @@
   on chains, square, triangular, honeycomb and kagome lattices. This includes
   skew supercells and sublattices, complex hopping, boundary twists, directional
   exchange tensors, transverse fields and parallel orbitals for magnetized
-  or spin-unrestricted systems.
+  or spin-unrestricted systems. `OutputMode = full` generates all one- and
+  two-body Green function requests.
   `tool/vmcdry.jl` generates Expert definitions. `tool/vmc.jl -s` uses Julia
   when no external generator is configured or on PATH.
 - CPU sample reweighting for ordinary fixed-number runs. Real RBM

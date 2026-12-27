@@ -68,7 +68,11 @@ Julia では `model = "Hubbard"` または `"FermionHubbard"` と `lattice = "ch
 ホッピング `t` と密度相互作用 `V` は第 3 近接まで（`t'`、`t''`、`V'`、`V''`）、`U`、`mu`、
 `phase0`（度単位）、`ComplexType`（0 または 1）を使用できる。
 `NMPTrans` の絶対値は 1 以上 `Lsub` 以下。反周期境界の符号を使う場合は負にする。
-`OutputMode` は `correlation`（既定）または `none`。未対応の指定はエラーになる。
+`OutputMode` は `correlation`（既定）、`none` または
+[`full`](../test/integration/reference/mvmc150/standard/full.in)（別名 `all`、`raw`）。
+`full` は異なる局在スピン間のホッピングを除く全 1 体演算子とその順序付きの組を
+生成する。N サイトの Hubbard 模型では `greentwo.def` のデータが 16 N⁴ 行になる。
+スピン反転を含む行列要素を測定する場合は一般軌道を使う。
 
 [複素ホッピングの例](../test/integration/reference/mvmc150/standard/hopping.in)は
 `t = 1, 0.25`、`t' = ,-0.5`、`phase0 = 90` である。コンマの前が実部、後ろが

@@ -1,0 +1,11 @@
+lattice=chain
+L=2
+model=HubbardGC
+t=1
+U=4
+nelec=2
+Gamma=0.5
+NVMCSample=20
+NVMCWarmUp=4
+OutputMode=full
+NVMCCalMode=1

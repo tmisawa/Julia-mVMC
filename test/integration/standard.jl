@@ -513,3 +513,53 @@ end
         end
     end
 end
+
+@testset "Standard full Green functions" begin
+    mktempdir() do dir
+        input = joinpath(@__DIR__, "reference", "mvmc150", "standard", "full.in")
+        list = generate_standard_inputs(input; output_dir=dir)
+        compare_standard_files(input, dir)
+        data = parse_expert_mode_files(list)
+        @test length(data.green_one_terms) == 16
+        @test length(data.green_two_terms) == 256
+        out = joinpath(dir, "output")
+        job = run_phys_cal_from_namelist(list; mode=:fsz, opt_para=nothing, output_dir=out)
+        @test job.status == 0
+        one = standard_rows(joinpath(out, "zvo_cisajs_001.dat"))
+        two = standard_rows(joinpath(out, "zvo_cisajscktalt_001.dat"))
+        # Selected rows from the C v1.5.0 run without a restart.
+        @test one[2] ≈ [0, 0, 0, 1, -0.011075954522406206, 0.157734129488494] atol=1e-12
+        @test two[31] ≈ [0, 0, 0, 1, 1, 1, 1, 0, -0.01199716893546541, 0.0200852041497128] atol=1e-12
+        @test two[61] ≈ [0, 0, 1, 1, 1, 1, 0, 0, 0.35, 0] atol=1e-12
+        if haskey(ENV, "MVMC_150_BIN")
+            binary = abspath(ENV["MVMC_150_BIN"])
+            mktempdir() do ref
+                run(pipeline(Cmd(`$binary -s $input`; dir=ref), stdout=devnull))
+                for file in ("zvo_cisajs_001.dat", "zvo_cisajscktalt_001.dat")
+                    numbers(path) = parse.(Float64, split(read(path, String)))
+                    @test numbers(joinpath(out, file)) ≈ numbers(joinpath(ref, "output", file)) rtol=0 atol=1e-12
+                end
+            end
+        end
+
+        input = joinpath(dir, "stan.in")
+        for (model, mode, rows) in (("Spin", "raw", 8), ("Kondo", "all", 56))
+            write(input, "model=$model\nlattice=chain\nL=2\nJ=1\n2Sz=0\nOutputMode=$mode\n",
+                  model == "Spin" ? "" : "nelec=2\nt=1\n")
+            out = mktempdir(dir)
+            data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+            compare_standard_files(input, out)
+            @test length(data.green_one_terms) == rows
+            @test length(data.green_two_terms) == rows^2
+            pairs = standard_rows(joinpath(out, "greenone.def"))[6:end]
+            @test all(t -> t[1] == t[3] || max(t[1], t[3]) >= 2, pairs)
+            @test standard_rows(joinpath(out, "greentwo.def"))[6:end] ==
+                  [vcat(a, b) for a in pairs for b in pairs]
+        end
+
+        for (n, mode) in ((128, "full"), (4, "unknown"))
+            write(input, "model=Hubbard\nlattice=chain\nL=$n\nt=1\nnelec=4\nOutputMode=$mode\n")
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=dir)
+        end
+    end
+end

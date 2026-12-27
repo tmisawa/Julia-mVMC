@@ -120,9 +120,19 @@ function settings(options)
     complex_type = take("ComplexType", Int(parallel))
     complex_type in (0, 1) || throw(ArgumentError("Expected ComplexType 0 or 1"))
     output = lowercase(take("OutputMode", "correlation"))
-    correlations = output in ("cor", "corr", "correlation")
-    correlations || output in ("non", "none", "off") ||
+    correlations = if output in ("cor", "corr", "correlation")
+        :correlation
+    elseif output in ("non", "none", "off")
+        :none
+    elseif output in ("raw", "all", "full")
+        # The two-body file contains every ordered pair of one-body rows.
+        # Check its C integer header before generating any files.
+        rows = 4 * (nsite^2 - nlocal * (nlocal - 1))
+        rows <= isqrt(typemax(Cint)) || throw(ArgumentError("Full TwoBodyG count exceeds C index range"))
+        :full
+    else
         throw(ArgumentError("Unsupported OutputMode $output"))
+    end
     mode = take("NVMCCalMode", 0)
     mode in (0, 1) || throw(ArgumentError("Expected NVMCCalMode 0 or 1"))
     mode == 0 && haskey(options, "ndataqtysmp") &&
@@ -207,7 +217,7 @@ function generate_standard_inputs(path; output_dir=pwd())
         end
         emit(io -> write_modpara(io, p.parameters), "ModPara", "modpara.def")
         write_hamiltonian(emit, p)
-        p.correlations && write_correlations(emit, p)
+        p.correlations != :none && write_correlations(emit, p)
         write_variational(emit, p)
         open(io -> write_geometry(io, p), joinpath(dir, "geometry.dat"), "w")
         open(joinpath(dir, "namelist.def"), "w") do io

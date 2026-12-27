@@ -133,7 +133,36 @@ function write_hamiltonian(emit, p)
     write_spin_products(emit, interall)
 end
 
+function write_full_correlations(emit, p)
+    # Distinct localized spins cannot form a hopping operator. Mixed
+    # localized/itinerant pairs still occur in both orders for Kondo.
+    pairs = NTuple{4,Int}[]
+    for i in 0:p.nsite-1, s in 0:1
+        if i < p.nlocal
+            push!(pairs, (i,s,i,0), (i,s,i,1))
+        end
+        first_site = i < p.nlocal ? p.nlocal : 0
+        for j in first_site:p.nsite-1, t in 0:1
+            push!(pairs, (i,s,j,t))
+        end
+    end
+    emit("OneBodyG", "greenone.def") do io
+        header(io, "NCisAjs", length(pairs), "======== Green functions ======"; width=31)
+        for row in pairs
+            @printf(io, "%5d %5d %5d %5d\n", row...)
+        end
+    end
+    # Stream the Cartesian product instead of allocating a second table.
+    emit("TwoBodyG", "greentwo.def") do io
+        header(io, "NCisAjsCktAltDC", length(pairs)^2, "======== Green functions for Sq AND Nq ======")
+        for a in pairs, b in pairs
+            @printf(io, "%5d %5d %5d %5d %5d %5d %5d %5d\n", a..., b...)
+        end
+    end
+end
+
 function write_correlations(emit, p)
+    p.correlations == :full && return write_full_correlations(emit, p)
     # Measure from the first unit cell of each layer. Omit hopping between distinct
     # localized spins. Kondo still requests both mixed-layer blocks.
     basis = p.grid.basis
