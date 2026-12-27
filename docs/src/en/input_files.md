@@ -297,6 +297,20 @@ parameter, the overlay wins.
 Supported overlays include `InGutzwiller.def`, `InJastrow.def`, `InDH2.def`,
 `InDH4.def`, `InOrbital*.def`, `InOptTrans.def`, and RBM layer overlays.
 
+The body contains `index real imaginary` triples. Unlike the optimization
+flags, each triple updates the indicated zero-based index. A triple can
+span lines, and multiple triples can share a line. When several files
+update the same orbital, the last applicable keyword in this sequence wins
+regardless of namelist order.
+
+1. `InOrbital`
+2. `InOrbitalAntiParallel`
+3. `InOrbitalParallel`
+4. `InOrbitalGeneral`
+
+The parallel file covers both spins. The general file covers the entire
+orbital vector, including any antiparallel and parallel blocks.
+
 ## SpinJastrow and Twist
 
 The CPU solver supports real `SpinJastrow` parameters and the `InSpinJastrow` overlay.

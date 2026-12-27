@@ -40,26 +40,9 @@ function parse_input_parameter_file(filepath::String)::Dict{Int,ComplexF64}
         end
     end
 
-    # Parse parameter values (starting from line 6, index 5)
     params = Dict{Int,ComplexF64}()
-    data_start = 6  # After 5 header lines
-
-    for i = data_start:length(lines)
-        line = clean_line(lines[i])
-        if isempty(line)
-            continue
-        end
-
-        tokens = split_def_line(line)
-        if length(tokens) >= 3
-            idx = safe_parse_int(tokens[1], -1)
-            real_val = safe_parse_float(tokens[2], 0.0)
-            imag_val = safe_parse_float(tokens[3], 0.0)
-
-            if idx >= 0
-                params[idx] = ComplexF64(real_val, imag_val)
-            end
-        end
+    foreach_input_triple(lines, filepath; strict=false) do idx, value, _
+        idx >= 0 && (params[idx] = value)
     end
 
     # Validate count
@@ -78,9 +61,37 @@ function _parse_float_strict(tok::AbstractString, filepath::String, line_num::In
 end
 
 function _parse_int_strict(tok::AbstractString, filepath::String, line_num::Int, field::String)::Int
-    value = tryparse(Int, tok)
+    value = tryparse(Cint, tok; base=10)
     value === nothing && error("$filepath:$line_num: invalid $field '$tok'")
     return value
+end
+
+# ReadInputParameters uses fscanf("%d %lf %lf"). Keep the record state
+# across line boundaries and report errors at the offending field.
+function foreach_input_triple(emit, lines, filepath; strict)
+    stage = 0
+    row_count = 0
+    idx, re, first_line = 0, 0.0, 0
+    for line_num in 6:length(lines), field in eachsplit(clean_line(lines[line_num]))
+        if stage == 0
+            first_line = line_num
+            idx = strict ? _parse_int_strict(field, filepath, line_num, "index") :
+                           safe_parse_int(field, -1)
+            stage = 1
+        elseif stage == 1
+            re = strict ? _parse_float_strict(field, filepath, line_num, "real value") :
+                          safe_parse_float(field)
+            stage = 2
+        else
+            im = strict ? _parse_float_strict(field, filepath, line_num, "imag value") :
+                          safe_parse_float(field)
+            emit(idx, ComplexF64(re, im), first_line)
+            row_count += 1
+            stage = 0
+        end
+    end
+    strict && stage != 0 && error("$filepath:$first_line incomplete 'idx real imag' record")
+    return row_count
 end
 
 function parse_indexed_input_parameter_file_strict(
@@ -101,30 +112,16 @@ function parse_indexed_input_parameter_file_strict(
 
     params = fill(0.0 + 0.0im, expected_param_count)
     seen = falses(expected_param_count)
-    row_count = 0
-
-    for line_num = 6:length(lines)
-        line = clean_line(lines[line_num])
-        isempty(line) && continue
-        tokens = split_def_line(line)
-        length(tokens) == 3 || error("$label: $filepath:$line_num expected 'idx real imag'")
-        row_count += 1
-
-        idx = _parse_int_strict(tokens[1], filepath, line_num, "index")
+    row_count = foreach_input_triple(lines, filepath; strict=true) do idx, value, line_num
         0 <= idx < expected_param_count ||
             error("$label: index $idx out of range [0, $(expected_param_count - 1)] in $filepath:$line_num")
         !seen[idx+1] || error("$label: duplicated index $idx in $filepath:$line_num")
-        real_val = _parse_float_strict(tokens[2], filepath, line_num, "real value")
-        imag_val = _parse_float_strict(tokens[3], filepath, line_num, "imag value")
-
         seen[idx+1] = true
-        params[idx+1] = ComplexF64(real_val, imag_val)
+        params[idx+1] = value
     end
 
     row_count == expected_param_count ||
         error("$label: row count mismatch in $filepath: got $row_count, expected $expected_param_count")
-    missing = findfirst(x -> !x, seen)
-    missing === nothing || error("$label: missing index $(missing - 1) in $filepath")
 
     return params
 end
@@ -278,7 +275,11 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String; str
     namelist_content = read_def_file(namelist_path)
     file_list = parse_namelist_content(namelist_content)
 
-    # Process InGutzwiller.def
+    # The orbital overlays can write the same Slater slots. C visits them
+    # in keyword order even when the namelist is reversed.
+    order = ("InOrbital", "InOrbitalAntiParallel", "InOrbitalParallel", "InOrbitalGeneral")
+    sort!(file_list; by=pair -> something(findfirst(==(first(pair)), order), 0))
+
     for (file_type, file_path) in file_list
         params = nothing
         if strict && startswith(file_type, "In") && file_type != "InterAll"
@@ -351,7 +352,10 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String; str
         elseif file_type == "InOrbital" || file_type == "InOrbitalAntiParallel"
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
-                params = _read_overlay(full_path, file_type, _orbital_parallel_offset(data), strict)
+                # A standalone OrbitalGeneral has no anti-parallel sub-block.
+                expected = data.i_flg_orbital_general == 1 ? data.n_orbital_anti_parallel :
+                           _orbital_parallel_offset(data)
+                params = _read_overlay(full_path, file_type, expected, strict)
                 _set_orbital_terms_from_params!(data, params)
             end
         elseif file_type == "InOrbitalParallel"
@@ -360,8 +364,6 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String; str
                 offset = _orbital_parallel_offset(data)
                 n_orbital = count_orbital_parameters(data)
                 expected = n_orbital - offset
-                expected > 0 ||
-                    error("InOrbitalParallel target parameter length mismatch: got $expected from NOrbitalIdx=$n_orbital and offset=$offset")
                 params = parse_indexed_input_parameter_file_strict(
                     full_path,
                     expected,
@@ -385,8 +387,6 @@ function read_input_parameters!(data::ExpertModeData, namelist_path::String; str
             full_path = joinpath(base_dir, file_path)
             if validate_file_exists(full_path)
                 expected = count_opt_trans_parameters(data)
-                expected > 0 ||
-                    error("InOptTrans target parameter length mismatch: OptTrans is not active")
                 params = parse_indexed_input_parameter_file_strict(
                     full_path,
                     expected,

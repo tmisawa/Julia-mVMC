@@ -449,5 +449,30 @@ end
                 @test values ≈ reference atol=1e-8 rtol=1e-8
             end
         end
+
+        # The full Slater overlay wins even when the namelist lists an
+        # antiparallel override after it. Pack triples across line breaks.
+        data = parse_expert_mode_files(list)
+        n = data.modpara.n_orbital_idx
+        a = data.n_orbital_anti_parallel
+        header(k) = "=====\nN $k\n=====\n=====\n=====\n"
+        fields = reshape(split(read(initial, String)), 3, :)[:,end-n+1:end]
+        tokens = split(join(("$i $(fields[1,i+1]) $(fields[2,i+1])" for i in n-1:-1:0), " "))
+        write(joinpath(input, "all.def"), header(n),
+              join((join(row," ") for row in Iterators.partition(tokens,5)), "\n"), "\n")
+        write(joinpath(input, "anti.def"), header(a), join(("$i 0 0" for i in 0:a-1), " "), "\n")
+        open(list, "a") do io
+            println(io, "InOrbitalGeneral all.def")
+            println(io, "InOrbitalAntiParallel anti.def")
+        end
+        other = joinpath(dir, "overlaid")
+        run_para_opt_from_namelist(list; mode=:fsz, initial_def=initial, nsteps=3, output_dir=other)
+        opt = numbers(joinpath(output_dir, "zqp_opt.dat"))
+        @test numbers(joinpath(other, "zqp_opt.dat")) ≈ opt atol=1e-8 rtol=1e-8
+        if haskey(ENV, "MVMC_150_BIN")
+            rm(joinpath(input, "output", "zqp_opt.dat"))
+            run_mvmc_150(list; opt_para=initial)
+            @test numbers(joinpath(input, "output", "zqp_opt.dat")) ≈ opt atol=1e-8 rtol=1e-8
+        end
     end
 end

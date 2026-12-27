@@ -809,3 +809,57 @@ end
         @test data.retained_parameters[:general_rbm_phys_layer_terms] == [1, 5 + 2im]
     end
 end
+
+@testset "C 1.5 indexed In* triples across whitespace" begin
+    M = MVMCExpertModeParsers
+    mktempdir() do dir
+        path = joinpath(dir, "input.def")
+        header = "===\nParameters 2\n===\nidx Re Im\n===\n"
+        read_values() = M.parse_indexed_input_parameter_file_strict(path, 2, 2, "InOrbital")
+        for body in ("1 7 -2 0 3 4", "1\n7 -2\n0 3\n4", "1 7\n-2 0\n3 4\n")
+            write(path, header, body)
+            @test read_values() == [3+4im,7-2im]
+            @test M.parse_input_parameter_file(path) == Dict(0=>3+4im, 1=>7-2im)
+        end
+        for bad in ("1 7 -2 0 3", "1 7 -2 1 3 4", "1 7 -2\n2 3 4",
+                    "1 7 Inf 0 3 4", "0x1 7 -2 0 3 4", "1 7 -2 0 3 4 1")
+            write(path, header, bad)
+            @test_throws ErrorException read_values()
+        end
+        write(path, replace(header, "Parameters 2" => "Parameters 0x2"), "1 7 -2 0 3 4")
+        @test_throws "invalid count" read_values()
+    end
+end
+
+@testset "C 1.5 precedence of overlapping orbital overlays" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        data = ExpertModeData()
+        data.i_flg_orbital_general = data.i_flg_orbital_parallel = 1
+        data.i_flg_orbital_anti_parallel = 1
+        data.modpara.n_orbital_idx = 4
+        data.n_orbital_anti_parallel = 2
+        data.orbital_terms = [OrbitalTerm(0,1,i,0.0im,true,1) for i in 0:3]
+        header(n) = "===\nN $n\n===\n===\n===\n"
+        write(joinpath(dir,"first.def"), header(2), "0 1 0 1 2 0\n")
+        write(joinpath(dir,"second.def"), header(2), "1 4 0\n0 3 0\n")
+        write(joinpath(dir,"parallel.def"), header(2), "0 5\n0 1 6 0\n")
+        write(joinpath(dir,"general.def"), header(4), "0 7 0 1 8 0\n2 9 0 3 10 0\n")
+        write(joinpath(dir,"empty.def"), header(0))
+        blocks = "InOrbitalParallel parallel.def\nInOrbitalAntiParallel second.def\nInOrbital first.def\n"
+        write(list, blocks)
+        read_input_parameters!(data, list; strict=true)
+        @test [t.value for t in data.orbital_terms] == [3,4,5,6]
+        write(list, "InOrbitalGeneral general.def\n", blocks)
+        read_input_parameters!(data, list; strict=true)
+        @test [t.value for t in data.orbital_terms] == [7,8,9,10]
+        @test data.retained_parameters[:slater] == [7,8,9,10]
+        data.i_flg_orbital_parallel = data.i_flg_orbital_anti_parallel = 0
+        data.n_orbital_anti_parallel = 0
+        write(list, "InOptTrans empty.def\nInOrbital empty.def\nInOrbitalParallel empty.def\n")
+        read_input_parameters!(data, list; strict=true)
+        @test [t.value for t in data.orbital_terms] == [7,8,9,10]
+        write(list, "InOrbital general.def\n")
+        @test_throws "header count mismatch" read_input_parameters!(data, list; strict=true)
+    end
+end

@@ -279,6 +279,18 @@ RBM の対応表の大きさは `Nsite` と隠れユニット数 `NneuronCharge`
 対応 overlay には `InGutzwiller.def`, `InJastrow.def`, `InDH2.def`,
 `InDH4.def`, `InOrbital*.def`, `InOptTrans.def`, RBM layer overlay が含まれます。
 
+本文には `番号 実部 虚部` の組を書き、0 始まりの番号で更新先を指定します。
+1 組を複数行に分けたり、複数組を 1 行に並べたりできます。同じ軌道を複数のファイルで
+指定すると、`namelist.def` の記載順によらず、次の順で後から適用した値が残ります。
+
+1. `InOrbital`
+2. `InOrbitalAntiParallel`
+3. `InOrbitalParallel`
+4. `InOrbitalGeneral`
+
+`InOrbitalParallel` は両スピンの平行軌道を、`InOrbitalGeneral` は反平行・平行の
+両ブロックを含む軌道全体を指定します。
+
 ## SpinJastrow と Twist
 
 CPU 版では実数の `SpinJastrow` と初期値指定の `InSpinJastrow` を使用できます。
