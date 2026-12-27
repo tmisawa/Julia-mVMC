@@ -59,3 +59,60 @@
         end
     end
 end
+
+@testset "BackFlow N-body state and injected failures" begin
+    M = MVMCOptimizers
+    switch = "MVMC_BF_NBODY_STATE_CHECK"
+    stage = "MVMC_BF_NBODY_INJECT_STAGE"
+    term = "MVMC_BF_NBODY_INJECT_TERM"
+    for name in ("cmp", "fsz")
+        mktempdir() do dir
+            (; input, list, initial, mode) = prepare_backflow(dir, name, 1)
+            params = joinpath(input, "modpara.def")
+            write(params, replace(read(params, String), "NVMCSample 256" => "NVMCSample 12"))
+            open(io -> println(io, "NBodyG ng.def"), list, "a")
+            # The mask below occupies orbital 0 and leaves orbital 1 free.
+            # The first term is a scalar, the second reaches the move code.
+            write(joinpath(input, "ng.def"), "=====\nNNBodyG 2\n=====\n=====\n=====\n1 0 0 0 0\n1 1 0 0 0\n")
+            d = MVMCExpertModeParsers.parse_expert_mode_files(list)
+            M.read_opt_para_file!(d, initial)
+            MVMCExpertModeParsers.init_qp_weight!(d)
+            for (flag, s, k) in (("", nothing, nothing), ("2", nothing, nothing),
+                                 ("0", nothing, "0"), ("1", "candidate", nothing),
+                                 ("1", "invalid", "0"), ("0", "workspace", "2"),
+                                 ("0", "pfaffian", " 0"), ("0", "workspace", "+0"),
+                                 ("0", "workspace", "0\n"), ("1", "workspace", "1"^21))
+                withenv(switch => flag, stage => s, term => k) do
+                    @test_throws ArgumentError M.bf_nbody_options(d)
+                end
+            end
+            function cache(s, k)
+                withenv(switch => "1", stage => s, term => k) do
+                    M.bf_dump_cache(UInt64, d; bf_path = name == "fsz" ? :fsz : :legacy)
+                end
+            end
+            c = cache(nothing, nothing)
+            mask = UInt64(0b101010010101)
+            amplitude = M.gc_amplitude!(c, mask)
+            @test M.gc_nbody(c, mask, amplitude, d.nbody_g[1], 0) == 1
+            u = c.backflow.updates
+            @test u.regular
+            @test_throws "Stale" M.gc_nbody(c, mask, (amplitude[1]+1, amplitude[2]), d.nbody_g[1], 0)
+            for field in (u.pf, u.inverse, u.labels, u.reference)
+                old = first(field)
+                field[1] += 1
+                @test_throws "Stale" M.gc_nbody(c, mask, amplitude, d.nbody_g[1], 0)
+                field[1] = old
+            end
+            for s in ("workspace", "candidate", "pfaffian")
+                probe = cache(s, "0001")
+                base = M.gc_amplitude!(probe, mask)
+                @test M.gc_nbody(probe, mask, base, d.nbody_g[1], 0) == 1
+                @test_throws "stage=$s" M.gc_nbody(probe, mask, base, d.nbody_g[2], 1)
+                if s != "workspace"
+                    @test M.gc_nbody(probe, mask, base, d.nbody_g[1], 1) == 1
+                end
+            end
+        end
+    end
+end

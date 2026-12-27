@@ -54,7 +54,7 @@ function validate_backflow(data)
     return nothing
 end
 
-struct BackflowBasis{T<:CTimer,U}
+struct BackflowBasis{T<:CTimer,U,A}
     index::Matrix{Int}
     sign::Matrix{Int}
     orbitals::Vector{ComplexF64}
@@ -74,9 +74,11 @@ struct BackflowBasis{T<:CTimer,U}
     update_rows::Bool
     timer::T
     updates::U
+    nbody::A
 end
 
-function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updates = nothing)
+function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updates = nothing,
+                       nbody = nothing)
     if data.i_flg_orbital_general == 0
         idx, sgn, v=build_orbital_idx_sgn_matrices(data)
     else
@@ -113,6 +115,7 @@ function BackflowBasis(data; update_rows = false, timer = CTIMER_DISABLED, updat
         update_rows,
         timer,
         updates,
+        nbody,
     )
 end
 

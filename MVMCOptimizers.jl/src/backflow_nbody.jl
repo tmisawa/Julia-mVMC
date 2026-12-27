@@ -99,3 +99,81 @@ function bf_nbody_oracle!(cache::GrandCanonicalCache{K}, ctx, path, visits, sequ
     end
     return nothing
 end
+
+# The state switch is stricter than the atoi-style sampler flags. All
+# injected failures address a zero-based index in either operator list.
+function bf_nbody_options(d)
+    flag = get(ENV, "MVMC_BF_NBODY_STATE_CHECK", "0")
+    flag in ("0", "1") || throw(ArgumentError("invalid MVMC_BF_NBODY_STATE_CHECK environment value"))
+    raw = get(ENV, "MVMC_BF_NBODY_INJECT_STAGE", nothing)
+    term = get(ENV, "MVMC_BF_NBODY_INJECT_TERM", nothing)
+    stage, index = :none, -1
+    if raw !== nothing || term !== nothing
+        raw in ("workspace", "candidate", "pfaffian") ||
+            throw(ArgumentError("invalid MVMC_BF_NBODY_INJECT_STAGE environment value"))
+        parsed = term !== nothing && occursin(r"\A[0-9]+\z", term) ? tryparse(Cint, term) : nothing
+        parsed !== nothing && parsed < max(length(d.nbody_g), length(d.nbody_inter_all)) ||
+            throw(ArgumentError("invalid MVMC_BF_NBODY_INJECT_TERM environment value"))
+        stage, index = Symbol(raw), Int(parsed)
+    end
+    flag == "0" && stage === :none && return nothing
+    check = flag == "1" ? BFUpdateCheck(d, BFCheckOptions()) : nothing
+    return (; check, stage, index)
+end
+
+bf_nbody_near(a, b) =
+    isfinite(a) && isfinite(b) && abs(a-b) <= 1e-11 * (1 + abs(a) + abs(b))
+
+function bf_nbody_snapshot!(check, cache, mask, amplitude)
+    u = cache.backflow.updates
+    u === nothing || bf_check_snapshot!(check, u, cache, mask, false)
+    bf_check_rebuild!(check, mask)
+    cfg = check.config
+    make_proj_cnt!(cfg.ele_proj_cnt, cfg.ele_num, check.data)
+    ip = zero(ComplexF64)
+    for q in eachindex(check.pf)
+        ip += gc_weights(check)[q] * check.pf[q]
+    end
+    bf_nbody_near(ip, amplitude[1]) &&
+        bf_nbody_near(log_proj_val(cfg.ele_proj_cnt, check.data), amplitude[2]) ||
+        error("Stale BackFlow N-body base amplitude")
+    if u !== nothing && u.regular
+        check.old_reference == cfg.ele_num &&
+            check.old_labels == view(cfg.ele_idx, eachindex(check.old_labels)) &&
+            all(check.regular) &&
+            all(i -> bf_nbody_near(check.pf[i], u.pf[i]), eachindex(u.pf)) &&
+            all(i -> bf_nbody_near(check.inverse[i], u.inverse[i]), eachindex(u.inverse)) ||
+            error("Stale BackFlow N-body base matrix")
+    end
+    return nothing
+end
+
+function bf_nbody_inject(cache, mask, ops, stage, index, kind)
+    if stage !== :workspace
+        # Pauli zeros and scalar contractions return before either an
+        # electron candidate or a Pfaffian workspace is needed.
+        target, _ = fock_apply(mask, ops)
+        target == mask && return
+    end
+    status, code = stage === :workspace ? (3, 8) : stage === :candidate ? (2, 3) : (4, 6)
+    layout = cache.anti ? "" : "FSZ "
+    error("BackFlow $layout$kind evaluation failed: status=$status term=$index " *
+          "stage=$stage($code) detail=injected(4).")
+end
+
+function bf_checked_nbody!(cache, mask, amplitude, ops, index, kind)
+    opts = cache.backflow.nbody
+    check = opts.check
+    check === nothing || bf_nbody_snapshot!(check, cache, mask, amplitude)
+    if index >= 0 && index == opts.index
+        bf_nbody_inject(cache, mask, ops, opts.stage, index, kind)
+    end
+    value = gc_green(cache, mask, amplitude, ops)
+    if check !== nothing
+        u = cache.backflow.updates
+        u === nothing || bf_check_reject!(check, u, mask)
+        gc_amplitude!(cache, mask) == amplitude ||
+            error("BackFlow N-body evaluation changed the base amplitude")
+    end
+    return value
+end

@@ -228,6 +228,17 @@ and the coefficient. For a blocked move, `target_valid` is zero and
 valid move, the Green function should equal the fermionic sign times
 `conj(target_psi / base_psi)`.
 
+`MVMC_BF_NBODY_STATE_CHECK=1` checks the accepted configuration and
+amplitude against a fresh rebuild before each N-body evaluation. When
+updates use a cached inverse, it also verifies the Pfaffians and inverses.
+It checks again for changes to the accepted state after the evaluation.
+Use `0` to disable the check.
+
+For failure tests only, pair `MVMC_BF_NBODY_INJECT_STAGE` with
+`MVMC_BF_NBODY_INJECT_TERM`, a zero-based decimal index in either list.
+The `workspace` stage always fails for that term. The `candidate` and
+`pfaffian` stages apply only when at least one hop survives contraction.
+
 ## Power-Lanczos diagnostics
 
 | File | Contents |

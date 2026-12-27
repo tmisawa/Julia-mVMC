@@ -410,6 +410,12 @@ function check_nbody_oracle(rank)
         base = joinpath(dir, "oracle")
         solve() = run_phys_cal_from_namelist(list; mode, opt_para=initial,
                                              output_dir=joinpath(dir, "phys"))
+        write(params, replace(text, "NVMCSample 256" => "NVMCSample 8"))
+        withenv("MVMC_BF_NBODY_STATE_CHECK" => "1",
+                "MVMC_BF_NBODY_INJECT_STAGE" => (rank == 0 ? "workspace" : nothing),
+                "MVMC_BF_NBODY_INJECT_TERM" => (rank == 0 ? "0" : nothing)) do
+            @test_throws (rank == 0 ? "injected" : "another rank") solve()
+        end
         for count in (1, 5)
             write(params, replace(text, "NVMCSample 256" => "NVMCSample $count"))
             if count == 1

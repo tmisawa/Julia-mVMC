@@ -98,7 +98,7 @@ mutable struct BFUpdateCheck
     data::ExpertModeData
     anti::Bool
     config::LanczosElectronConfig
-    backflow::BackflowBasis{typeof(CTIMER_DISABLED),Nothing}
+    backflow::BackflowBasis{typeof(CTIMER_DISABLED),Nothing,Nothing}
     slater::Vector{ComplexF64}
     matrix::Matrix{ComplexF64}
     pivots::Vector{Int}

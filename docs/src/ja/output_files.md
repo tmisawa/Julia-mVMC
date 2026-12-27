@@ -219,6 +219,16 @@ MPI ではランクごとに `.rank0000`、`.rank0001` などの接尾辞が付�
 `conj(target_psi / base_psi)` にフェルミオンの符号を掛けた値と
 グリーン関数を比較できます。
 
+`MVMC_BF_NBODY_STATE_CHECK=1` を指定すると、各多体演算の前に、受理済みの
+配置と振幅を再計算結果と照合します。逆行列を保存した差分更新では
+Pfaffian と逆行列も調べます。演算後に受理済みの状態が変化していないことを
+確認します。`0` を指定すると検査を無効にします。
+
+異常終了を試験する場合は、`MVMC_BF_NBODY_INJECT_STAGE` と
+`MVMC_BF_NBODY_INJECT_TERM` を対で指定します。項番号はどちらかのリストに
+含まれる 0 始まりの 10 進整数です。`workspace` は該当する項で常に失敗し、
+`candidate` と `pfaffian` は縮約後にホップが残る場合だけ失敗します。
+
 ## Power-Lanczos の診断出力
 
 | File | Contents |

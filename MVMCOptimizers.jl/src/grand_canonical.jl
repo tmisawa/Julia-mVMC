@@ -135,7 +135,8 @@ function GrandCanonicalCache(::Type{K}, data, state; bf_path = :canonical,
         zeros(ComplexF64, n, n),
         zeros(Int, n),
         isempty(data.bf_params) ? nothing :
-            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates),
+            BackflowBasis(data; update_rows = bf_path in (:legacy, :fsz), timer, updates,
+                          nbody = bf_nbody_options(data)),
         data.modpara.grand_canonical && data.modpara.lanczos_mode == 0 && n > GC_CACHE_BITS ?
             GCGreen(K, data, counts) : nothing,
         stats,
@@ -542,11 +543,14 @@ gc_anomalous(n, term) = begin
     term.create ? (a, -b) : (-a, b)
 end
 
-function gc_nbody(cache, mask, amplitude, term)
+function gc_nbody(cache, mask, amplitude, term, index = -1, kind = :NBodyG)
     n = cache.data.modpara.nsite
     ops = Int[]
     for pair in term.factors
         append!(ops, gc_pair(n, pair...))
+    end
+    if cache.backflow !== nothing && cache.backflow.nbody !== nothing
+        return bf_checked_nbody!(cache, mask, amplitude, ops, index, kind)
     end
     return gc_green(cache, mask, amplitude, ops)
 end
@@ -583,8 +587,8 @@ function gc_local_energy(cache, mask, amplitude)
         )
         energy += t.value*gc_green(cache, mask, amplitude, ops)
     end
-    for t in d.nbody_inter_all
-        energy += t.value*gc_nbody(cache, mask, amplitude, t)
+    for (k, t) in enumerate(d.nbody_inter_all)
+        energy += t.value*gc_nbody(cache, mask, amplitude, t, k-1, :NBodyInterAll)
     end
     for t in d.anomalous_terms
         energy += t.value*gc_green(cache, mask, amplitude, gc_anomalous(n, t))
@@ -614,7 +618,7 @@ function gc_measure!(cache, mask, w, state, number, anomalous)
     end
     accumulate_twist!(phys.phys_twist, d.twist, mask, w)
     for (k, t) in enumerate(d.nbody_g)
-        phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, t)
+        phys.phys_nbody[k] += w*gc_nbody(cache, mask, amplitude, t, k-1)
     end
     for (k, t) in enumerate(d.anomalous_g)
         anomalous[k] += w*gc_green(cache, mask, amplitude, gc_anomalous(n, t))
