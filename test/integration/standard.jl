@@ -409,3 +409,55 @@ end
         end
     end
 end
+
+@testset "Standard supercell vectors" begin
+    square = standard_reference("skew")
+    @test square.modpara.nsite == 8
+    @test square.qp_trans[2] == [2, 4, 5, 6, 3, 7, 1, 0]
+    @test square.qp_trans_sgn[2] == [1, 1, 1, 1, 1, 1, -1, -1]
+    @test square.orbital_idx_matrix[2, :] == [1, 0, 4, 5, 2, 3, 7, 6]
+
+    mktempdir() do dir
+        input = joinpath(dir, "stan.in")
+        out = mktempdir(dir)
+        # A left-handed box with the identity translation in the middle.
+        # The last two sublattice components default to the full box.
+        base = """
+            lattice=Honeycomb
+            model=HubbardGC
+            a0W=2
+            a0L=2
+            a1W=1
+            a1L=-2
+            a0Wsub=1
+            a0Lsub=1
+            phase0=180
+            phase1=180
+            NMPTrans=-3
+            nelec=12
+            t=1
+            t'=-0.25
+            U=3
+            V=0.5
+            """
+        write(input, base)
+        data = parse_expert_mode_files(generate_standard_inputs(input; output_dir=out))
+        compare_standard_files(input, out)
+        @test data.modpara.nsite == 12
+        @test [t[1] for t in data.qp_trans] == [4, 0, 8]
+        @test [t[1] for t in data.qp_trans_sgn] == [-1, 1, -1]
+        @test data.qp_trans[2] == 0:11
+        @test standard_rows(joinpath(out, "geometry.dat"))[8:10] ==
+              [[0,0,0,0], [0,0,0,1], [-1,1,0,0]]
+        @test last.(standard_rows(joinpath(out, "jastrowidx.def"))[6:16]) ==
+              [4, 0, 2, 0, 1, 9, 10, 5, 6, 5, 7]
+
+        valid = "model=Spin\nlattice=square\n2Sz=0\nJ=1\n"
+        for invalid in ("W=2\nL=3\na0W=2", "W=2\nL=2\nWsub=2\na0Wsub=2",
+                        "a0W=2\na0L=1\na1W=4\na1L=2", "W=2\nL=3\na0Wsub=0",
+                        "a0W=2\na0L=1\na1W=2\na1L=3\nLsub=2", "a0W=2147483647\na1L=2")
+            write(input, valid, invalid)
+            @test_throws ArgumentError generate_standard_inputs(input; output_dir=out)
+        end
+    end
+end

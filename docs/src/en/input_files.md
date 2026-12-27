@@ -34,7 +34,7 @@ and set `nelec` to the conduction electron count. The sum of `L` and
 and `Jy` and a separate `Jz`. Use `h` for a longitudinal field.
 
 For a square (`square`, `tetragonal`) or triangular (`triangular`) lattice,
-set both `W` and `L`. The site index is `w + W*l` with zero-based coordinates.
+use `W` and `L` to set the dimensions. The site index is `w + W*l` with zero-based coordinates.
 Use `phase0` for the W boundary and `phase1` for L. Each accepts 0 or 180
 degrees. The same three models are available. Kondo uses `W*L` local spins,
 followed by the itinerant sites.
@@ -53,6 +53,15 @@ lattice has 12 spins. Use `model = "SpinGC"` with `J0x = -1`, `J1y = -1`
 and `J2z = -1` for the isotropic Kitaev model. Honeycomb supports bonds
 through the third neighbor and kagome through the second. Momentum
 projection translates whole cells, preserving the site within the cell.
+
+For a skew periodic box, specify its two vectors in lattice coordinates
+as `(a0W, a0L)` and `(a1W, a1L)`. Omit `W` and `L`. For example, `(2, 2)`
+and `(-2, 2)` enclose eight cells. Boundary angles follow these vectors.
+To use a skew variational cell, append `sub` to the component names.
+Unspecified components inherit the corresponding full-box components.
+Each full-box vector must be an integer combination of the two variational
+cell vectors. The upper limit on `abs(NMPTrans)` is the absolute value
+of their determinant.
 
 Set `2Sz` to an allowed even integer to fix magnetization. The default
 is zero for Hubbard and Kondo models. For `HubbardGC`, `SpinGC` and

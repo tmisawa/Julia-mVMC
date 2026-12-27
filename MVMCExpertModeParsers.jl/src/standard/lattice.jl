@@ -1,20 +1,4 @@
-# Cell numbers follow StdFace's traversal with W varying fastest. On a chain
-# L is the second axis even though its boundary angle is called phase0.
-function grid_coordinates(dims, i)
-    plane, x = divrem(i, dims[1])
-    z, y = divrem(plane, dims[2])
-    return (x, y, z)
-end
-
-function grid_index(dims, position)
-    x, y, z = mod.(position, dims)
-    return x + dims[1] * (y + dims[2] * z)
-end
-
-function boundary_sign(grid, position)
-    wraps = fld.(position, grid.dims)
-    return isodd(sum(wraps .* grid.anti)) ? -1 : 1
-end
+include("supercell.jl")
 
 # A bond connects two basis sites in cells separated by a lattice vector.
 struct Bond
@@ -76,18 +60,16 @@ function lattice_settings!(options)
     end
     basis = kind == :honeycomb ? 2 : kind == :kagome ? 3 : 1
     chain = kind == :chain
-    dims = (chain ? 1 : take("W", 0), take("L", 0), 1)
-    all(>(0), dims) && (basis > 1 || prod(dims) >= 2) ||
-        throw(ArgumentError("Expected positive lattice dimensions and at least two sites"))
-    # A partially specified sublattice uses 1 for omitted axes. With no
-    # sublattice keywords StdFace uses the entire supercell.
-    subdims = if haskey(options, "wsub") || haskey(options, "lsub")
-        (take("Wsub", 1), take("Lsub", 1), 1)
+    box = if chain
+        l = take("L", 0)
+        l >= 2 || throw(ArgumentError("Expected L ≥ 2 for a chain"))
+        Supercell(((1,0,0), (0,l,0), (0,0,1)))
     else
-        dims
+        read_box!(options, "", UNIT_CELL)
     end
-    all(>(0), subdims) && all(iszero, mod.(dims, subdims)) ||
-        throw(ArgumentError("Wsub and Lsub must divide W and L, respectively"))
+    box.count * basis >= 2 || throw(ArgumentError("Expected at least two sites"))
+    subbox = read_box!(options, "sub", box.vectors)
+    mapping = cell_map(box, subbox)
     phase0 = take("phase0", 0.0)
     phases = chain ? (0.0, phase0, 0.0) : (phase0, take("phase1", 0.0), 0.0)
     all(x -> x in (0, 180), phases) ||
@@ -99,7 +81,7 @@ function lattice_settings!(options)
     lx, ly = triangular ? (l / 2, l / 2 * sqrt(3.0)) : (0.0, l)
     vectors = ((take("Wx", w), take("Wy", 0.0), 0.0),
                (take("Lx", lx), take("Ly", ly), 0.0), (0.0, 0.0, 1.0))
-    return (; dims, subdims, basis, phases, anti, vectors, bonds=lattice_bonds(kind))
+    return (; mapping..., basis, phases, anti, vectors, bonds=lattice_bonds(kind))
 end
 
 function write_geometry(io, p)
@@ -107,9 +89,11 @@ function write_geometry(io, p)
     for row in (grid.vectors..., grid.phases)
         @printf(io, "%25.15e %25.15e %25.15e\n", row...)
     end
-    w, l, h = grid.dims
-    println(io, w, " 0 0\n0 ", l, " 0\n0 0 ", h)
-    for layer in 0:p.layers-1, i in 0:p.ncells-1, a in 0:grid.basis-1
-        @printf(io, "%d %d %d %d\n", grid_coordinates(grid.dims, i)..., layer * grid.basis + a)
+    for row in grid.box.vectors
+        @printf(io, "%d %d %d\n", row...)
+    end
+    for layer in 0:p.layers-1, point in grid.cells, a in 0:grid.basis-1
+        relative = point .- first(grid.cells)
+        @printf(io, "%d %d %d %d\n", relative..., layer * grid.basis + a)
     end
 end

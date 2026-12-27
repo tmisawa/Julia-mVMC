@@ -39,7 +39,7 @@ function lattice_terms(p)
     end
     basis = p.grid.basis
     for cell in 0:p.ncells-1
-        origin = grid_coordinates(p.grid.dims, cell)
+        origin = grid_coordinates(p.grid, cell)
         offset = cell * basis
         if p.model == :spin
             for site in offset:offset+basis-1
@@ -62,7 +62,7 @@ function lattice_terms(p)
         for (d, bond) in enumerate(p.grid.bonds)
             position = origin .+ bond.shift
             i = offset + bond.source
-            j = grid_index(p.grid.dims, position) * basis + bond.target
+            j = grid_index(p.grid, position) * basis + bond.target
             if p.model == :spin
                 add_spin(i, j, c.j[d])
                 continue
@@ -161,17 +161,16 @@ function write_correlations(emit, p)
     end
 end
 
-# Fold the first cell into the reference sublattice, translating the second
-# by exactly the same vector. StdFace numbers each new first cell in turn.
-function orbital(p, i, j, subdims)
-    dims = p.grid.dims
-    basis = p.grid.basis
+# Translate both cells to the first occurrence of the source sublattice.
+# With projection the density factors use the full translation symmetry.
+function orbital(p, i, j, projected=false)
+    grid = p.grid
+    basis = grid.basis
     cell_i, a = divrem(i, basis)
     cell_j, b = divrem(j, basis)
-    origin = grid_coordinates(dims, cell_i)
-    target = grid_coordinates(dims, cell_j)
-    reduced = mod.(origin, subdims)
-    pair = grid_index(subdims, reduced) * p.ncells + grid_index(dims, target .- origin .+ reduced)
+    rank, anchor = projected ? (0, (0,0,0)) : grid.origins[cell_i+1]
+    delta = grid_coordinates(grid, cell_j) .- grid_coordinates(grid, cell_i)
+    pair = rank * p.ncells + grid_index(grid, delta .+ anchor)
     return (pair * basis + a) * basis + b
 end
 
@@ -179,10 +178,9 @@ function write_density_factors(emit, p)
     # With momentum projection the density factors have full translation symmetry.
     basis = p.grid.basis
     projected = abs(p.parameters.NMPTrans) > 1
-    subdims = projected ? (1, 1, 1) : p.grid.subdims
     # Index 0 is fixed for every factor involving a localized spin.
     fixed = Int(p.nlocal > 0)
-    count = p.model == :spin ? 1 : fixed + prod(subdims) * basis
+    count = p.model == :spin ? 1 : fixed + (projected ? 1 : p.sub) * basis
     emit("Gutzwiller", "gutzwilleridx.def") do io
         header(io, "NGutzwillerIdx", count, ""; complex_type=0)
         for i in 0:p.nsite-1
@@ -190,7 +188,8 @@ function write_density_factors(emit, p)
                 0
             else
                 cell, a = divrem(i - p.nlocal, basis)
-                fixed + grid_index(subdims, grid_coordinates(p.grid.dims, cell)) * basis + a
+                rank = projected ? 0 : first(p.grid.origins[cell+1])
+                fixed + rank * basis + a
             end
             @printf(io, "%5d  %5d\n", i, id)
         end
@@ -200,17 +199,18 @@ function write_density_factors(emit, p)
         # Without projection, number pairs at their first occurrence in the
         # lower triangle. With projection StdFace walks displacements from
         # the origin, identifying R with -R. This affects restart indices.
-        key(i, j) = min(orbital(p, i, j, subdims), orbital(p, j, i, subdims))
+        key(i, j) = min(orbital(p, i, j, projected), orbital(p, j, i, projected))
         ids = Dict{Int,Int}()
         if projected && p.model != :spin
+            zero_cell = grid_index(p.grid, (0,0,0))
             for cell in 0:p.ncells-1
-                inverse = grid_index(p.grid.dims, .-grid_coordinates(p.grid.dims, cell))
+                inverse = grid_index(p.grid, .-grid_coordinates(p.grid, cell))
                 inverse < cell && continue
                 # When R = -R, the two basis sites are interchangeable.
                 for a in 0:basis-1, b in 0:basis-1
                     inverse == cell && b > a && continue
-                    cell == 0 && a == b && continue
-                    get!(ids, key(a, cell * basis + b), fixed + length(ids))
+                    cell == zero_cell && a == b && continue
+                    get!(ids, key(zero_cell * basis + a, cell * basis + b), fixed + length(ids))
                 end
             end
         else
@@ -233,8 +233,8 @@ function orbital_index(p, i, j)
     lj, y = divrem(j, p.n)
     # Kondo stores (local,local), (itinerant,local),
     # (local,itinerant), (itinerant,itinerant) for each cell pair.
-    id = orbital(p, x, y, p.grid.subdims) * p.layers^2 + lj * p.layers + li
-    coords(site) = grid_coordinates(p.grid.dims, site ÷ p.grid.basis)
+    id = orbital(p, x, y) * p.layers^2 + lj * p.layers + li
+    coords(site) = grid_coordinates(p.grid, site ÷ p.grid.basis)
     displacement = coords(y) .- coords(x)
     sign = boundary_sign(p.grid, displacement)
     return id, sign
@@ -264,9 +264,9 @@ function write_variational(emit, p)
         for k in 0:sub-1, i in 0:p.nsite-1
             layer, x = divrem(i, n)
             cell, a = divrem(x, basis)
-            position = grid_coordinates(p.grid.dims, cell) .+ grid_coordinates(p.grid.subdims, k)
+            position = grid_coordinates(p.grid, cell) .+ p.grid.translations[k+1]
             sign = boundary_sign(p.grid, position)
-            target = layer * n + grid_index(p.grid.dims, position) * basis + a
+            target = layer * n + grid_index(p.grid, position) * basis + a
             @printf(io, "%5d  %5d  %5d  %5d\n", k, i, target, sign)
         end
     end
