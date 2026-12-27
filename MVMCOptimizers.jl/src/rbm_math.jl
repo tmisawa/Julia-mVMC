@@ -1,12 +1,10 @@
 # Use the same complex elementary functions as C mVMC on glibc.
 @static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
     rbm_exp(z::ComplexF64) = ccall((:cexp, "libm.so.6"), ComplexF64, (ComplexF64,), z)
-    rbm_log(z::ComplexF64) = ccall((:clog, "libm.so.6"), ComplexF64, (ComplexF64,), z)
     rbm_cosh(z::ComplexF64) = ccall((:ccosh, "libm.so.6"), ComplexF64, (ComplexF64,), z)
     rbm_tanh(z::ComplexF64) = ccall((:ctanh, "libm.so.6"), ComplexF64, (ComplexF64,), z)
 else
     rbm_exp(z::ComplexF64) = exp(z)
-    rbm_log(z::ComplexF64) = log(z)
     rbm_cosh(z::ComplexF64) = cosh(z)
     rbm_tanh(z::ComplexF64) = tanh(z)
 end
@@ -32,7 +30,7 @@ function rbm_hidden_ratio(z, new, old, start, stop, block_size)
             product *= part
         end
         z += linear
-        z += rbm_log(product)
+        z += reference_clog(product)
     end
     return z
 end
@@ -109,7 +107,7 @@ function rbm_log_weight(counts, parameters)
     hidden = zero(ComplexF64)
     for i in length(parameters)+1:length(counts)
         v = counts[i]
-        hidden += abs(real(v)) > 700 ? _rbm_log_cosh_stable(v) : rbm_log(rbm_cosh(v))
+        hidden += abs(real(v)) > 700 ? _rbm_log_cosh_stable(v) : reference_clog(rbm_cosh(v))
     end
     return physical + hidden
 end

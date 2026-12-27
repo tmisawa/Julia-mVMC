@@ -77,9 +77,13 @@ two partial sums for that outer sum as well.
 The two spin layouts use the same pivot selection and arithmetic for a
 full Pfaffian and inverse rebuild. The fixed-number and grand canonical
 spin projections share the quadrature nodes, weights and spin rotations.
-Complex Green functions and orbital derivatives follow the platform's C
-division order. Differences in the
-math library or BLAS can still change rounding and affect a long SR-CG run.
+Complex hopping proposals use a partial sum for each fixed spin, or a
+single sum for general orbitals. Both use the same rank-two inverse update
+on acceptance. Green functions and orbital derivatives follow the
+platform's C complex division order. A zero projected overlap has a log
+magnitude of `-Inf` and triggers the initial configuration retry. Only an
+explicit Lanczos guide imposes a floor. Differences in the math library or
+BLAS can still change rounding and affect a long SR-CG run.
 
 ## Projected sampling
 

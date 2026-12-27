@@ -33,7 +33,7 @@ end
 function sector_logip(pf::Vector{T}, d) where {T}
     ip = T === Float64 ? calculate_ip_real(pf, 1, length(pf)+1, d) :
                          calculate_ip_fcmp(pf, 1, length(pf)+1, d)
-    return log(abs(ip))
+    return T === Float64 ? reference_log(abs(ip)) : real(reference_clog(ip))
 end
 
 function sector_rebuild!(u::SectorUpdates{T}, cache, mask) where {T}
