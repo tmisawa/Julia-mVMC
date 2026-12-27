@@ -579,6 +579,45 @@ function local_visits(visits::Dict{K,Float64}, ctx) where {K}
     return @view pairs[lo+1:hi]
 end
 
+# All chains must agree to continue before the next broadcast or reduction.
+# Retain the local exception, including I/O errors on a nonleader rank.
+function gc_stage(f, ctx)
+    ctx.size0 == 1 && return f()
+    failure = nothing
+    result = try
+        f()
+    catch err
+        failure = err
+        nothing
+    end
+    if allreduce_max_scalar(ctx, Int(failure !== nothing)) != 0
+        failure === nothing && error("Grand canonical calculation failed on another rank")
+        throw(failure)
+    end
+    return result
+end
+
+function gc_sample_chain!(visits, cache::GrandCanonicalCache{K}, rng, ctx, labels, stored) where {K}
+    return gc_stage(ctx) do
+        dump = gc_state_dump(ctx, cache, labels, stored)
+        ctx.rank1 == 0 || return zero(K), dump
+        if stored !== nothing
+            psi, proj = gc_amplitude!(cache, stored)
+        end
+        if stored === nothing || iszero(psi)
+            restart = stored === nothing ? nothing : count_ones(stored)
+            mask, logold = gc_start(cache, rng, labels, restart)
+            # vmcmake_gc.c clears BurnFlag after replacing a zero SR state.
+            warmup = cache.data.modpara.nvmc_warmup
+        else
+            mask, logold = stored, log(abs(psi))+proj
+            warmup = 1
+        end
+        mask, _ = gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump)
+        return mask, dump
+    end
+end
+
 function gc_measure_bins!(
     cache::GrandCanonicalCache{K},
     state,
@@ -591,26 +630,27 @@ function gc_measure_bins!(
     d = cache.data
     p = d.modpara
     labels = zeros(Int, 2p.nsite)
-    mask, logold = ctx.rank1 == 0 ? gc_start(cache, rng, labels) : (zero(K), 0.0)
+    mask = nothing
     visits = Dict{K,Float64}()
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
-        dump = gc_state_dump(ctx, cache, labels, mask, bin)
-        if ctx.rank1 == 0
-            mask, logold = gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin, dump)
-        end
-        dump === nothing || finish_gc_dump!(dump, ctx)
+        mask, dump = gc_sample_chain!(visits, cache, rng, ctx, labels, mask)
+        assigned = local_visits(visits, ctx)
         number = zeros(2)
         anomalous = zeros(ComplexF64, length(d.anomalous_g))
-        for (config, weight) in local_visits(visits, ctx)
-            gc_measure!(cache, config, weight, state, number, anomalous)
+        gc_stage(ctx) do
+            dump === nothing || finish_gc_dump!(dump, ctx)
+            for (config, weight) in assigned
+                gc_measure!(cache, config, weight, state, number, anomalous)
+            end
         end
         weight_average_we!(ctx, state)
         weight_average_green_func!(ctx, state)
         reduce_sum_to_root!(ctx, number)
         reduce_sum_to_root!(ctx, anomalous)
-        if is_output_rank(ctx)
+        gc_stage(ctx) do
+            is_output_rank(ctx) || return
             number ./= real(state.energy.wc)
             anomalous ./= real(state.energy.wc)
             output_data_phys!(d, state, bin; output_dir = dir)
@@ -648,7 +688,7 @@ end
 
 # C records the mutable particle order, including unused entries, whereas
 # amplitudes in the Julia cache always use increasing spin-orbital order.
-function gc_state_dump(ctx, cache, labels, mask, bin)
+function gc_state_dump(ctx, cache, labels, mask)
     base = get(ENV, "MVMC_GC_STATE_DUMP", "")
     mode = isempty(base) ? 0 : get(ENV, "MVMC_GC_STATE_AMPLITUDE", "") == "1" ? 2 : 1
     # The leader tracks labels for the whole chain if any split rank requests
@@ -657,7 +697,7 @@ function gc_state_dump(ctx, cache, labels, mask, bin)
     shared == 0 && return nothing
     rank = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
     dump = (; path="$base.rank$rank", io=IOBuffer(), amplitude=shared == 2, mode)
-    if bin > 0 && ctx.rank1 == 0
+    if mask !== nothing && ctx.rank1 == 0
         gc_dump_record!(dump, cache, labels, mask, "RESTORE", -1)
     end
     return dump
@@ -696,26 +736,17 @@ function finish_gc_dump!(dump, ctx)
     bytes = take!(dump.io)
     ctx.size1 > 1 && (bytes = MPI.bcast(bytes, 0, ctx.comm1))
     dump.mode == 0 && return
-    try
-        # C uses D_FileNameMax (256) + 64 bytes, including the terminator.
-        ncodeunits(dump.path) < 320 || throw(ArgumentError("MVMC_GC_STATE_DUMP path is too long"))
-        content = dump.amplitude && dump.mode == 1 ?
-                  replace(String(bytes), r" \| LOGIP [^\n]+" => "") : bytes
-        open(io -> write(io, content), dump.path, "a")
-    catch err
-        if ctx.is_mpi
-            @error "Failed to write MVMC_GC_STATE_DUMP" path=dump.path exception=err
-            MPI.Abort(MPI.COMM_WORLD, 1)
-        end
-        rethrow()
-    end
+    # C uses D_FileNameMax (256) + 64 bytes, including the terminator.
+    ncodeunits(dump.path) < 320 || throw(ArgumentError("MVMC_GC_STATE_DUMP path is too long"))
+    content = dump.amplitude && dump.mode == 1 ?
+              replace(String(bytes), r" \| LOGIP [^\n]+" => "") : bytes
+    open(io -> write(io, content), dump.path, "a")
     return nothing
 end
 
-function gc_sample_bin!(visits, cache, mask, logold, labels, rng, bin, dump=nothing)
+function gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump)
     p=cache.data.modpara
     empty!(visits)
-    warmup = bin == 0 ? p.nvmc_warmup : 1
     for sweep = 1:(warmup+p.nvmc_sample)
         for _ = 1:(p.nvmc_interval*p.nsite)
             mask, logold = gc_step!(cache, mask, logold, labels, rng, Val(dump !== nothing))

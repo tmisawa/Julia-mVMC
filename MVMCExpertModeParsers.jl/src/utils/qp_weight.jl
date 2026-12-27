@@ -9,8 +9,32 @@ Based on mVMC/src/mVMC/qp.c
 # Constants
 const GAUSSLEG_EPS = 5.0e-14
 
+# A one-ulp difference can change an acceptance decision when multiple GC
+# projection components nearly cancel. Match the reference libm on glibc
+# systems. Elsewhere, use 53-bit destinations and explicit nearest rounding
+# during setup, independent of the caller's BigFloat settings.
+function _gc_sincos(x::Float64)
+    @static if Sys.islinux() && Base.BinaryPlatforms.libc(Base.BinaryPlatforms.HostPlatform()) == "glibc"
+        s = ccall((:sin, "libm.so.6"), Cdouble, (Cdouble,), x)
+        c = ccall((:cos, "libm.so.6"), Cdouble, (Cdouble,), x)
+        return s, c
+    else
+        return _rounded_sincos(x)
+    end
+end
+
+function _rounded_sincos(x::Float64)
+    s = BigFloat(0; precision=53)
+    c = BigFloat(0; precision=53)
+    arg = BigFloat(x; precision=53)
+    ccall((:mpfr_sin_cos, Base.MPFR.libmpfr), Cint,
+          (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Base.MPFR.MPFRRoundingMode),
+          s, c, arg, Base.MPFR.MPFRRoundNearest)
+    return Float64(s), Float64(c)
+end
+
 """
-    gauss_legendre(x1::Float64, x2::Float64, n::Int) -> (Vector{Float64}, Vector{Float64})
+    gauss_legendre(x1::Float64, x2::Float64, n::Int; grand_canonical=false) -> (Vector{Float64}, Vector{Float64})
 
 Calculate n points and weights for Gauss-Legendre quadrature integration from x1 to x2.
 Equivalent to C's GaussLeg() function.
@@ -19,6 +43,7 @@ Equivalent to C's GaussLeg() function.
 - `x1::Float64`: Lower bound of integration
 - `x2::Float64`: Upper bound of integration
 - `n::Int`: Number of quadrature points
+- `grand_canonical`: Use the GC spin projection cosine for the Newton seeds.
 
 # Returns
 - `(x::Vector{Float64}, w::Vector{Float64})`: Quadrature points and weights
@@ -31,7 +56,8 @@ x, w = gauss_legendre(0.0, π, 4)
 function gauss_legendre(
     x1::Float64,
     x2::Float64,
-    n::Int,
+    n::Int;
+    grand_canonical::Bool=false,
 )::Tuple{Vector{Float64},Vector{Float64}}
     if n <= 0
         return Float64[], Float64[]
@@ -45,7 +71,8 @@ function gauss_legendre(
     xl = 0.5 * (x2 - x1)
 
     for i = 0:(m-1)
-        z = cos(π * (i + 0.75) / (n + 0.5))
+        angle = π * (i + 0.75) / (n + 0.5)
+        z = grand_canonical ? last(_gc_sincos(angle)) : cos(angle)
 
         # Newton-Raphson iteration
         z1 = z
@@ -212,20 +239,23 @@ function init_qp_weight!(
         end
     else
         # Calculate Gauss-Legendre quadrature points and weights
-        beta, weight_gl = gauss_legendre(0.0, Float64(π), nsp_gauss_leg)
+        gc = modpara.grand_canonical
+        beta, weight_gl = gauss_legendre(0.0, Float64(π), nsp_gauss_leg; grand_canonical=gc)
 
         # Calculate spin projection trigonometric values and fixed weights
         for i = 1:nsp_gauss_leg
             beta_i = beta[i]
-            weights.spgl_cos[i] = ComplexF64(cos(0.5 * beta_i), 0.0)
-            weights.spgl_sin[i] = ComplexF64(sin(0.5 * beta_i), 0.0)
+            half = 0.5 * beta_i
+            s, c = gc ? _gc_sincos(half) : (sin(half), cos(half))
+            weights.spgl_cos[i] = ComplexF64(c, 0.0)
+            weights.spgl_sin[i] = ComplexF64(s, 0.0)
             weights.spgl_cos_sin[i] = weights.spgl_cos[i] * weights.spgl_sin[i]
             weights.spgl_cos_cos[i] = weights.spgl_cos[i] * weights.spgl_cos[i]
             weights.spgl_sin_sin[i] = weights.spgl_sin[i] * weights.spgl_sin[i]
 
             # Calculate weight: w = 0.5*sin(beta[i])*weight[i]*LegendrePoly(cos(beta[i]), NSPStot)
-            cos_beta = cos(beta_i)
-            w = 0.5 * sin(beta_i) * weight_gl[i] * legendre_poly(cos_beta, nsp_stot)
+            sin_beta, cos_beta = gc ? _gc_sincos(beta_i) : (sin(beta_i), cos(beta_i))
+            w = 0.5 * sin_beta * weight_gl[i] * legendre_poly(cos_beta, nsp_stot)
 
             # QPFixWeight[idx] = w * ParaQPTrans[j]
             # idx = i + j*NSPGaussLeg (0-based in C, 1-based in Julia)

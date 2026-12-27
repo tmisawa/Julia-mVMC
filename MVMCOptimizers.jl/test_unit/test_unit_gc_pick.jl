@@ -1,4 +1,6 @@
 using Test, MVMCOptimizers
+using Random: MersenneTwister
+using MVMCExpertModeParsers: ExpertModeData, ModParaParameters, QuantumProjectionWeights
 
 @testset "GC proposal order and spin sector boundaries" begin
     pick = MVMCOptimizers.gc_pick
@@ -25,4 +27,34 @@ using Test, MVMCOptimizers
         end
     end
     @test_throws "Invalid grand canonical proposal" pick(UInt64(1), 0, 2, true, -1)
+end
+
+@testset "GC restarts warm up a replaced configuration" begin
+    M = MVMCOptimizers
+    data = ExpertModeData()
+    data.modpara = ModParaParameters(nsite=2, nelec=1, grand_canonical=true,
+        nsp_gauss_leg=1, gc_init_nelec=2, nvmc_warmup=9, nvmc_interval=1, nvmc_sample=12)
+    data.qp_weights = QuantumProjectionWeights()
+    data.qp_weights.qp_full_weight = ComplexF64[1]
+    state = M.VMCOptimizationState(2, 1, 0, 0, 1, 1, true, false)
+    A = ComplexF64[0 0 1 0; 0 0 0 1; -1 0 0 0; 0 -1 0 0]
+    state.slater_matrix.slater_elm[1:16] .= vec(transpose(A))
+    cache = M.GrandCanonicalCache(UInt, data, state)
+    function sample(stored)
+        rng = MersenneTwister(77)
+        visits = Dict{UInt,Float64}()
+        labels = [0, 3, -1, -1]
+        mask, _ = M.gc_sample_chain!(visits, cache, rng, M.serial_context(), labels, stored)
+        return mask, visits, rand(rng, UInt32)
+    end
+    withenv("MVMC_GC_STATE_DUMP" => nothing) do
+        # The stored up-0, down-1 pair no longer has support. Redrawing
+        # it must consume the same random stream as a fresh chain.
+        @test sample(UInt(9)) == sample(nothing)
+        # A supported state keeps the one-sweep burn-in between bins.
+        restored = sample(UInt(5))
+        data.modpara.nvmc_warmup = 1
+        @test sample(UInt(5)) == restored
+        @test sample(UInt(9)) == sample(nothing)
+    end
 end

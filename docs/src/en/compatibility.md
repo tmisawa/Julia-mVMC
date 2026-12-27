@@ -49,6 +49,9 @@ OutputDir, single-sample restart triplets and the Power-Lanczos support test.
 Second-step Power-Lanczos uses `NLanczosMode=1` and `NLanczosStep=2` on
 supported electron or pure spin models. Grand-canonical measurements and direct SR
 optimization support complex general and antiparallel pairing.
+Grand-canonical spin projection uses the system trigonometric functions on
+glibc Linux and rounds to 53 bits with MPFR elsewhere. Small differences
+between math libraries can change the sampled path near a cancellation.
 If the input translation weights sum to exactly zero, the grand-canonical
 projection excludes vacuum and full filling. With spin projection and an
 antisymmetric pair matrix, the electron count must satisfy `N/2-S` even.
