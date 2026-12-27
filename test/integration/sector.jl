@@ -1,5 +1,6 @@
 using Test
 using MVMCOptimizers
+using Random: MersenneTwister
 import MVMCExpertModeParsers
 
 @testset "Stored SR columns in projected sectors" begin
@@ -44,6 +45,64 @@ import MVMCExpertModeParsers
         M.sampled_sr_moments!(cache, state, empty(samples), zeros(2))
         @test isempty(buffer) && iszero(oo) && iszero(ho)
         @test iszero(state.energy.wc)
+    end
+end
+
+@testset "Incremental projected-sector proposals" begin
+    M = MVMCOptimizers
+    P = MVMCExpertModeParsers
+    for mode in (:real, :cmp, :fsz, :fszr), path in (4, 5, 6)
+        fsz = mode in (:fsz, :fszr)
+        fsz && path == 6 && continue
+        mktempdir() do dir
+            input = joinpath(dir, "input")
+            fixture = mode == :fszr ? :fsz : mode
+            cp(joinpath(@__DIR__, "reference", "hubbard_chain_$fixture", "inputs"), input)
+            if mode == :fszr
+                for file in ("orbitalidx.def", "orbitalidxpara.def", "gutzwilleridx.def", "jastrowidx.def")
+                    f = joinpath(input, file)
+                    write(f, replace(read(f, String), r"ComplexType +1"=>"ComplexType 0"))
+                end
+            end
+            d = P.parse_expert_mode_files(joinpath(input,"namelist.def"))
+            p = d.modpara
+            p.nex_update_path, p.ncond, p.nelec = path, 4, 2
+            p.nmp_trans, p.nsp_gauss_leg = 1, 1
+            p.reweight = 1
+            np = M._parameter_count_breakdown(d)
+            values = zeros(6+3np.n_para)
+            for i in 7:3:length(values)
+                values[i] = sin(i*i)
+                i >= 7+3np.n_proj && mode in (:cmp, :fsz) && (values[i+1] = cos(3i))
+            end
+            ini = joinpath(dir, "initial.def")
+            write(ini,join(values," ")*"\n")
+            M.read_opt_para_file!(d,ini)
+            P.init_qp_weight!(d)
+            complex_mode = M.get_all_complex_flag(d)
+            @test complex_mode == (mode in (:cmp, :fsz))
+            state = M.VMCOptimizationState(6, 2, np.n_proj, np.n_para, 1, 1, complex_mode, fsz)
+            fsz ? M.update_slater_elm_fsz!(d,state) : M.update_slater_elm_fcmp!(d,state)
+            cache = M.GrandCanonicalCache(UInt64,d,state)
+            rng = MersenneTwister(702)
+            mask, chain = M.canonical_chain(cache, rng)
+            u = M.sector_updates(cache, state, chain)
+            @test u !== nothing
+            logold = M.sector_rebuild!(u, cache, mask)
+            @test u.regular
+            @test logold ≈ M.canonical_log_amplitude(cache,mask) atol=1e-10
+            p.nvmc_sample = 40
+            p.nvmc_warmup = 5
+            samples = Pair{UInt64,Float64}[]
+            _, burn = M.canonical_sample!(cache,state,rng,0,nothing,nothing,samples)
+            @test length(samples) == p.nvmc_sample
+            @test all(weight -> isapprox(weight, 1; atol=1e-8), last.(samples))
+            @test all(count_ones(k & (k>>6)) == (path==6 ? 2 : 0) for (k,w) in samples)
+            @test burn[1] == first(last(samples))
+            @test sum(cache.counter[2:2:6]) > 0
+            p.reweight = 0
+            @test M.sector_updates(cache,state,chain) === nothing
+        end
     end
 end
 

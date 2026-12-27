@@ -2214,13 +2214,15 @@ function update_m_all_two!(
     qp_end::Int,
     data::ExpertModeData,
     state::VMCOptimizationState,
+    ele_spn::Union{Nothing,Vector{Int}} = nothing,
 )
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
     n_size = 2 * n_elec
     n_site2 = 2 * n_site
-    msa = ma + s * n_elec  # 0-based electron index
-    msb = mb + t * n_elec  # 0-based electron index
+    # FSZ uses one label space for both spins, including after spin flips.
+    msa = ele_spn === nothing ? ma + s * n_elec : ma
+    msb = ele_spn === nothing ? mb + t * n_elec : mb
     rsa = ele_idx[msa+1] + s * n_site  # 0-based site index (new position)
     rsb = ele_idx[msb+1] + t * n_site  # 0-based site index (new position)
     rsa_old = ra_old + s * n_site  # 0-based site index (old position)
@@ -2261,11 +2263,8 @@ function update_m_all_two!(
 
         # vecS[i] = sltE[rsa][rsi], vecT[i] = sltE[rsb][rsi]
         for msi = 0:(n_size-1)
-            if msi < n_elec
-                rsi = ele_idx[msi+1]  # up-spin
-            else
-                rsi = ele_idx[msi+1] + n_site  # down-spin
-            end
+            spin = ele_spn === nothing ? Int(msi >= n_elec) : ele_spn[msi+1]
+            rsi = ele_idx[msi+1] + spin*n_site
             # C: sltE_a[rsi] = sltE[rsa*Nsite2 + rsi]
             vec_s[msi+1] = slater_elm[slt_offset+rsa*n_site2+rsi+1]
             vec_t[msi+1] = slater_elm[slt_offset+rsb*n_site2+rsi+1]
@@ -2304,7 +2303,10 @@ function update_m_all_two!(
         f = inv_m_arr[inv_offset+msa*n_size+msb+1]
 
         det = a * d - b * c - e * f
-        inv_det = 1.0 / det
+        if ele_spn !== nothing && (iszero(det) || !isfinite(det))
+            return calculate_m_all_fsz!(ele_idx, ele_spn, qp_start, qp_end, data, state)
+        end
+        inv_det = ele_spn === nothing ? 1.0 / det : _ordinary_complex_divide(one(ComplexF64), det)
 
         # Calculate vecS[i] = invM[a][i] / det, vecT[i] = invM[b][i] / det
         for msi = 0:(n_size-1)
@@ -2354,6 +2356,7 @@ function update_m_all_two!(
         inv_m_arr[inv_offset+msa*n_size+msb+1] += f * inv_det
         inv_m_arr[inv_offset+msb*n_size+msa+1] -= f * inv_det
     end
+    return ele_spn === nothing ? nothing : 0
 end
 
 # Only the sampler owns these buffers. Concurrent Green function evaluations
@@ -4851,8 +4854,7 @@ function update_m_all_two_fsz!(
     data::ExpertModeData,
     state::VMCOptimizationState,
 )
-    # Full recalculation for two-electron update
-    calculate_m_all_fsz!(ele_idx, ele_spn, qp_start, qp_end, data, state)
+    return update_m_all_two!(mi, s, mj, t, ri, rj, ele_idx, qp_start, qp_end, data, state, ele_spn)
 end
 
 """

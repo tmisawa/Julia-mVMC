@@ -1,4 +1,6 @@
 # Fixed-particle sampling for projected sectors and configuration-dependent pairing.
+include("sector_updates.jl")
+
 function validate_sector(d)
     p = d.modpara
     allowed =
@@ -110,6 +112,7 @@ end
 
 function canonical_sample!(
     cache::GrandCanonicalCache{K},
+    state,
     rng,
     step,
     burn,
@@ -124,7 +127,9 @@ function canonical_sample!(
     profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
-    logold = canonical_log_amplitude(cache, mask)
+    sector = sector_updates(cache, state, chain)
+    logold = sector === nothing ? canonical_log_amplitude(cache, mask) :
+                                  sector_rebuild!(sector, cache, mask)
     visits=Dict{K,Float64}()
     counter = cache.counter
     fill!(@view(counter[1:6]), 0)
@@ -140,8 +145,10 @@ function canonical_sample!(
                     b = cfg[j+1+t*L]
                     change = (one(K)<<i) | (one(K)<<j)
                     proposed = xor(mask, change | (change<<L))
-                    lognew = canonical_log_amplitude(cache, proposed)
-                    if log(rng_real2(rng)) < 2*(lognew-logold)
+                    lognew, accepted = sector === nothing ?
+                        canonical_trial!(nothing, cache, mask, proposed, logold, rng, false) :
+                        sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, b, t)
+                    if accepted
                         counter[4] += 1
                         update_ele_config_fsz!(a, i, j, s, s, idx, cfg, num, spin, L)
                         update_ele_config_fsz!(b, j, i, t, t, idx, cfg, num, spin, L)
@@ -178,7 +185,9 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
-                lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, true)
+                lognew, accepted = sector === nothing ?
+                    canonical_trial!(updates, cache, mask, proposed, logold, rng, true) :
+                    sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, -1, t)
                 if accepted
                     counter[flip ? 6 : 2] += 1
                     update_ele_config_fsz!(a, i, j, s, t, idx, cfg, num, spin, L)
@@ -214,7 +223,9 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
-            lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
+            lognew, accepted = sector === nothing ?
+                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop) :
+                sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, hop ? -1 : b, t)
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
                 counter[hop ? 2 : 4] += 1
@@ -258,11 +269,11 @@ end
 
 # Each split chain has a single sampler. Other ranks must learn about
 # initialization failures before waiting for the sequence or histogram.
-function canonical_sample_chain!(cache::GrandCanonicalCache{K}, rng, ctx, step, burn,
+function canonical_sample_chain!(cache::GrandCanonicalCache{K}, state, rng, ctx, step, burn,
                                  sequence=nothing, samples=nothing, drift=nothing) where {K}
     result = collective_stage(ctx, "Canonical sampling") do
         ctx.rank1 == 0 || return Dict{K,Float64}(), burn
-        canonical_sample!(cache, rng, step, burn, sequence, samples, drift)
+        canonical_sample!(cache, state, rng, step, burn, sequence, samples, drift)
     end
     updates = cache.backflow === nothing ? nothing : cache.backflow.updates
     if updates !== nothing && updates.check !== nothing && !isempty(updates.check.options.dump)
@@ -288,7 +299,7 @@ function canonical_phys!(
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
         sequence=d.modpara.lanczos_mode>0 ? K[] : nothing
-        visits, burn = canonical_sample_chain!(cache, rng, ctx, bin, burn, sequence, nothing, drift)
+        visits, burn = canonical_sample_chain!(cache, state, rng, ctx, bin, burn, sequence, nothing, drift)
         if sequence === nothing
             visits = local_visits(visits, ctx)
         else
@@ -353,9 +364,9 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
     if p.nsrcg != 0 || p.nstore_o != 0
         visits = Pair{K,Float64}[]
         ctx.rank1 == 0 && sizehint!(visits, p.nvmc_sample)
-        _, burn = canonical_sample_chain!(cache, rng, ctx, step, burn, nothing, visits)
+        _, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn, nothing, visits)
     else
-        visits, burn = canonical_sample_chain!(cache, rng, ctx, step, burn)
+        visits, burn = canonical_sample_chain!(cache, state, rng, ctx, step, burn)
     end
     samples = local_visits(visits, ctx)
     collective_stage(ctx, "Canonical SR measurement") do

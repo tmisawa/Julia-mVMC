@@ -47,6 +47,19 @@ Use `NStore = 0` to accumulate the direct SR matrix without those columns.
 Roundoff can affect parameter selection near a cutoff. SR-CG always uses
 stored columns and requires `NSplitSize = 1`.
 
+## Projected sampling
+
+For t-J sampling (`NExUpdatePath = 4` or `5`) and doublon-only sampling
+(`6`), the sampler tracks particle labels and updates the Pfaffian and
+inverse after accepted moves. It rebuilds them after `Nsite + 1` accepted
+moves. If a projected component is singular, it evaluates the full
+amplitude until the inverses can be rebuilt.
+
+Small systems with up to eight sites can use the occupation cache directly.
+Setting `reweight = 1` keeps an independent running amplitude even on these
+systems. The weight compares a fresh amplitude for the sampled occupation
+with the running amplitude. Guide sampling uses the full amplitude.
+
 ## Verified models
 
 The strict public integration gate compares the first 10 SR steps against
