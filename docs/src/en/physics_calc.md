@@ -64,6 +64,14 @@ rejection rate of exactly 1% produces a warning. A higher rate or zero
 checked samples stops the calculation before writing the bin's averages.
 An enabled oracle dump retains the surviving local rows.
 
+Lanczos support statistics ignore zero-weight samples. A negative or
+nonfinite weight, or a nonfinite weighted moment in a retained row, stops
+all ranks before averaging. An oracle dump ends before that row. If the
+individual moments are finite but a block sum, effective sample count or
+standard error overflows, the support file reports `result=invalid`.
+Strict mode stops. Experimental mode warns and marks the output as a
+diagnostic.
+
 The following test controls reproduce C 1.5.0 diagnostics. Leave them
 unset for production calculations.
 

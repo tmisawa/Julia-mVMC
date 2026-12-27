@@ -8,6 +8,32 @@ rank = MPI.Comm_rank(MPI.COMM_WORLD)
 include(joinpath(@__DIR__, "..", "integration", "lanczos2_inputs.jl"))
 include(joinpath(@__DIR__, "..", "integration", "backflow_inputs.jl"))
 
+function check_lanczos_support_samples(rank)
+    M = MVMCOptimizers
+    ctx = M.build_parallel_context(1)
+    data = (; modpara=(; nsite=1, lanczos_step=2))
+    rows = ones(ComplexF64, 4, 3)
+    state = (; phys_quantities=(; lanczos_samples=vec(rows)),
+             electron_config=(; ele_num=ones(Int, 6)))
+    rank == 1 && (rows[2, 2] = 1e155)
+    mktempdir() do dir
+        path = joinpath(dir, "oracle")
+        for setting in (nothing, path)
+            withenv("MVMC_LANCZOS_ORACLE_DUMP"=>setting) do
+                msg = rank == 1 ? "support moment at sample 1" : "another rank"
+                @test_throws msg M.dump_lanczos_oracle!(data, state, ctx, nothing)
+            end
+        end
+        local_path = path * ".rank000$rank"
+        @test length(readlines(local_path)) == (rank == 1 ? 1 : 3)
+        rows[1, 2] = 0
+        withenv("MVMC_LANCZOS_ORACLE_DUMP"=>path) do
+            M.dump_lanczos_oracle!(data, state, ctx, nothing)
+        end
+        @test [split(row)[2] for row in readlines(local_path)] == ["0", "2"]
+    end
+end
+
 function check_backflow_failures(rank)
     mktempdir() do dir
         (; list, initial, mode, input) = prepare_backflow(dir, "real", 1)
@@ -172,6 +198,7 @@ try
             end
         end
     end
+    check_lanczos_support_samples(rank)
     check_backflow_failures(rank)
     println("Lanczos2 rank $rank passed")
 catch err

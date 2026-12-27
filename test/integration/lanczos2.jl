@@ -64,3 +64,46 @@ end
         @test occursin("biased-diagnostic-only", read(file, String))
     end
 end
+
+@testset "Lanczos support weights and finite moments" begin
+    M = MVMCOptimizers
+    rows = ones(ComplexF64, 4, 64)
+    # A zero weight carries no data even if the local powers are undefined.
+    rows[:, 1] .= (0.0, NaN, Inf, NaN)
+    rows[4, 2] = Inf
+    @test first(M.lanczos_support(rows, 1)) == "pass"
+    @test M.lanczos_support(rows, 1)[2] == 63
+    @test_throws "sample 1" M.lanczos_support(rows, 2)
+    rows[4, 2] = 1
+    for w in (-1, Inf, NaN), n in (6, 64)
+        rows[1, 4] = w
+        @test_throws "weight at sample 3" M.lanczos_support(view(rows, :, 1:n), 1)
+    end
+    rows[:, 4] .= (1.0, 1e155, 1.0, 0.0)
+    @test_throws "moment at sample 3" M.lanczos_support(rows, 1)
+    rows[:, 4] .= (0x1p-500, 0x1p600, 0x1p600, 0x1p600)
+    @test M.lanczos_support_terms(rows, 4, 2) == (0x1p100, 0x1p700, 0x1p100, 0x1p700)
+    @test M.lanczos_support_terms(rows, 4, 1) == (0x1p100, 0x1p700, 0, 0)
+
+    for w in (1e154, 1e-200)
+        fill!(rows, 1)
+        rows[1, :] .= w
+        status, count, blocks, total, effective, fields = M.lanczos_support(rows, 2)
+        @test (status, count, blocks) == ("invalid", 64, 8)
+        @test total == effective == 0
+        @test all(isnan, fields)
+    end
+    fill!(rows, 1)
+    rows[3, 1:32] .= 1e170
+    rows[3, 33:end] .= -1e170
+    @test first(M.lanczos_support(rows, 1)) == "invalid"
+    mktempdir() do dir
+        p = MVMCExpertModeParsers.ModParaParameters(lanczos_step=1)
+        file = joinpath(dir, "support")
+        @test_throws "support invalid" M.write_lanczos_support(file, rows, p)
+        @test occursin("result=invalid", readline(file))
+        p.lanczos_support_mode = 1
+        @test_logs (:warn, r"support invalid") M.write_lanczos_support(file, rows, p)
+        @test occursin("quality=biased-diagnostic-only", readline(file))
+    end
+end

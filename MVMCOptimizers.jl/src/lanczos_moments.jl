@@ -1,48 +1,101 @@
+# physcal_lanczos2.c weights the conjugate before multiplying by the
+# other power. Squaring first can lose a representable weighted moment.
+@inline function lanczos_support_terms(samples, i, step)
+    w = real(samples[1, i])
+    iszero(w) && return ntuple(_ -> zero(ComplexF64), 4)
+    isfinite(w) && w > 0 || error("Invalid Lanczos support weight at sample $(i-1)")
+    h1, h2 = samples[2, i], samples[3, i]
+    weighted = w*conj(h1)
+    m02, m11 = w*h2, weighted*h1
+    m03 = step == 2 ? w*samples[4, i] : zero(ComplexF64)
+    m12 = step == 2 ? weighted*h2 : zero(ComplexF64)
+    all(isfinite, (h1, h2, m02, m11, m03, m12)) ||
+        error("Nonfinite Lanczos support moment at sample $(i-1)")
+    return m02, m11, m03, m12
+end
+
 # Compare two estimators of the same moment. A small block error alone
 # cannot establish that a Markov chain sampled the support of Hψ.
 function lanczos_support(samples, step)
-    valid = findall(positive -> real(positive) > 0, @view samples[1, :])
-    n = length(valid)
-    n >= 32 || return ("inconclusive", n, 0, 0.0, 0.0, fill(NaN, 18))
+    n = count(z -> !iszero(real(z)), @view samples[1, :])
+    fields = fill(NaN, 18)
+    if n < 32
+        for i in axes(samples, 2)
+            lanczos_support_terms(samples, i, step)
+        end
+        return ("inconclusive", n, 0, 0.0, 0.0, fields)
+    end
     blocks = min(n ÷ 8, 16)
     weights = zeros(blocks)
     values = zeros(ComplexF64, 4, blocks)
     total = zeros(ComplexF64, 4)
     sumw = sumw2 = 0.0
-    for (k, i) in enumerate(valid)
-        b = (k-1)*blocks ÷ n + 1
+    k = 0
+    for i in axes(samples, 2)
         w = real(samples[1, i])
-        h1, h2, h3 = samples[2, i], samples[3, i], samples[4, i]
+        iszero(w) && continue
+        terms = lanczos_support_terms(samples, i, step)
+        b = k*blocks ÷ n + 1
+        k += 1
         weights[b] += w
         sumw += w
         sumw2 += w*w
-        for (j, t) in enumerate((h2, abs2(h1), h3, conj(h1)*h2))
-            total[j] += w*t
-            values[j, b] += w*t
+        for j in 1:4
+            total[j] += terms[j]
+            values[j, b] += terms[j]
         end
     end
+    if !(0 < sumw < Inf && 0 < sumw2 < Inf && all(isfinite, total))
+        return ("invalid", n, blocks, 0.0, 0.0, fields)
+    end
+    effective = sumw*sumw/sumw2
     total ./= sumw
-    result = "pass"
-    fields = fill(NaN, 18)
-    for k = 1:step
+    # On invalid input C writes all fields computed before the failure.
+    for k in 1:2
         j = 2k-1
         a, b = total[j], total[j+1]
         delta = a-b
-        scale = max(abs(a), abs(b))
-        rel = abs(delta) / max(scale, floatmin(Float64))
+        scale = max(reference_abs(a), reference_abs(b))
+        rel = reference_abs(delta)/max(scale, floatmin(Float64))
+        fields[9k-8:9k-2] .= (reim(a)..., reim(b)..., reim(delta)..., rel)
+    end
+    invalid() = ("invalid", n, blocks, sumw, effective, fields)
+    isfinite(effective) && all(isfinite, values) && all(isfinite, weights) &&
+        all(isfinite, view(fields, 1:7)) && all(isfinite, view(fields, 10:16)) || return invalid()
+    for k in 1:2
+        j = 2k-1
         diffs = (values[j, :] - values[j+1, :]) ./ weights
-        avg = sum(diffs) / blocks
-        se = sqrt(sum(x -> abs2(x-avg), diffs)/(blocks*(blocks-1)))
-        score = abs(delta) / max(se, 256eps(Float64)*max(scale, 1))
-        isfinite(score) && isfinite(rel) || error("Invalid Lanczos support statistic")
+        # Preserve C's block order near the score threshold.
+        mean = zero(ComplexF64)
+        for v in diffs
+            mean += v
+        end
+        mean /= blocks
+        squared = 0.0
+        for v in diffs
+            residual = reference_abs(v-mean)
+            squared += residual*residual
+        end
+        fields[9k-1] = sqrt(squared/(blocks*(blocks-1)))
+    end
+    isfinite(fields[8]) && isfinite(fields[17]) || return invalid()
+    for k in 1:2
+        a, b = total[2k-1], total[2k]
+        scale = max(reference_abs(a), reference_abs(b))
+        fields[9k] = reference_abs(a-b)/max(fields[9k-1], 256eps(Float64)*max(scale, 1))
+    end
+    isfinite(fields[9]) && isfinite(fields[18]) || return invalid()
+    result = "pass"
+    for k in 1:step
+        rel, score = fields[9k-2], fields[9k]
         if rel >= 1e-8 && score >= 4.5
             result = "mismatch"
         elseif rel >= 0.5 && result == "pass"
             result = "inconclusive"
         end
-        fields[(9k-8):9k] .= (reim(a)..., reim(b)..., reim(delta)..., rel, se, score)
     end
-    return result, n, blocks, sumw, sumw^2/sumw2, fields
+    step == 1 && fill!(view(fields, 10:18), NaN)
+    return result, n, blocks, sumw, effective, fields
 end
 
 function write_lanczos_support(path, samples, p)

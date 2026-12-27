@@ -11,21 +11,28 @@ function lanczos_oracle_path(data, ctx)
     return ctx.size0 > 1 ? @sprintf("%s.rank%04d", value, ctx.rank0) : value
 end
 
-# Write after all worker tasks have finished but before gathering moments.
+# Validate local support moments after all workers finish and before
+# gathering. Stop the optional diagnostic immediately before an invalid row.
 # Unowned and rejected samples have zero weight. The canonical sampler keeps
 # bit masks instead of the ordinary sampler's flat occupation array.
 function dump_lanczos_oracle!(data, state, ctx, sampling, sequence=nothing)
     path = lanczos_oracle_path(data, ctx)
-    path === nothing && ctx.size0 == 1 && return
     failure = nothing
     try
-        path === nothing || write_lanczos_oracle(path, data, state, sampling, sequence)
+        if path === nothing
+            rows = reshape(state.phys_quantities.lanczos_samples, 4, :)
+            for i in axes(rows, 2)
+                lanczos_support_terms(rows, i, data.modpara.lanczos_step)
+            end
+        else
+            write_lanczos_oracle(path, data, state, sampling, sequence)
+        end
     catch err
         failure = err
     end
     # A rank-local file error must stop every chain before weight averaging.
     if allreduce_max_scalar(ctx, Int(failure !== nothing)) != 0
-        failure === nothing && error("Lanczos oracle write failed on another rank")
+        failure === nothing && error("Lanczos sample validation or oracle write failed on another rank")
         throw(failure)
     end
 end
@@ -38,6 +45,7 @@ function write_lanczos_oracle(path, data, state, sampling, sequence)
     occ = state.electron_config.ele_num
     open(path, "w") do io
         for i in axes(rows, 2)
+            lanczos_support_terms(rows, i, data.modpara.lanczos_step)
             w = real(rows[1, i])
             w > 0 || continue
             print(io, "sample ", i - 1, " occ")
