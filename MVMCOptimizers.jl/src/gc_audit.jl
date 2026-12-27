@@ -10,6 +10,7 @@ end
 # Counters reflect work done on this rank, including Green function probes.
 Base.@kwdef mutable struct GCComponentStats
     interval::Int = 0
+    moves_generation::Int = 0
     accepted::Int = 0
     rebuild::Int = 0
     to_pfonly::Int = 0

@@ -76,6 +76,7 @@ end
 
 include("skew_columns.jl")
 include("gc_audit.jl")
+include("gc_move_stats.jl")
 include("gc_updates.jl")
 include("gc_green_updates.jl")
 
@@ -363,7 +364,8 @@ end
 
 # Single-pair updates cannot cross a forbidden particle sector. Mix in
 # global balanced redraws, two-pair moves and (for S>0) spin exchanges.
-function gc_bridge(cache, mask, logold, rng, u, sites, m, labels, updates)
+function gc_bridge(cache, mask, logold, rng, u, sites, m, labels, updates, moves)
+    gc_move_select!(moves, u < 1 ? 6 : u < 9 ? 4 : u < 17 ? 5 : 7)
     proposed = mask
     ratio = 1.0
     if u<1
@@ -398,16 +400,18 @@ function gc_bridge(cache, mask, logold, rng, u, sites, m, labels, updates)
         flip = (one(mask)<<i)|(one(mask)<<j)
         proposed = xor(mask, flip|(flip<<sites))
     end
+    gc_move_propose!(moves)
     draw = rng_real2(rng)
     if updates !== nothing
         gc_sorted_labels!(updates.trial, proposed)
         return gc_try_update!(updates, cache, labels, mask, proposed, logold,
-                              :bridge, 0, 0, ratio, draw)
+                              :bridge, 0, 0, ratio, draw, moves)
     end
     psi, proj = gc_amplitude!(cache, proposed)
     iszero(psi) && return gc_reject_zero!(cache, mask, logold)
     lognew = log(abs(psi))+proj
     if log(draw)<2*(lognew-logold)+log(ratio)
+        gc_move_accept!(moves)
         labels === nothing || gc_sorted_labels!(labels, proposed)
         return proposed, lognew
     end
@@ -444,6 +448,7 @@ function gc_step!(
     rng,
     updates,
     ::Val{trace},
+    moves = nothing,
 )::Tuple{K,Float64} where {K,trace}
     n = count_ones(mask)
     sites = cache.data.modpara.nsite
@@ -453,12 +458,13 @@ function gc_step!(
         bridge = 64rng_real2(rng)
         if bridge < (gc_projected_spin(cache.data.modpara) > 0 ? 25 : 17)
             active = trace || updates !== nothing ? labels : nothing
-            return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2, active, updates)
+            return gc_bridge(cache, mask, logold, rng, bridge, sites, n÷2, active, updates, moves)
         end
     end
     u = rng_real2(rng)
     hop = 0<n<full && u<0.5
     add = n==0 || (n<full && u<0.75)
+    gc_move_select!(moves, hop ? 1 : add ? 2 : 3)
     ratio = 1.0
     a = b = 0
     if hop
@@ -490,6 +496,7 @@ function gc_step!(
         end
     end
     proposed = xor(mask, (one(mask)<<i) | (one(mask)<<j))
+    gc_move_propose!(moves)
     draw = rng_real2(rng)
     if anti && (trace || updates !== nothing) && (hop || !add)
         active = @view labels[1:n]
@@ -503,12 +510,13 @@ function gc_step!(
         gc_edit_labels!(updates.trial, n, hop, add, a, b, i, j)
         move = hop ? :hop : add ? :add : :remove
         return gc_try_update!(updates, cache, labels, mask, proposed, logold,
-                              move, a, b, ratio, draw)
+                              move, a, b, ratio, draw, moves)
     end
     psi, proj = gc_amplitude!(cache, proposed)
     iszero(psi) && return gc_reject_zero!(cache, mask, logold)
     lognew = log(abs(psi))+proj
     if log(draw) < 2*(lognew-logold)+log(ratio)
+        gc_move_accept!(moves)
         gc_count_nodes!(cache, mask, proposed)
         (!anti || trace) && gc_edit_labels!(labels, n, hop, add, a, b, i, j)
         return proposed, lognew
@@ -738,7 +746,9 @@ function gc_sample_chain!(visits, cache::GrandCanonicalCache{K}, rng, ctx, label
             mask, logold = stored, log(abs(psi))+proj
             warmup = 1
         end
-        mask, _ = gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates)
+        moves = get(ENV, "MVMC_GC_B0_STATS", "") == "1" ? GCMoveStats() : nothing
+        mask, _ = gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates, moves)
+        moves === nothing || gc_write_moves!(moves, cache, ctx)
         empty!(cache.stats.partials)
         return mask, dump
     end
@@ -875,12 +885,13 @@ function finish_gc_dump!(dump, ctx)
     return nothing
 end
 
-function gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates)
+function gc_sample_bin!(visits, cache, mask, logold, labels, rng, warmup, dump, updates, moves)
     p=cache.data.modpara
     empty!(visits)
     for sweep = 1:(warmup+p.nvmc_sample)
+        moves === nothing || (moves.phase = sweep <= warmup ? 1 : 2)
         for _ = 1:(p.nvmc_interval*p.nsite)
-            mask, logold = gc_step!(cache, mask, logold, labels, rng, updates, Val(dump !== nothing))
+            mask, logold = gc_step!(cache, mask, logold, labels, rng, updates, Val(dump !== nothing), moves)
         end
         sweep <= warmup && continue
         dump === nothing || gc_dump_record!(dump, cache, labels, mask, "SAMPLE", sweep-warmup-1, updates)

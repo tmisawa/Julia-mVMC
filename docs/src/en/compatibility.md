@@ -60,6 +60,17 @@ For up to eight sites, runs without reweighting or simultaneous spin and
 momentum projection reuse amplitudes by occupation. Checking updates or
 splitting multiple projection components across MPI ranks disables this cache.
 
+Set `MVMC_GC_B0_STATS=1` for move counts from the C testing build.
+The leader of each sampling chain appends to `gc-b0-stats.rankN` in the
+working directory, where `N` is the world rank. Generations start at zero.
+Each generation separates warmup from measurement and reports selections,
+valid proposals, self-loops, acceptances and rejections. For spin bridges
+the report also counts the projection components at proposed endpoints
+and the accepted endpoint rebuilds. The periodic refresh count carries
+over from warmup into sampling. The six standard rows cover hops, addition
+and removal of two or four particles, and global redraws. For finite-spin
+projection Julia includes a separate `swap` row for spin exchanges.
+
 Set `MVMC_GC_DEBUG_REBUILD_INTERVAL=N` (1 to 1,000,000,000) to compare
 the updated Pfaffians and inverses with a fresh factorization every N
 accepted moves, excluding spin bridges. The run stops if an entry differs

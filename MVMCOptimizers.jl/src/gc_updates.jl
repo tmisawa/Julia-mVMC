@@ -362,7 +362,7 @@ function gc_commit!(u, cache, n, next_n, move, a, b)
     return u.ip = gc_sum(cache, u.pf)
 end
 
-function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ratio, draw)
+function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ratio, draw, moves)
     n, next_n = count_ones(mask), count_ones(proposed)
     gc_projected_zero(cache, proposed, next_n) && return gc_reject_zero!(cache, mask, logold)
     ip = gc_candidate!(u, cache, n, next_n, move, a, b)
@@ -374,6 +374,7 @@ function gc_try_update!(u, cache, labels, mask, proposed, logold, move, a, b, ra
     if log(draw) < 2*(delta + (log(abs(ip)) - log(abs(u.ip)))) + log(ratio)
         updated = gc_commit!(u, cache, n, next_n, move, a, b)
         iszero(updated) && error("Zero grand canonical amplitude after update")
+        gc_move_accept!(moves)
         copyto!(labels, u.trial)
         copyto!(u.counts, cfg.ele_proj_cnt)
         proj = log_proj_val(u.counts, cache.data)
