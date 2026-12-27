@@ -125,6 +125,11 @@ FSZ の sample は振幅を再利用した提案も含み、green は実際に�
 | `sampler_drift_rNNNN.dat` | rank ごとの射影成分 drift 集計 |
 | `zvo_SRinfo.dat` | 直接法 SR / SR-CG の diagnostic（最適化 page 参照） |
 
+BackFlow で Power-Lanczos の厳格な support 検査に失敗すると、
+すべてのランクが次のビンに進む前に停止します。drift 記録が有効な場合は
+各ランクに停止したビンの `Q`、`Z`、`R`、`B` 行が残ります。
+`F refreshTotal` 行は最後のビンが成功したときに出力します。
+
 ## greenr2k による後処理
 
 `greenr2k` は入出力ディレクトリに `zvo_corr.dat` と FermiSurfer 用の

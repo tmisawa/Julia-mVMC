@@ -6,6 +6,54 @@ using Test
 MPI.Init()
 rank = MPI.Comm_rank(MPI.COMM_WORLD)
 include(joinpath(@__DIR__, "..", "integration", "lanczos2_inputs.jl"))
+include(joinpath(@__DIR__, "..", "integration", "backflow_inputs.jl"))
+
+function check_backflow_failures(rank)
+    mktempdir() do dir
+        (; list, initial, mode, input) = prepare_backflow(dir, "real", 1)
+        para = joinpath(input, "modpara.def")
+        text = replace(read(para, String), r"NVMCSample +\d+" => "NVMCSample 2")
+        measure(dest) = run_phys_cal_from_namelist(
+            list; mode, opt_para=initial, output_dir=joinpath(dir, dest),
+        )
+        # The output rank detects the support failure. Both chains must
+        # stop before the second bin and retain the first bin's drift log.
+        write(para, replace(text, r"NLanczosMode +0" => "NLanczosMode 1",
+                            r"NDataQtySmp +1" => "NDataQtySmp 2"))
+        drift = "sampler_drift_r000$(rank).dat"
+        withenv("MVMC_SAMPLER_DRIFT_LOG" => "1") do
+            msg = rank == 0 ? "Power-Lanczos support" : "Canonical output failed on another rank"
+            @test_throws msg measure("support")
+            rows = readlines(joinpath(dir, "support", drift))
+            @test count(s -> !startswith(s, "#"), rows) == 4
+            @test "B 0 0 0" in rows
+            @test !any(startswith("F "), rows)
+
+            # A write error on rank one must also stop the output rank.
+            write(para, text)
+            rank == 1 && mkpath(joinpath(dir, "badpath", drift))
+            msg = rank == 1 ? drift : "Canonical bin finalization failed on another rank"
+            @test_throws msg measure("badpath")
+        end
+
+        # Only the chain leader initializes the state. A zero pairing
+        # matrix must fail before the other rank waits for its histogram.
+        split_input = replace(text, r"NSplitSize +1" => "NSplitSize 2")
+        write(para, split_input)
+        saved = read(initial, String)
+        write(initial, join(fill("0", length(split(saved))), " ") * "\n")
+        msg = rank == 0 ? "initialize canonical sampler" : "Canonical sampling failed on another rank"
+        @test_throws msg measure("zero")
+        write(para, replace(split_input, r"NVMCCalMode +1" => "NVMCCalMode 0"))
+        @test_throws msg run_para_opt_from_namelist(
+            list; mode, nsteps=1, initial_def=initial, output_dir=joinpath(dir, "zero-opt"),
+        )
+        write(para, split_input)
+        write(initial, saved)
+        @test measure("recovered").status == 0
+    end
+end
+
 try
     mktempdir() do dir
         root = joinpath(
@@ -124,6 +172,7 @@ try
             end
         end
     end
+    check_backflow_failures(rank)
     println("Lanczos2 rank $rank passed")
 catch err
     @error "Lanczos2 MPI failure" exception=(err, catch_backtrace())
