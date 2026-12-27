@@ -449,7 +449,8 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
     end
     Key = labelled ? Vector{Int} : K
     previous = Dict{Key,Tuple{Int,ComplexF64}}()
-    reuse = store && !(labelled && p.reweight == 1) && bf_c2_profile(cache) === nothing
+    reuse = store && !(labelled && p.reweight == 1) && bf_c2_profile(cache) === nothing &&
+            cache.stats.fault === nothing
     if store
         # Only the SR columns owned by this rank are needed. The configuration
         # workspace can stay small even for a long chain.
@@ -487,7 +488,7 @@ function sampled_sr_moments!(cache::GrandCanonicalCache{K}, state, samples, numb
         if result !== nothing
             energy, w = result
         else
-            amplitude = gc_amplitude!(cache, config)
+            amplitude = gc_measure_amplitude!(cache, config, index)
             if labelled && p.reweight == 1
                 w = gc_reweight(amplitude, visit.log_amplitude)
             end

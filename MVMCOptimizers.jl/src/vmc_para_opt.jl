@@ -171,7 +171,7 @@ function vmc_para_opt!(
     n_qp_full = get_n_qp_full(data)
     grand_canonical = data.modpara.grand_canonical
     gc_burn = nothing
-    gc_stats = GCComponentStats(interval=grand_canonical ? gc_debug_interval() : 0)
+    gc_stats = grand_canonical ? gc_job_stats(data.modpara, ctx) : GCComponentStats()
     sr_dump = grand_canonical && bcast_scalar(ctx, !isempty(get(ENV, "MVMC_GC_SR_DUMP", "")))
     histogram_sampling = grand_canonical || n_proj_bf > 0 || data.modpara.nex_update_path in 4:6
     # Direct SR on occupation masks sizes its derivative buffer after splitting

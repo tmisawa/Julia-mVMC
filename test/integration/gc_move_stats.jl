@@ -1,5 +1,34 @@
 using Test, MVMCOptimizers
 
+@testset "Grand canonical measurement failure on an ordered visit" begin
+    fault = MVMCOptimizers.gc_measure_fault
+    for spec in ("", "unknown:4", "zero_ip:3", "zero_ip:7", "zero_ip:4:rank=3")
+        @test fault(spec, 5, 1, 4, 7) === nothing
+    end
+    f = fault("rebuild_nonfinite: +5:rank=5", 5, 1, 4, 7)
+    @test f.kind == :rebuild_nonfinite && f.sample == 5 && f.index == 2
+    @test fault("zero_ip:6:rank=-1", 5, 1, 4, 7).index == 3
+    mktempdir() do dir
+        input = joinpath(dir, "input")
+        cp(joinpath(@__DIR__, "reference", "mvmc150", "gc", "APBC_chain", "inputs"), input)
+        list, para, initial = (joinpath(input, name) for name in ("namelist.def", "modpara.def", "initial.def"))
+        source = replace(read(para, String), r"NVMCSample +\d+" => "NVMCSample 32")
+        withenv("MVMC_GC_FAULT_MEASURE" => "rebuild_nonfinite:31") do
+            write(para, source)
+            @test_throws "measurement rank:0 sample:31" run_phys_cal_from_namelist(
+                list; mode=:fsz, opt_para=initial, output_dir=joinpath(dir, "phys"))
+        end
+        withenv("MVMC_GC_FAULT_MEASURE" => "zero_ip:31") do
+            for store in 0:1
+                write(para, replace(source, r"NVMCCalMode +1" => "NVMCCalMode 0",
+                    r"NStore +\d+" => "NStore $store"))
+                @test_throws "measurement rank:0 sample:31 has a zero or nonfinite amplitude" run_para_opt_from_namelist(
+                    list; mode=:fsz, initial_def=initial, nsteps=1, nsmp=1, output_dir=joinpath(dir, "opt-$store"))
+            end
+        end
+    end
+end
+
 @testset "Grand canonical move statistics" begin
     source = joinpath(@__DIR__, "reference", "mvmc150", "gc")
     for name in ("SpinProjection", "S1", "APBC_chain")

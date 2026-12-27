@@ -427,6 +427,13 @@ function compare_split_gc(rank)
         phys = joinpath(dir, "phys")
         opt = joinpath(dir, "opt")
         audit, spin, samples, sr = (joinpath(dir, f) for f in ("audit", "spin", "samples", "sr"))
+        # The selected rank must see the original visit number even though
+        # the normal estimator can coalesce all repeated occupations.
+        withenv("MVMC_GC_FAULT_MEASURE" => (rank == 2 ? "zero_ip:502:rank=2" : nothing)) do
+            failure = rank == 2 ? "measurement rank:2 sample:502" : "another rank"
+            @test_throws failure run_phys_cal_from_namelist(
+                list; mode=:fsz, opt_para=initial, output_dir=joinpath(dir, "fault"))
+        end
         withenv("MVMC_GC_INPUT_AUDIT" => (rank == 0 ? audit : nothing),
                 "MVMC_GC_SPIN_QP_DUMP" => (rank == 0 ? spin : nothing),
                 "MVMC_GC_STATE_DUMP" => (rank == 1 ? nothing : samples),

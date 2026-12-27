@@ -645,10 +645,10 @@ function gc_hamiltonian(cache, mask, green, nbody)
     return energy
 end
 
-function gc_measure!(cache, mask, w, state, number, anomalous)
+function gc_measure!(cache, mask, w, state, number, anomalous, index=0)
     d = cache.data
     n = d.modpara.nsite
-    amplitude = gc_amplitude!(cache, mask)
+    amplitude = gc_measure_amplitude!(cache, mask, index)
     energy = gc_local_energy(cache, mask, amplitude)
     gc_accumulate_energy!(state, mask, n, w, number, energy, !d.modpara.grand_canonical)
     phys = state.phys_quantities
@@ -700,7 +700,7 @@ function grand_canonical_phys!(data, state, rng, ctx, dir, callback, summary_dir
     n = data.modpara.nsite
     K = n<=32 ? UInt64 : n<=64 ? UInt128 : BigInt
     return gc_measure_bins!(
-        GrandCanonicalCache(K, data, state; stats=GCComponentStats(interval=gc_debug_interval())),
+        GrandCanonicalCache(K, data, state; stats=gc_job_stats(data.modpara, ctx)),
         state,
         rng,
         ctx,
@@ -767,7 +767,7 @@ function gc_measure_bins!(
     p = d.modpara
     labels = zeros(Int, 2p.nsite)
     mask = nothing
-    visits = Dict{K,Float64}()
+    visits = cache.stats.ordered ? Pair{K,Float64}[] : Dict{K,Float64}()
     for bin = 0:(p.n_data_qty_smp-1)
         reset_phys_quantities!(state)
         clear_phys_quantity!(state; clear_sr = false)
@@ -777,8 +777,8 @@ function gc_measure_bins!(
         anomalous = zeros(ComplexF64, length(d.anomalous_g))
         gc_stage(ctx) do
             dump === nothing || finish_gc_dump!(dump, ctx)
-            for (config, weight) in assigned
-                gc_measure!(cache, config, weight, state, number, anomalous)
+            for (i, (config, weight)) in enumerate(assigned)
+                gc_measure!(cache, config, weight, state, number, anomalous, i)
             end
         end
         weight_average_we!(ctx, state)

@@ -118,7 +118,7 @@ function gc_opt_step!(
     p = d.modpara
     labels = burn === nothing ? zeros(Int, 2p.nsite) : burn[2]
     stored = burn === nothing ? nothing : burn[1]
-    visits = p.nstore_o == 0 ? Dict{K,Float64}() : Pair{K,Float64}[]
+    visits = p.nstore_o == 0 && !cache.stats.ordered ? Dict{K,Float64}() : Pair{K,Float64}[]
     mask, dump = gc_sample_chain!(visits, cache, rng, ctx, labels, stored)
     assigned = local_visits(visits, ctx)
     # Reduce the weight sum with the two particle-number moments.

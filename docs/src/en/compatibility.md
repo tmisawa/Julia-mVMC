@@ -71,6 +71,14 @@ over from warmup into sampling. The six standard rows cover hops, addition
 and removal of two or four particles, and global redraws. For finite-spin
 projection Julia includes a separate `swap` row for spin exchanges.
 
+To test error propagation in grand canonical measurements and SR, use
+`MVMC_GC_FAULT_MEASURE=zero_ip:3` or
+`MVMC_GC_FAULT_MEASURE=rebuild_nonfinite:3:rank=1`. The sample number
+and optional world rank start at zero. The selected chain keeps its visits
+in order, so the test also reaches repeated occupations. The first setting
+injects a zero amplitude. The second triggers a matrix rebuild error or
+a nonfinite amplitude for the vacuum. The failure stops all ranks.
+
 Set `MVMC_GC_DEBUG_REBUILD_INTERVAL=N` (1 to 1,000,000,000) to compare
 the updated Pfaffians and inverses with a fresh factorization every N
 accepted moves, excluding spin bridges. The run stops if an entry differs
