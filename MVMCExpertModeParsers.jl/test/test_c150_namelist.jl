@@ -57,3 +57,34 @@ end
         end
     end
 end
+
+@testset "C 1.5 projection records and positional flags" begin
+    mktempdir() do dir
+        list = joinpath(dir, "namelist.def")
+        write(joinpath(dir, "para.def"), "Nsite 3\nNe 1\nNMPTrans 1\n")
+        write(joinpath(dir, "qp.def"),
+              "===\nNQPTrans 1\n===\n===\n===\n0 1\n0 0 0\n0 1 1\n0 2 2\n")
+        header = "===\nParameters 2\nKind 0\n===\n===\n"
+        mappings = "0 1 0 0 2\n1 1 0 0 1 2\n0 2 0 1 2 1 0"
+        for factor in ("Gutzwiller", "Jastrow", "SpinJastrow")
+            write(list, "ModPara para.def\nTransSym qp.def\n$factor class.def\n")
+            file = joinpath(dir, "class.def")
+            body = factor == "Gutzwiller" ? "2 1 1\n0 0 0" : mappings
+            for flags in ("1 0 0 1", "0 0\n0 1", "97\n0 4 1")
+                write(file, header, body, " ", flags, "\n")
+                data = parse_expert_mode_files(list)
+                @test data.optimization_flags == Bool[0,0,1,0]
+                if factor == "Gutzwiller"
+                    @test data.gutzwiller_idx == [0,0,1]
+                else
+                    table = factor == "Jastrow" ? data.jastrow_idx : data.spinjastrow_idx
+                    @test table == [-1 0 1; 0 -1 0; 1 0 -1]
+                end
+            end
+            for invalid in ("", "0 1", "0 1 1", "0 1 1 0 2 0", "0 1 2147483648 0")
+                write(file, header, body, " ", invalid, "\n")
+                @test_throws ErrorException parse_expert_mode_files(list)
+            end
+        end
+    end
+end

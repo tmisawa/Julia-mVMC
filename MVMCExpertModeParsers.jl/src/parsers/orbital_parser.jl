@@ -212,27 +212,7 @@ function orbital_header_count(lines)
     if isempty(first_row) && length(fields) >= 3 && !isnothing(tryparse(Int, fields[1]))
         return nothing
     end
-    count = parse(Cint, fields[2]; base=10)
-    count > 0 || error("Expected a positive orbital count")
-    return Int(count)
-end
-
-# GetInfoOpt and GetInfoOptOrbitalParalell read pairs of integers with
-# fscanf. The first integer is a label, and the position selects the slot.
-function positional_opt_flags(lines, count; strict=true)
-    flags = Dict{Int,Int}()
-    label = true
-    for line in lines, token in eachsplit(clean_line(line))
-        value = parse(Cint, token; base=10)
-        if !label
-            length(flags) < count || error("Too many optimization flags")
-            flags[length(flags)] = value
-        end
-        label = !label
-    end
-    label || error("Missing optimization flag after label")
-    strict && length(flags) != count && error("Expected $count optimization flags")
-    return flags
+    return index_parameter_count(lines, "Orbital")
 end
 
 function read_indexed_orbitals(path, nsite, parallel; strict)

@@ -248,6 +248,12 @@ Every definition referenced in `namelist.def` must exist. Remove unused
 RBM definitions when using general orbitals or update paths 4–6. A listed
 RBM definition activates these restrictions even with no mapping rows.
 
+In `Gutzwiller`, `Jastrow`, `SpinJastrow`, `DH2` and `DH4`, follow the
+mapping table with `index flag` pairs. The flags apply in file order.
+Use 0 to fix a parameter and 1 to optimize it. Whitespace and line breaks
+both separate fields. Each class needs six pairs for `DH2`, ten for `DH4`
+and one for each of the other three factors.
+
 Choose either `Orbital` or `OrbitalAntiParallel` for antiparallel pairing.
 Add `OrbitalParallel` for parallel spins. The parallel block always follows
 the antiparallel block in parameter space, regardless of the order in

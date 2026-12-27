@@ -408,7 +408,9 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
     elseif file_type == "Gutzwiller"
         # Use extended parser to get site->idx mapping
         content = read_def_file(file_path)
-        extended_result = parse_gutzwiller_content_extended(content)
+        extended_result = data.modpara.nsite > 0 ?
+            read_gutzwiller_indices(content, data.modpara.nsite) :
+            parse_gutzwiller_content_extended(content)
         extended_result.success || error(extended_result.error_message)
         extended_result.is_complex_flag && error("Gutzwiller requires ComplexType 0")
         data.gutzwiller_terms = extended_result.terms
@@ -428,37 +430,16 @@ function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path:
             gutzwiller_is_complex = extended_result.is_complex_flag,
         )
     elseif file_type == "Jastrow"
-        if data.modpara.nsite > 0
-            fast = parse_jastrow_def_fast(file_path, data.modpara.nsite)
-            if fast !== nothing
-                extended_result, jidx = fast
-                extended_result.is_complex_flag && error("Jastrow requires ComplexType 0")
-                data.jastrow_terms = extended_result.terms
-                data.n_jastrow_idx = extended_result.n_jastrow_idx
-                data.jastrow_idx = jidx
-                set_projection_opt_flags!(
-                    data,
-                    Dict{Int,Int}(),
-                    extended_result.opt_flags;
-                    jastrow_is_complex = extended_result.is_complex_flag,
-                )
-                return
-            end
-        end
         content = read_def_file(file_path)
-        extended_result = parse_jastrow_content_extended(content)
-        extended_result.success || error(extended_result.error_message)
+        if data.modpara.nsite > 0
+            extended_result, data.jastrow_idx = read_jastrow_indices(content, data.modpara.nsite)
+        else
+            extended_result = parse_jastrow_content_extended(content)
+            extended_result.success || error(extended_result.error_message)
+        end
         extended_result.is_complex_flag && error("Jastrow requires ComplexType 0")
         data.jastrow_terms = extended_result.terms
         data.n_jastrow_idx = extended_result.n_jastrow_idx
-        # Build JastrowIdx matrix for C-compatible projection calculations
-        nsite = data.modpara.nsite
-        if nsite > 0
-            # C 1.4.0 GetInfoJastrow: strict, symmetric table (throws).
-            data.jastrow_idx = jastrow_idx_matrix_c_contract(
-                content, nsite, extended_result.n_jastrow_idx)
-            data.n_jastrow_idx = extended_result.n_jastrow_idx
-        end
         set_projection_opt_flags!(
             data,
             Dict{Int, Int}(),

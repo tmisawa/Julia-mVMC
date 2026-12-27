@@ -39,6 +39,14 @@ in summation order can strongly affect this column. At exactly zero mean
 energy the ratio is undefined. As in C mVMC, the output can contain `NaN`
 or `Inf` here. The same convention applies to `zvo_out_*.dat` in PhysCal.
 
+### Largest SR update
+
+In direct SR, `absRmax` in `zvo_SRinfo.dat` gives the signed update with
+the largest magnitude. The `imax` column gives its zero-based component
+index. When several components have nearly equal magnitudes, floating-point
+rounding can change the selected index and sign. Compare the full parameter
+vectors in `zvo_var.dat` when this happens.
+
 ### BackFlow SR cutoff
 
 The solver records the largest and smallest diagonal entries of the SR matrix
