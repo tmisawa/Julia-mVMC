@@ -416,6 +416,17 @@ function check_nbody_oracle(rank)
                 "MVMC_BF_NBODY_INJECT_TERM" => (rank == 0 ? "0" : nothing)) do
             @test_throws (rank == 0 ? "injected" : "another rank") solve()
         end
+        dispatch = joinpath(dir, "dispatch")
+        withenv("MVMC_BF_FSZ_NBODY_DISPATCH_DUMP" => joinpath(dir, "missing", "dispatch")) do
+            @test_throws (rank == 0 ? "missing" : "another rank") solve()
+        end
+        withenv("MVMC_BF_FSZ_NBODY_DISPATCH_DUMP" => dispatch, "MVMC_BF_NBODY_STATE_CHECK" => "1") do
+            @test solve().status == 0
+        end
+        @test isfile(dispatch) == (rank == 0)
+        if rank == 0
+            @test "stale_base_rejections 3" in readlines(dispatch)
+        end
         for count in (1, 5)
             write(params, replace(text, "NVMCSample 256" => "NVMCSample $count"))
             if count == 1

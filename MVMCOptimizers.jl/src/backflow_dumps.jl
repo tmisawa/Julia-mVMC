@@ -27,9 +27,7 @@ function bf_dump_cache(::Type{K}, data; bare = false, bf_path = :canonical) wher
     return result
 end
 
-function bf_measurement_dumps(cache::GrandCanonicalCache{K}, ctx) where {K}
-    cache.backflow !== nothing && is_output_rank(ctx) || return nothing
-    cache.anti || return bf_fsz_measurement_dump(cache)
+function bf_antiparallel_dumps(cache::GrandCanonicalCache{K}, ctx) where {K}
     identity = get(ENV, "MVMC_BF_IDENTITY_DUMP", "")
     diff = get(ENV, "MVMC_BF_DIFF_DUMP", "")
     fd = get(ENV, "MVMC_BF_FD_DUMP", "")

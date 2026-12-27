@@ -226,6 +226,27 @@ workspaces. The three `pf_invalid_*_status` fields should be 3.
 `pf_max_abs_diff` is an absolute difference and depends on the scale of the
 Pfaffians.
 
+Two additional diagnostics exercise contractions, blocked moves, and
+one- through four-particle moves on the first sample. Set the appropriate
+variable to an output file. The output rank replaces the file at each
+optimization step or bin. The checks compare Green functions against
+independent particle moves and full Pfaffian rebuilds. They also check
+that overlapping workspaces are rejected. With `MVMC_BF_NBODY_STATE_CHECK=1`
+they deliberately perturb the base Slater matrix, Pfaffian and inverse
+in a private workspace.
+
+- `MVMC_BF_NBODY_DISPATCH_DUMP` requires antiparallel BackFlow with
+  exactly two occupied or exactly two empty sites per spin, at least two
+  of each, a normal projection parameter and a nonzero four-particle probe.
+- `MVMC_BF_FSZ_NBODY_DISPATCH_DUMP` requires general orbitals with at least
+  four occupied and four empty spin-orbitals. The probes must exercise all
+  spin-change categories and produce a nonzero imaginary component.
+
+These are small-system tests. The general-orbital check enumerates all
+ordered pairs of different destinations and all ordered triples for a
+fixed source triple. A failed requirement or a comparison error above
+`1e-11` stops the run after the report is written.
+
 Set `MVMC_BF_NBODY_ORACLE_DUMP` to a file path for a complex BackFlow
 PhysCal run with at least one `NBodyG` or `NBodyInterAll` term. An empty
 value or `0` disables the trace. Each bin replaces the previous one. Under
