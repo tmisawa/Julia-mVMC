@@ -219,6 +219,13 @@ Every definition referenced in `namelist.def` must exist. Remove unused
 RBM definitions when using general orbitals or update paths 4–6. A listed
 RBM definition activates these restrictions even with no mapping rows.
 
+With `NGrandCanonical 1`, write `NSPGaussLeg` and `NSPStot` as decimal
+integers. For antiparallel pairing, every `2Sz` record must also contain
+one integer, even if a later record overrides it. The fourth orbital
+column is optional and ignored for periodic boundaries, but its value
+must fit in a signed 32-bit integer. Antiperiodic boundaries require
+this column and accept only `1` and `-1`.
+
 ## Measurement files
 
 | File / keyword | Output | Status |

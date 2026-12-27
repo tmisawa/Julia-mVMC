@@ -124,6 +124,7 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
     ls_files = Set{String}()
     bf_files = Dict{String,String}()
     spin_file = nothing
+    antiparallel = !any(pair -> first(pair) in ("OrbitalGeneral", "OrbitalParallel"), file_list)
     gc_anti = false
     gc_orbital_path = nothing
     for (name, file_path) in file_list
@@ -168,9 +169,8 @@ function parse_expert_mode_files(namelist_path::String; opt_trans::Union{Nothing
         # table when the CLI was given -o.
         opt_trans === false && file_type == "OptTrans" && continue
         try
-            parse_file_by_type!(data, file_type, full_path)
-            if file_type == "ModPara" && data.modpara.grand_canonical &&
-               !any(pair -> first(pair) in ("OrbitalGeneral", "OrbitalParallel"), file_list)
+            parse_file_by_type!(data, file_type, full_path; antiparallel)
+            if file_type == "ModPara" && data.modpara.grand_canonical && antiparallel
                 gc_anti = true
                 # GCAntiReadHeader indexes the full spin-orbital matrix by C int.
                 0 < data.modpara.nsite <= isqrt(typemax(Cint)) ÷ 2 ||
@@ -471,9 +471,10 @@ end
 
 Parse a specific file type and update the ExpertModeData.
 """
-function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path::String)
+function parse_file_by_type!(data::ExpertModeData, file_type::String, file_path::String;
+                             antiparallel::Bool=true)
     if file_type == "ModPara"
-        result = parse_modpara_def(file_path)
+        result = parse_modpara_def(file_path; antiparallel)
         result.success || error(result.error_message)
         data.modpara = result.data
     elseif file_type == "LocSpin"

@@ -220,10 +220,17 @@ end
         end
 
         original = readlines(path)
+        original_params = read(params, String)
+        for invalid in ("garbage", "2147483648", "0 trailing")
+            write(params, original_params, "2Sz $invalid\n2Sz 0\n")
+            reject()
+        end
+        write(params, original_params)
         for (row, invalid) in (
             (2, "NOrbitalIdx 0"), (2, "NOrbitalIdx 1073741824"), (3, "ComplexType 2"),
             (3, "ComplexType 1 extra"), (6, ""), (6, "0 0 0 # comment"),
             (6, "0 0 0 1 1"), (6, "0 0 18446744073709551616"), (6, "0 0 16"),
+            (6, "0 0 0 -2147483649"), (6, "0 0 0 2147483648"),
             (6, "0 4 0"), (7, "0 0 1"), (22, "0 2"), (22, "0 0 0"),
             (22, "16 0"), (23, "0 1"), (37, "15 1" * repeat(" ", 4091)),
         )
@@ -247,6 +254,13 @@ end
         lines[3] = "Complex 1"
         lines[22], lines[37] = "15 1", "0 0"
         lines[7] *= " -1"
+        for sign in (typemin(Cint), typemax(Cint))
+            lines[6] = "0 0 0 $sign"
+            write(path, join(lines, "\n"))
+            @test parse_input().orbital_terms[1].sign == 1
+            external && run_mvmc_150(list; opt_para=initial)
+        end
+        lines[6] = original[6]
         write(path, join(lines, "\n") * "\n  \n")
         data = parse_input()
         @test data.orbital_terms[2].sign == 1
