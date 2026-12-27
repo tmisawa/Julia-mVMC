@@ -126,9 +126,11 @@ SR step to `<prefix>.rank<world rank>`. The report includes the local
 projection range, accept and reject counts and maximum Slater, Pfaffian
 and inverse differences. Split chains share the leader's statistics.
 Ranks without local projections write zero for the Pfaffian and inverse
-differences. Julia counts selected rows from changed pairs of occupied
-endpoints in column updates, so the two `row_select` counts can differ
-from C. Either check can run independently.
+differences. The two `row_select` counters cover hopping, exchange and
+rollback. They count additional occupied rows whose entries change at
+any endpoint, including empty ones. The first moved electron is already
+on the list and does not count. The second counter restricts this to rows
+with fewer than `Ne` changed entries. Either check can run independently.
 
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls

@@ -78,6 +78,8 @@ function bf_check_workspace(data, opts)
     return BFUpdateCheck(data, opts)
 end
 
+include("backflow_row_selection.jl")
+
 Base.@kwdef mutable struct BFRebuildStats
     proposals::Int = 0
     accepts::Int = 0
@@ -112,6 +114,7 @@ mutable struct BFUpdateCheck
     old_inverse::Array{ComplexF64,3}
     old_pair::Matrix{ComplexF64}
     old_slater::Vector{ComplexF64}
+    selection::Union{Nothing,BFRowSelection}
     rebuild::BFRebuildStats
 end
 
@@ -129,7 +132,7 @@ function BFUpdateCheck(data, options)
         zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, k, k),
         zeros(ComplexF64, isempty(options.dump) && !bf_check_rows(options) ? 0 : nq*m*m),
-        BFRebuildStats())
+        isempty(options.dump) || k == 0 ? nothing : BFRowSelection(m÷2), BFRebuildStats())
 end
 
 function bf_check_snapshot!(check, u, cache, mask, hop)
@@ -225,19 +228,13 @@ function bf_check_columns!(check, u, stats)
     L = check.data.modpara.nsite
     for (r, a) in enumerate(u.trial)
         j = u.positions[a+1]
-        changes = 0
         for (i, b) in enumerate(u.trial)
             k = u.positions[b+1]
             old = check.old_slater[a*2L+b+1]
             trial = j != 0 ? u.columns[i,j,1] : k != 0 ? -u.columns[r,k,1] : old
             full = gc_slater(check, 1, a, b)
             stats.candidate_slater = max(stats.candidate_slater, abs(trial-full))
-            if j != 0 && u.trial[r] == check.old_labels[r] && check.old_reference[b+1] != 0
-                changes += old != trial
-            end
         end
-        stats.rows += changes > 0
-        stats.partial_rows += 0 < changes < check.data.modpara.nelec
     end
 end
 

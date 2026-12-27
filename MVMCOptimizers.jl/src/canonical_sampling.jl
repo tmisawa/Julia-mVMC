@@ -85,12 +85,12 @@ function canonical_log_amplitude(cache, mask)
     return log(magnitude) + projection
 end
 
-function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop)
+function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop, spin=0)
     lognew = canonical_log_amplitude(cache, proposed)
     return lognew, log(rng_real2(rng)) < 2*(lognew-logold)
 end
 
-function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
+function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, spin=0)
     check = updates.check
     legacy_check = check !== nothing && cache.anti && (hop || check.options.check_pf)
     force_reject = check !== nothing && check.options.check_reject
@@ -107,6 +107,10 @@ function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
     if legacy_check || force_reject
         accepted || bf_check_reject!(check, updates, mask)
         legacy_check && bf_check_legacy!(check, updates, proposed, psi, hop, accepted, optimized)
+    end
+    if check !== nothing && check.selection !== nothing
+        bf_selection_step!(check, mask, proposed, spin)
+        accepted || bf_selection_step!(check, proposed, mask, spin)
     end
     return lognew, accepted
 end
@@ -128,6 +132,9 @@ function canonical_sample!(
     profile === nothing || (profile.sampling = true)
     mask, chain=burn===nothing ? canonical_chain(cache, rng) : burn
     idx, cfg, num, loc, spin=chain
+    if updates !== nothing && updates.check !== nothing && updates.check.selection !== nothing
+        bf_selection_start!(updates.check, mask)
+    end
     sector = sector_updates(cache, state, chain)
     logold = sector === nothing ? canonical_log_amplitude(cache, mask) :
                                   sector_rebuild!(sector, cache, mask)
@@ -225,7 +232,7 @@ function canonical_sample!(
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
             lognew, accepted = sector === nothing ?
-                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop) :
+                canonical_trial!(updates, cache, mask, proposed, logold, rng, hop, s) :
                 sector_trial!(sector, cache, chain, proposed, logold, rng, a, s, i, j, hop ? -1 : b, t)
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted

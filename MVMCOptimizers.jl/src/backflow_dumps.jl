@@ -76,7 +76,7 @@ end
 
 # MakeSlaterElmBF includes empty spin-orbitals in its output. They have
 # only a center term, even when the opposite spin is occupied.
-function bf_complete_slater!(cache)
+function bf_complete_rows!(cache)
     b = cache.backflow
     num = cache.config.ele_num
     L = cache.data.modpara.nsite
@@ -87,6 +87,13 @@ function bf_complete_slater!(cache)
             bf_group_row!(b, u)
         end
     end
+    return nothing
+end
+
+function bf_complete_slater!(cache)
+    b = cache.backflow
+    L = cache.data.modpara.nsite
+    bf_complete_rows!(cache)
     for q in eachindex(gc_weights(cache)), i in 0:(2L-2), j in (i+1):(2L-1)
         cache.anti && !(i < L <= j) && continue
         offset = (q-1)*(2L)^2

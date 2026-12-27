@@ -622,7 +622,9 @@ end
             @test all(parse(Float64, v) < 1e-8 for (k,v) in fields if startswith(k, "max_"))
             @test parse(Int, fields["row_select_adds"]) >=
                   parse(Int, fields["row_select_low_count_adds"]) >= 0
-            return [parse(Int, fields[k]) for k in ("proposals", "accepts", "rejects")]
+            counts = [parse(Int, fields[k]) for k in ("proposals", "accepts", "rejects")]
+            return (; counts, rows = parse(Int, fields["row_select_adds"]),
+                     partial = parse(Int, fields["row_select_low_count_adds"]))
         end
     end
     withenv("MVMC_BF_PF_UPDATE_CHECK"=>"1", "MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"0") do
@@ -646,7 +648,8 @@ end
                 checks = read_checks(log)
                 rebuilds = read_rebuilds(dump)
                 @test length(checks) == (cal == 1 ? 1 : 3)
-                @test cumsum(rebuilds) == [counts[1:3] for (_,counts) in checks]
+                @test cumsum([r.counts for r in rebuilds]) == [counts[1:3] for (_,counts) in checks]
+                @test all(r -> r.rows > 0, rebuilds)
                 @test all(n -> n > 0, last(last(checks)))
                 @test all(i -> all(checks[i][2] .> checks[i-1][2]), 2:length(checks))
                 if haskey(ENV, "MVMC_150_BIN")
