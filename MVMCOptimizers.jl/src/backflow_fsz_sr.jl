@@ -151,10 +151,14 @@ function bf_fsz_sr_update!(work, u, cache, mask, next, L, base, ratio, two_move=
            abs(ratio)*abs(ip-direct) > 1e-11*max(abs(ratio*direct), abs(base))
             return direct, :fallback
         end
+        bf_materialize!(cache.backflow.timer.profile, 3)
     end
     if u.check !== nothing
         check = u.check
         opts = check.options
+        if bf_check_rows(opts) || (opts.check_pf && !u.force_pf)
+            bf_materialize!(cache.backflow.timer.profile, 3)
+        end
         bf_check_rows(opts) && bf_check_fsz_columns!(check, u, mask, next)
         if opts.check_green || opts.check_columns || (opts.check_pf && !u.force_pf)
             if !bf_check_rows(opts)
@@ -213,6 +217,7 @@ function bf_fsz_sr_green!(work, cache, mask, ip, ops)
     if bf_profile_enabled(profile)
         bf_profile_fsz!(profile.green, b, mask, next, L)
         profile.paths[path === :optimized ? 4 : path === :direct ? 5 : 6] += 1
+        path === :optimized || bf_materialize!(profile, path === :direct ? 1 : 2)
     end
     return factor*conj(_ordinary_complex_divide(ratio*value, ip))
 end

@@ -588,9 +588,13 @@ try
             p = timer.profile
             @test p !== nothing
             p.counters[940] += rank + 1
+            p.materialized[3] = rank + 1
+            p.inverse.checks .= (rank + 1, 4 - rank, rank * 2)
             M.bf_record_sizes!(p.sample, rank, rank + 1, 4)
             M.reduce_bf_profile!(p, ctx)
             @test p.counters[940] == 10
+            @test p.materialized[3] == 10
+            @test p.inverse.checks == [4.0, 4.0, 6.0]
             @test p.sample.changed[1:4] == ones(Int, 4)
             @test p.sample.affected[2:5] == ones(Int, 4)
             @test p.sample.ratios == [0, 0, 0, 1, 1, 1, 0, 1]

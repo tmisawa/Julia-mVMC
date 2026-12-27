@@ -187,6 +187,14 @@ of order twice their count. Only accepted moves update the stored inverse.
 A singular component or an unreliable update triggers a full evaluation
 (`fallback`). A full evaluation can reuse an exact cached amplitude.
 
+The `full materialize` rows count actual full matrices built for Green
+functions and sampling. Cache hits need no new matrix. An inverse rebuilt
+after a failed update is counted when the sampler next uses that configuration.
+The `oracle` counts include independent checks. The `sample Slater commits`
+row counts accepted configurations by inverse update path. The `inverse checks`
+row reports the largest time spent checking inverses on any rank, the maximum
+relative antisymmetry error and the maximum residual on changed columns.
+
 Two inverse diagnostics can be used independently of `MVMC_BF_PROFILE`.
 Set `MVMC_BF_FSZ_INV_GEMM_CHECK=1` to verify the products in accepted
 updates by scalar summation. The run stops if the scaled difference

@@ -9,6 +9,7 @@ mutable struct BFUpdates{K,P}
     force_inverse::Bool
     permute_labels::Bool
     anchor::Union{Nothing,K}
+    retry_inverse::Union{Nothing,K}
     regular::Bool
     path::Symbol
     accepted::Int
@@ -44,7 +45,7 @@ function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing, opts=nothing;
         check, opts !== nothing && opts.force_pf, opts !== nothing && opts.force_sample_pf,
         opts !== nothing && opts.force_inverse,
         opts !== nothing && opts.permute_labels,
-        nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
+        nothing, nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, m, m), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, m, 2h, nq),
@@ -63,7 +64,7 @@ end
 # A generic LU inverse has a small symmetric part. Remove it before the
 # skew update, where large intermediates could amplify it. Reject skew
 # errors above the C solver's 1e-9 relative limit before projecting.
-function bf_skew!(A)
+function bf_skew!(A, profile=nothing)
     norm2 = 1.0
     skew2 = 0.0
     for j in axes(A,2)
@@ -77,6 +78,9 @@ function bf_skew!(A)
             A[j,i] = -A[i,j]
         end
     end
+    if profile !== nothing && profile.counters && isfinite(norm2) && isfinite(skew2)
+        profile.checks[2] = max(profile.checks[2], sqrt(skew2/norm2))
+    end
     return isfinite(norm2) && skew2 <= 1e-18*norm2
 end
 
@@ -85,6 +89,10 @@ function bf_anchor!(u, cache, mask, L)
         n = length(u.labels)
         cfg = gc_config!(cache, mask)
         bf_slater!(cache, cfg, n, L)
+        if u.retry_inverse !== nothing
+            u.retry_inverse == mask && bf_materialize!(cache.backflow.timer.profile, 6)
+            u.retry_inverse = nothing
+        end
         copyto!(u.labels, 1, cfg.ele_idx, 1, n)
         copyto!(u.reference, cfg.ele_num)
         u.regular = true
@@ -253,7 +261,7 @@ function bf_low_rank!(u, cache, current, proposed, L, force_pf, two_move=false)
         bf_staged_pf!(u, cache, parity, L)
     end
     if !cache.anti && u.check !== nothing
-        bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf)
+        bf_check_fsz_trial!(u.check, u, current, proposed, psi, force_pf, cache.backflow.timer.profile)
     end
     if psi === nothing || force_pf
         u.path = :fallback
@@ -280,6 +288,11 @@ function bf_trial!(u, cache, current, proposed; sampling=false)
         bf_profile_fsz!(stats, cache.backflow, current, proposed, L)
         id = u.path === :optimized ? 1 : u.path === :direct ? 2 : 3
         profile.paths[profile.sampling ? id : id+3] += 1
+        # A hit in the full-amplitude cache needs no candidate matrix.
+        if value === nothing && !haskey(cache.amplitudes, proposed) &&
+           !gc_projected_zero(cache, proposed, count_ones(proposed))
+            bf_materialize!(profile, profile.sampling ? id+2 : id-1)
+        end
     end
     result = value === nothing ? gc_amplitude!(cache, proposed) : value
     state_check && bf_check_reject!(u.check, u, current)
@@ -309,9 +322,14 @@ function bf_commit_component!(u, q, B=view(u.inverse, :, :, q), profile=nothing)
         bf_check_gemm!(profile, C, tmp, transpose(W), B)
     end
     start = bf_inv_stop!(profile, 5, start)
-    ok = bf_skew!(C)
+    collect_checks = profile !== nothing && profile.counters
+    check_start = collect_checks ? time_ns() : UInt64(0)
+    ok = bf_skew!(C, profile)
     start = bf_inv_stop!(profile, 6, start)
-    ok || return false
+    if !ok
+        collect_checks && (profile.checks[1] += (time_ns()-check_start)*1e-9)
+        return false
+    end
     residual = view(tmp, :, 1:k)
     mul!(residual, C, V)
     check && bf_check_gemm!(profile, residual, C, V)
@@ -321,7 +339,12 @@ function bf_commit_component!(u, q, B=view(u.inverse, :, :, q), profile=nothing)
     # Cap the absolute residual on changed rows as in pfupdate_fsz.c.
     # Use a tighter roundoff budget for short columns to limit drift
     # across successive accepted moves before a full refresh.
-    ok = maximum(abs, residual) <= min(1e-9, 4096eps(Float64)*n)
+    defect = maximum(abs, residual)
+    if collect_checks
+        profile.checks[1] += (time_ns()-check_start)*1e-9
+        isfinite(defect) && (profile.checks[3] = max(profile.checks[3], defect))
+    end
+    ok = defect <= min(1e-9, 4096eps(Float64)*n)
     start = bf_inv_stop!(profile, 7, start)
     ok || return false
     for j in 1:n, i in 1:n
@@ -348,6 +371,10 @@ function bf_accept!(u, cache, proposed)
     profile = timer.profile === nothing ? nothing : timer.profile.inverse
     if u.path !== :optimized || u.force_inverse || !bf_commit!(u, profile)
         u.anchor = nothing
+        # A failed inverse is rebuilt lazily at the next use of this mask.
+        if u.path === :optimized && !cache.anti && bf_profile_enabled(timer.profile)
+            u.retry_inverse = proposed
+        end
         id = u.path === :direct ? 8 : 9
     else
         id = 7
@@ -357,7 +384,7 @@ function bf_accept!(u, cache, proposed)
         u.accepted += 1
         u.anchor = proposed
         if !cache.anti && u.check !== nothing && u.check.options.check_inverse
-            bf_check_fsz_inverse!(u.check, u, proposed)
+            bf_check_fsz_inverse!(u.check, u, proposed, timer.profile)
         end
     end
     ctimer_stop!(timer, 63)

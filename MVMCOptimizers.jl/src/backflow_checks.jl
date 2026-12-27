@@ -397,8 +397,12 @@ function bf_check_fsz_pfs(pf, ref)
     return nothing
 end
 
-function bf_check_fsz_trial!(check, u, current, proposed, psi, force_pf=u.force_pf)
+function bf_check_fsz_trial!(check, u, current, proposed, psi, force_pf=u.force_pf, profile=nothing)
     opts = check.options
+    if bf_profile_enabled(profile) && (bf_check_rows(opts) ||
+            (psi !== nothing && opts.check_pf && !force_pf))
+        bf_materialize!(profile, profile.sampling ? 7 : 3)
+    end
     bf_check_rows(opts) && bf_check_fsz_columns!(check, u, current, proposed)
     psi === nothing && return
     (opts.check_pf && !force_pf) || opts.check_columns || return
@@ -420,10 +424,11 @@ function bf_check_fsz_trial!(check, u, current, proposed, psi, force_pf=u.force_
     return nothing
 end
 
-function bf_check_fsz_inverse!(check, u, proposed)
+function bf_check_fsz_inverse!(check, u, proposed, profile=nothing)
     # If both checks are active the independent inverse already belongs
     # to this trial. No other probe runs between proposal and acceptance.
     if !check.options.check_pf && !check.options.check_columns
+        bf_materialize!(profile, 7)
         bf_check_rebuild!(check, proposed)
     end
     bf_check_fsz_pfs(u.pf, check.pf)

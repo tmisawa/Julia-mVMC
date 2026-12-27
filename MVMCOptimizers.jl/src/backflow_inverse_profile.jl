@@ -7,6 +7,8 @@ const BF_INV_LABELS = ("w", "small-transpose", "u", "lapack", "correction",
 Base.@kwdef mutable struct BFInverseProfile
     gemm::Bool = false
     detail::Bool = false
+    counters::Bool = false
+    checks::Vector{Float64} = zeros(3)
     calls::Int = 0
     difference::Float64 = 0.0
     seconds::Vector{Float64} = zeros(length(BF_INV_LABELS))
@@ -31,6 +33,7 @@ function bf_reduce_inverse!(p, ctx)
         p.calls = allreduce_sum_scalar(ctx, p.calls)
         p.difference = MPI.Allreduce(p.difference, max, ctx.comm0)
         MPI.Allreduce!(p.max_seconds, max, ctx.comm0)
+        MPI.Allreduce!(p.checks, max, ctx.comm0)
     end
     return nothing
 end

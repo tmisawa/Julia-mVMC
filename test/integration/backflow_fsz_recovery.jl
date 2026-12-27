@@ -33,19 +33,29 @@
                     "MVMC_C_TIMER"=>"1", "MVMC_BF_PROFILE"=>"1") do
                 @test run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir).status == 0
                 lines = readlines(joinpath(output_dir, "zvo_CalcTimer.dat"))
+                record(name) = only(filter(s -> occursin("BF-FSZ $name", s), lines))
                 function counts(name)
-                    record = only(filter(s -> occursin("BF-FSZ $name paths", s), lines))
-                    return [parse(Int, m[1]) for m in eachmatch(r":(\d+)", record)][1:3]
+                    return [parse(Int, m[1]) for m in eachmatch(r":(\d+)", record(name))]
                 end
-                sample, green = counts("sample Pfaffian"), counts("green Pfaffian")
-                inverse = counts("accepted inverse")
+                sample, green = counts("sample Pfaffian paths"), counts("green Pfaffian paths")
+                inverse = counts("accepted inverse paths")
+                @test counts("sample Slater commits") == inverse[1:3]
+                sm = counts("sample full materialize")
+                gm = counts("green full materialize")
+                @test all(0 .<= sm .<= [sample[2], sample[3], inverse[3], 0])
+                @test all(0 .<= gm .<= [green[2], green[3], 0])
+                checks = [parse(Float64, m[1]) for m in eachmatch(r":(\S+)", record("inverse checks"))]
+                @test length(checks) == 3 && all(x -> isfinite(x) && x >= 0, checks)
                 if status > 0
                     @test iszero(sample[1]) && iszero(green[1])
                     @test min(sample[3], green[3]) > 0
+                    @test sm[2] + gm[2] > 0
                 elseif stage > 0
                     @test sample[1] > 0 && iszero(inverse[1]) && inverse[3] > 0
+                    @test sm[3] > 0
                 else
                     @test min(sample[1], green[1], inverse[1]) > 0
+                    @test checks[1] > 0
                 end
                 numbers(path) = parse.(Float64, split(read(joinpath(path, "zvo_out_001.dat"), String)))
                 result = numbers(output_dir)

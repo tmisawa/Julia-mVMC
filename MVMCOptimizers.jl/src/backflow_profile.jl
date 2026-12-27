@@ -25,12 +25,13 @@ mutable struct BackflowProfile
     green::BFMoveStats
     sampling::Bool
     paths::Vector{Int64}
+    materialized::Vector{Int64}
     kfull::Int
 end
 
 BackflowProfile(enabled=true, inverse=nothing, c2=nothing) =
     BackflowProfile(enabled, inverse, c2, zeros(Int64, 989), BFMoveStats(), BFMoveStats(),
-                    false, zeros(Int64, 9), 32)
+                    false, zeros(Int64, 9), zeros(Int64, 7), 32)
 
 @inline bf_profile_enabled(profile) = profile !== nothing && profile.enabled
 
@@ -44,7 +45,7 @@ function profile_bf_timer(timer, data, ctx)
     bcast!(ctx, switches)
     all(iszero, switches) && return timer
     enabled, gemm, detail, two_body, reuse = Bool.(switches)
-    inv = gemm || detail ? BFInverseProfile(; gemm, detail) : nothing
+    inv = enabled || gemm || detail ? BFInverseProfile(; gemm, detail, counters=enabled) : nothing
     profile = BackflowProfile(enabled, inv, two_body ? BFC2Profile(reuse) : nothing)
     return CTimer(timer.enabled, timer.elapsed_ns, timer.start_ns, profile)
 end
@@ -55,6 +56,7 @@ function reduce_bf_profile!(p, ctx)
     p.enabled || return
     allreduce_sum!(ctx, p.counters)
     allreduce_sum!(ctx, p.paths)
+    allreduce_sum!(ctx, p.materialized)
     for s in (p.sample, p.green)
         allreduce_sum!(ctx, s.changed)
         allreduce_sum!(ctx, s.affected)
@@ -284,6 +286,13 @@ function write_bf_profile(io, p, seconds=0.0, hamiltonian=0.0)
     return nothing
 end
 
+# Slots 1:3 are Green direct, fallback and oracle. Slots 4:7 are
+# sampler direct, Pfaffian fallback, inverse fallback and oracle.
+@inline function bf_materialize!(p, reason)
+    bf_profile_enabled(p) && (p.materialized[reason] += 1)
+    return nothing
+end
+
 function write_bf_counters(io, p)
     println(io, "  BF profile counters (MVMC_BF_PROFILE=1)")
     for (id, name) in BF_PROFILE_LABELS
@@ -295,8 +304,17 @@ function write_bf_counters(io, p)
         @printf(io, "    BF-FSZ %s Pfaffian paths        optimized:%d direct-full:%d fallback:%d kFull:%d\n",
                 label, p.paths[start], p.paths[start+1], p.paths[start+2], p.kfull)
     end
-    if any(!iszero, p.paths)
-        @printf(io, "    BF-FSZ accepted inverse paths   optimized:%d direct-full:%d fallback:%d kFull:%d\n",
-                p.paths[7], p.paths[8], p.paths[9], p.kfull)
-    end
+    @printf(io, "    BF-FSZ accepted inverse paths   optimized:%d direct-full:%d fallback:%d kFull:%d\n",
+            p.paths[7], p.paths[8], p.paths[9], p.kfull)
+    m = p.materialized
+    @printf(io, "    BF-FSZ green full materialize   direct-full:%d fallback:%d oracle:%d\n",
+            m[1], m[2], m[3])
+    @printf(io, "    BF-FSZ sample full materialize  direct-full:%d pf-fallback:%d inv-fallback:%d oracle:%d\n",
+            m[4], m[5], m[6], m[7])
+    # Slater and inverse changes are committed together in Julia.
+    @printf(io, "    BF-FSZ sample Slater commits    optimized:%d direct-full:%d fallback:%d\n",
+            p.paths[7], p.paths[8], p.paths[9])
+    checks = p.inverse === nothing ? zeros(3) : p.inverse.checks
+    @printf(io, "    BF-FSZ inverse checks           seconds_max_rank:%.9f antisymmetry_max:%.17e affected_residual_max:%.17e\n",
+            checks[1], checks[2], checks[3])
 end
