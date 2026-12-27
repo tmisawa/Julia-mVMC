@@ -98,6 +98,13 @@ measurement, including the C BackFlow row updates, show zero.
 
 `greenr2k` writes `zvo_corr.dat` and the FermiSurfer `*.frmsf` files under the
 input/output directory. It also writes `kpath.gp` next to the namelist.
+In geometry files, operator indices and measured values, the reader accepts
+comma or whitespace separators, blank lines and continued records. A record
+ends after the requested fields. For example, `1.0D+00, 2*0` denotes the
+vector `1 0 0`. Quote a path label containing spaces, as in
+`"K point" 0.5 0 0`. In the Fourier converter, numerical settings in
+`ModPara` and `CalcMod` can also span lines. The last `NumAve` or
+`NDataQtySmp` setting supplies the sample count.
 
 ## Rank0 output under MPI
 

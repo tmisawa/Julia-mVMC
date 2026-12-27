@@ -3,41 +3,104 @@ module GreenR2K
 using LinearAlgebra
 using Printf
 
+function unquote_field(value)
+    first(value) in ('\'', '"') || return value
+    q = string(first(value))
+    return replace(chop(value; head=1, tail=1), q*q => q)
+end
+
 function settings(path)
     values = Dict{String,String}()
-    for line in eachline(path)
-        fields = split(line; limit=2)
-        length(fields) == 2 || continue
-        key = lowercase(first(fields))
-        raw = strip(last(fields))
-        isempty(raw) && continue
-        if key in ("onebodyg", "twobodyg", "modpara", "calcmod", "outputdir", "cdatafilehead")
-            token = match(r"""^("(?:[^"]|"")*"|'(?:[^']|'')*'|[^'"\s]\S*)""", raw)
-            isnothing(token) && error("Invalid quoted file name.")
-            value = token.match
-            if first(value) in ('\'', '"')
-                q = string(first(value))
-                value = replace(chop(value; head=1, tail=1), q*q => q)
+    open(path) do io
+        while !eof(io)
+            pos = position(io)
+            line = strip(readline(io))
+            isempty(line) && continue
+            fields = split(line, r"[\s,]+"; limit=2)
+            isempty(first(fields)) && continue
+            key = lowercase(unquote_field(first(fields)))
+            if key in ("onebodyg", "twobodyg", "modpara", "calcmod", "outputdir", "cdatafilehead")
+                # File names can contain '/', which would terminate a list-directed read.
+                length(fields) == 2 || error("Missing file name for $key")
+                token = match(r"""^("(?:[^"]|"")*"|'(?:[^']|'')*'|[^'"\s]\S*)""", last(fields))
+                isnothing(token) && error("Invalid quoted file name.")
+                value = rstrip(unquote_field(token.match), ' ')
+                ncodeunits(value) <= 256 || error("File name too long.")
+                values[key] = value
+            elseif key in ("nsite", "numave", "lanczos_max", "expecinterval", "exct",
+                           "ndataidxstart", "ndataqtysmp", "calctype")
+                seek(io, pos)
+                # HPhi's NumAve and mVMC's NDataQtySmp set the same sample count.
+                key == "ndataqtysmp" && (key = "numave")
+                values[key] = read_fields(io, 2)[2]
             end
-            ncodeunits(value) <= 256 || error("File name too long.")
-            values[key] = value
-        else
-            values[key] = first(split(raw))
         end
     end
     return values
 end
 
+# A list-directed READ in greenr2k.F90 consumes just the requested
+# fields, continuing on the next record when necessary. Discard the
+# remainder of the last record, including any unused index metadata.
+function read_fields(io, width)
+    result = SubString{String}[]
+    sizehint!(result, width)
+    while length(result) < width
+        eof(io) && error("Incomplete greenr2k input, expected $width fields")
+        line = strip(readline(io))
+        isempty(line) && continue
+        if first(line) in ('\'', '"')
+            label = match(r"""^(?:"(?:[^"]|"")*"|'(?:[^']|'')*')""", line)
+            isnothing(label) && error("Invalid quoted greenr2k label")
+            push!(result, label.match)
+            length(result) == width && break
+            line = chop(line; head=length(label.match), tail=0)
+        end
+        stop = findfirst(==('/'), line)
+        if !isnothing(stop)
+            line = SubString(line, firstindex(line), prevind(line, stop))
+        end
+        for field in eachsplit(line, c -> isspace(c) || c == ','; keepempty=false)
+            if occursin('*', field) && occursin(r"^\d+\*", field)
+                pair = split(field, '*'; limit=2)
+                count = tryparse(Int, first(pair))
+                !isnothing(count) && count > 0 && !isempty(last(pair)) ||
+                    error("Invalid greenr2k repeat count")
+                for _ in 1:min(count, width-length(result))
+                    push!(result, last(pair))
+                end
+            else
+                push!(result, field)
+            end
+            length(result) == width && break
+        end
+        !isnothing(stop) && length(result) < width &&
+            error("Premature end of greenr2k input record")
+    end
+    return result
+end
+
+function real_field(field)
+    if occursin('D', field) || occursin('d', field)
+        field = replace(field, 'D'=>'e', 'd'=>'e')
+    end
+    value = tryparse(Float64, field)
+    !isnothing(value) && return value
+    # Fortran exponential editing can omit the exponent letter.
+    m = match(r"^([+-]?(?:\d+\.?\d*|\.\d+))([+-]\d+)$", field)
+    isnothing(m) && throw(ArgumentError("Invalid greenr2k real value $field"))
+    return parse(Float64, m[1]*"e"*m[2])
+end
+
 function geometry(path, nsite)
     open(path) do io
-        row() = split(readline(io))
-        matrix(T) = hcat((parse.(T, row()[1:3]) for _ in 1:3)...)
-        lattice = matrix(Float64)
-        twist = deg2rad.(parse.(Float64, row()[1:3]))
-        box = matrix(Int)
+        integers(n) = parse.(Int, read_fields(io, n))
+        lattice = hcat((real_field.(read_fields(io, 3)) for _ in 1:3)...)
+        twist = deg2rad.(real_field.(read_fields(io, 3)))
+        box = hcat((integers(3) for _ in 1:3)...)
         points = NTuple{3,Int}[]
         sites = map(1:nsite) do _
-            x, y, z, orbital = parse.(Int, row()[1:4])
+            x, y, z, orbital = integers(4)
             orbital >= 0 || error("Negative orbital index")
             position = (x,y,z)
             r = findfirst(==(position), points)
@@ -47,16 +110,16 @@ function geometry(path, nsite)
             end
             (r, orbital + 1)
         end
-        nodes, steps = parse.(Int, row()[1:2])
+        nodes, steps = integers(2)
         nodes > 0 && (nodes == 1 || steps > 0) || error("Invalid reciprocal path")
         names = String[]
         pathpoints = Vector{Float64}[]
         for _ in 1:nodes
-            fields = row()
-            push!(names, fields[1])
-            push!(pathpoints, parse.(Float64, fields[2:4]))
+            fields = read_fields(io, 4)
+            push!(names, unquote_field(fields[1]))
+            push!(pathpoints, real_field.(fields[2:4]))
         end
-        grid = parse.(Int, row()[1:3])
+        grid = integers(3)
         all(>=(0), grid) || error("Negative grid dimension")
         reciprocal = inv(transpose(lattice))
         k = [first(pathpoints)]
@@ -122,13 +185,13 @@ function indices(g, files, origin, mvmc)
         name = key == "onebodyg" ? "OneBodyG" : "TwoBodyG"
         isfile(files[key]) || error("Cannot open the $name file")
         open(files[key]) do io
-            readline(io)
-            count = parse(Int, split(readline(io))[2])
+            read_fields(io, 1)
+            count = parse(Int, read_fields(io, 2)[2])
             for _ in 1:3
-                readline(io)
+                read_fields(io, 1)
             end
             for line in 1:count
-                fields = parse.(Int, split(readline(io)))
+                fields = parse.(Int, read_fields(io, key == "onebodyg" ? 4 : 8))
                 i, s, j, t = fields[1:4]
                 r, a = g.sites[i+1]
                 r == origin || continue
@@ -161,12 +224,8 @@ function read_values(path, count, width)
     open(path) do io
         values = zeros(ComplexF64, count+1)
         for i in 1:count
-            fields = split(readline(io))
-            while isempty(fields) && !eof(io)
-                fields = split(readline(io))
-            end
-            length(fields) >= width+2 || error("Missing Green function value $i in $path")
-            values[i+1] = complex(parse(Float64, fields[width+1]), parse(Float64, fields[width+2]))
+            fields = read_fields(io, width+2)
+            values[i+1] = complex(real_field(fields[width+1]), real_field(fields[width+2]))
         end
         return values
     end
@@ -250,7 +309,7 @@ function batches(mode, params, dir)
     number(key) = parse(Int, params[key])
     if mode == 4
         start = number("ndataidxstart")
-        count = number("ndataqtysmp")
+        count = number("numave")
         count > 0 && start >= 0 || error("Invalid mVMC data range")
         return [(".dat", (@sprintf("_%03d.dat", i) for i in start:start+count-1))]
     elseif mode == 0
@@ -328,7 +387,7 @@ function greenr2k(namelist, geometry_file; output_dir=nothing, verbose=false)
         push!(paths, path)
     end
     open(joinpath(root, "kpath.gp"), "w") do io
-        labels = ["'$name' $x" for (name, x) in zip(g.names, g.labels)]
+        labels = ["'$(replace(name, "'" => "''"))' $x" for (name, x) in zip(g.names, g.labels)]
         println(io, "set xtics (", join(labels, ", "), ")")
         println(io, "set ylabel 'Correlation function'\nset grid xtics lt 1 lc 0")
     end
