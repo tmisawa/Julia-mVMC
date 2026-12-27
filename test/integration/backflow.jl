@@ -91,6 +91,44 @@ end
     end
 end
 
+@testset "BackFlow SR cutoff includes the legacy fixed imaginary direction" begin
+    for cg in (0, 2), force in (nothing, "0", "1")
+        mktempdir() do dir
+            (; input, list, initial, mode) = prepare_backflow(dir, "cmp", 0)
+            # Keep the first translation (identity with positive signs) in the
+            # antiperiodic input and remove the seven correlation parameters.
+            write(list, replace(read(list, String), r"(?m)^ *(Gutzwiller|Jastrow) .*\n" => ""))
+            values = split(read(initial, String))
+            start = 6 + 7 * 3 + 1  # Six header fields and seven parameter triples.
+            values[start] = "2.0"
+            write(initial, join([values[1:6]; values[start:end]], " ") * "\n")
+            params = joinpath(input, "modpara.def")
+            write(params, replace(read(params, String),
+                r"NSROptItrStep +\d+" => "NSROptItrStep 1",
+                r"DSROptRedCut +[.0-9]+" => "DSROptRedCut 0.05",
+                r"NSRCG +\d+" => "NSRCG $cg"))
+            output_dir = joinpath(dir, "julia")
+            info(path) = parse.(Float64, split(readlines(joinpath(path, "zvo_SRinfo.dat"))[2]))
+            withenv("MVMC_BF_FORCE_CANONICAL_NONFSZ" => force) do
+                run_para_opt_from_namelist(list; mode, nsteps=1, initial_def=initial, output_dir)
+                row = info(output_dir)
+                legacy = force != "1"
+                @test row[1:4] == (legacy ? [22, 20, 1, 23] : [22, 28, 1, 15])
+                @test row[5] ≈ (legacy ? 2.96133 : 2.07897) rtol=5e-6
+                @test row[6] ≈ (legacy ? 0.0491521 : 0.0) rtol=5e-6
+                @test row[8] == (legacy ? 4 : 0)
+                if haskey(ENV, "MVMC_150_BIN")
+                    run_mvmc_150(list; opt_para=initial)
+                    ref = joinpath(input, "output")
+                    @test row[1:8] ≈ info(ref)[1:8] rtol=1e-6
+                    opt(path) = parse.(Float64, split(read(joinpath(path, "zqp_opt.dat"), String)))
+                    @test opt(output_dir) ≈ opt(ref) rtol=1e-7
+                end
+            end
+        end
+    end
+end
+
 @testset "BackFlow Power-Lanczos" begin
     for name in ("real", "cmp", "fsz")
         mktempdir() do dir

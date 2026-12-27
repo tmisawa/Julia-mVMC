@@ -272,7 +272,8 @@ function canonical_phys!(
     return 0
 end
 
-function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, step, burn) where {K}
+function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, step, burn;
+                             legacy_bf_sr = false) where {K}
     d = cache.data
     p = d.modpara
     cg = p.nsrcg != 0
@@ -321,7 +322,8 @@ function canonical_opt_step!(cache::GrandCanonicalCache{K}, state, rng, ctx, ste
                 vt,
             )
         else
-            bf_gradient!(sr.sr_opt_o, cache, config, amplitude[1], gradient, work, vt)
+            bf_gradient!(sr.sr_opt_o, cache, config, amplitude[1], gradient, work, vt;
+                         legacy_sr = legacy_bf_sr)
         end
         _accumulate_sr_sample!(sr, sr.sr_opt_o, w, energy, index - 1, sr.sr_opt_size,
                                all_complex, cg, false)

@@ -91,7 +91,7 @@ function vmc_para_opt!(
     validate_supported_modpara(data.modpara)
     validate_supported_para_opt_parallel_modpara(ctx, data.modpara)
     validate_supported_para_opt_data(data)
-    backflow_sampler_path(data, ctx)
+    legacy_bf_sr = init_backflow_path(data, ctx)
 
     # C-compatible section timer. `nothing` -> disabled singleton (no-op
     # start/stop). When run_para_opt_from_namelist enables it, a concretely
@@ -242,7 +242,7 @@ function vmc_para_opt!(
             cache = GrandCanonicalCache(K, data, state)
             gc_burn = grand_canonical ?
                 gc_opt_step!(cache, state, rng, ctx, step, gc_burn, summary_dir) :
-                canonical_opt_step!(cache, state, rng, ctx, step, gc_burn)
+                canonical_opt_step!(cache, state, rng, ctx, step, gc_burn; legacy_bf_sr)
         elseif !all_complex  # real
             # Convert to real arrays if needed ([69] MAll: real/complex copy)
             if !isempty(state.slater_matrix.slater_elm_real)

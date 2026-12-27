@@ -177,7 +177,7 @@ function bf_slater!(cache, cfg, n, L)
     end
 end
 
-function bf_gradient!(o, cache, mask, psi, gradient, work, vt)
+function bf_gradient!(o, cache, mask, psi, gradient, work, vt; legacy_sr = false)
     d = cache.data
     L = d.modpara.nsite
     m = d.modpara.nelec
@@ -204,18 +204,27 @@ function bf_gradient!(o, cache, mask, psi, gradient, work, vt)
     end
     for (k, val) in enumerate(gradient)
         o[2*(np+k)+1]=val
-        k==1 || (o[2*(np+k)+2]=im*val)
+        # Im(ProjBF[0]) is always fixed. The legacy BackFlowDiff_fcmp
+        # still stores i times its real derivative here. The SR cutoff
+        # uses the entire diagonal before applying optimization flags.
+        if k != 1 || legacy_sr
+            o[2*(np+k)+2]=im*val
+        end
     end
 end
 
-# The native sampler builds the full Slater matrix on each cache miss.
-# The C fallback is therefore also the default path here.
-function backflow_sampler_path(data, ctx)
-    isempty(data.bf_params) && return
+# The native sampler rebuilds the Slater matrix on each cache miss.
+# Select the upstream SR convention independently of that implementation.
+function init_backflow_path(data, ctx)
+    isempty(data.bf_params) && return false
     force = sampler_switch("MVMC_BF_FORCE_CANONICAL_NONFSZ", ctx) == 1
     if is_output_rank(ctx) && data.i_flg_orbital_general == 0
         reason = force ? "forced_canonical" : "full_rebuild"
         ap = Int(data.modpara.nmp_trans < 0)
         println("BackFlow non-FSZ path: canonical (reason=$reason, force_canonical=$(Int(force)), APFlag=$ap)")
     end
+    return !force && data.i_flg_orbital_general == 0 &&
+           abs(data.modpara.nmp_trans) == 1 &&
+           first(data.qp_trans) == 0:(data.modpara.nsite - 1) &&
+           all(==(1), first(data.qp_trans_sgn))
 end
