@@ -560,3 +560,57 @@ end
         end
     end
 end
+
+@testset "BackFlow legacy proposal and rejection checks" begin
+    M = MVMCOptimizers
+    ctx = M.serial_context()
+    for flag in (nothing, "", "0", "000", "x", "  +1", "-2ignored")
+        withenv("MVMC_BF_PF_UPDATE_CHECK"=>flag) do
+            enabled = flag in ("  +1", "-2ignored")
+            @test (M.bf_check_options(ctx, :legacy) !== nothing) == enabled
+            @test M.bf_check_options(ctx, :canonical) === nothing
+            @test M.bf_check_options(ctx, :fsz) === nothing
+        end
+    end
+    function read_checks(path)
+        lines = filter(startswith("info: BF pf-update check ("), readlines(path))
+        return map(lines) do line
+            @test endswith(line, "(tolerance warnings hopping=0 exchange=0)")
+            @test all(m -> parse(Float64, m[1]) <= 1e-6, eachmatch(r"maxdev=([0-9.e+\-]+)", line))
+            counts = [parse(Int, m[1]) for m in eachmatch(r"(?:proposal|accept|reject)=(\d+)", line)]
+            @test length(counts) == 6
+            @test counts[1] == counts[2]+counts[3] > 0
+            @test counts[4] == counts[5]+counts[6] > 0
+            return (first(split(line, " hopping")), counts)
+        end
+    end
+    withenv("MVMC_BF_PF_UPDATE_CHECK"=>"1", "MVMC_BF_FORCE_CANONICAL_NONFSZ"=>"0") do
+        for (name, cal) in (("real", 1), ("cmp", 0))
+            mktempdir() do dir
+                (; input, list, initial, mode) = prepare_backflow(dir, name, cal)
+                file = joinpath(input, "modpara.def")
+                write(file, replace(read(file, String), "NExUpdatePath 0"=>"NExUpdatePath 1"))
+                log = joinpath(dir, "stderr")
+                output_dir = joinpath(dir, "results")
+                redirect_stdio(stderr=log) do
+                    if cal == 1
+                        run_phys_cal_from_namelist(list; mode, opt_para=initial, output_dir)
+                    else
+                        run_para_opt_from_namelist(list; mode, nsteps=3, initial_def=initial, output_dir)
+                    end
+                end
+                checks = read_checks(log)
+                @test length(checks) == (cal == 1 ? 1 : 3)
+                @test all(n -> n > 0, last(last(checks)))
+                @test all(i -> all(checks[i][2] .> checks[i-1][2]), 2:length(checks))
+                if haskey(ENV, "MVMC_150_BIN")
+                    ref = joinpath(dir, "oracle")
+                    redirect_stdio(stderr=ref) do
+                        run_mvmc_150(list; opt_para=initial)
+                    end
+                    @test checks == read_checks(ref)
+                end
+            end
+        end
+    end
+end

@@ -78,11 +78,23 @@ function canonical_log_amplitude(cache, mask)
     return log(magnitude) + projection
 end
 
-canonical_trial_log!(::Nothing, cache, mask, proposed) = canonical_log_amplitude(cache, proposed)
+function canonical_trial!(::Nothing, cache, mask, proposed, logold, rng, hop)
+    lognew = canonical_log_amplitude(cache, proposed)
+    return lognew, log(rng_real2(rng)) < 2*(lognew-logold)
+end
 
-function canonical_trial_log!(updates, cache, mask, proposed)
+function canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
+    check = updates.check
+    check === nothing || bf_check_snapshot!(check, updates, cache, mask)
     psi, proj = bf_trial!(updates, cache, mask, proposed)
-    return log(abs(psi)) + proj
+    lognew = log(abs(psi)) + proj
+    accepted = log(rng_real2(rng)) < 2*(lognew-logold)
+    accepted && bf_accept!(updates, cache, proposed)
+    if check !== nothing
+        accepted || bf_check_reject!(check, updates, mask)
+        bf_check_legacy!(check, updates, proposed, psi, hop, accepted)
+    end
+    return lognew, accepted
 end
 
 function canonical_sample!(
@@ -155,9 +167,8 @@ function canonical_sample!(
                 end
                 reject && continue
                 proposed=xor(mask, (one(K)<<(i+s*L))|(one(K)<<(j+t*L)))
-                lognew = canonical_trial_log!(updates, cache, mask, proposed)
-                if log(rng_real2(rng)) < 2*(lognew-logold)
-                    updates === nothing || bf_accept!(updates, cache, proposed)
+                lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, true)
+                if accepted
                     counter[flip ? 6 : 2] += 1
                     update_ele_config_fsz!(a, i, j, s, t, idx, cfg, num, spin, L)
                     mask, logold=proposed, lognew
@@ -192,11 +203,9 @@ function canonical_sample!(
             end
             change=(one(K)<<i)|(one(K)<<j)
             proposed=xor(mask, hop ? change<<(s*L) : change|(change<<L))
-            lognew = canonical_trial_log!(updates, cache, mask, proposed)
-            accepted = log(rng_real2(rng)) < 2*(lognew-logold)
+            lognew, accepted = canonical_trial!(updates, cache, mask, proposed, logold, rng, hop)
             profile === nothing || bf_profile_move!(cache.backflow, hop, true, accepted)
             if accepted
-                updates === nothing || bf_accept!(updates, cache, proposed)
                 counter[hop ? 2 : 4] += 1
                 update_ele_config!(a, i, j, s, idx, cfg, num, L, m)
                 if pair
@@ -228,7 +237,10 @@ function canonical_sample!(
             push!(samples, mask => weight)
         end
     end
-    updates === nothing || (updates.anchor = nothing)
+    if updates !== nothing
+        updates.check === nothing || bf_check_report(stderr, updates.check)
+        updates.anchor = nothing
+    end
     profile === nothing || (profile.sampling = false)
     return visits, (mask, chain)
 end

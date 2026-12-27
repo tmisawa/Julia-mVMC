@@ -2,6 +2,7 @@
 # sorted Fock order. Neither rejected probes nor a materialized Slater table
 # (which may belong to a different configuration) modify the reference.
 mutable struct BFUpdates{K}
+    check::Union{Nothing,BFUpdateCheck}
     anchor::Union{Nothing,K}
     regular::Bool
     path::Symbol
@@ -26,10 +27,10 @@ mutable struct BFUpdates{K}
     work::Matrix{ComplexF64}
 end
 
-function BFUpdates(::Type{K}, n, nq, L, kfull) where {K}
+function BFUpdates(::Type{K}, n, nq, L, kfull, check=nothing) where {K}
     k = min(n-1, kfull-1)
     return BFUpdates{K}(
-        nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
+        check, nothing, false, :none, 0, kfull, zeros(Int, 2L), zeros(Int, n), zeros(Int, n),
         zeros(Int, 2L), zeros(Int, n), zeros(Int, n), sizehint!(Int[], n),
         zeros(ComplexF64, nq), zeros(ComplexF64, nq), zeros(ComplexF64, n, n, nq),
         zeros(ComplexF64, n, n), zeros(ComplexF64, n, k, nq), zeros(ComplexF64, n, 2k, nq),

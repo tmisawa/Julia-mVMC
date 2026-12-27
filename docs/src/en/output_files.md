@@ -111,6 +111,13 @@ Julia evaluates the full matrix when the update involves all electrons
 or at least 32 columns, or when the update is numerically unreliable.
 Drift and reweighting use a separate full evaluation of the sampled state.
 
+Set `MVMC_BF_PF_UPDATE_CHECK=1` to check the `legacy` sampler against
+independent full factorizations. Rank zero writes cumulative hopping and
+exchange counts and the maximum scaled Pfaffian deviations to standard
+error after each sampling call. Deviations above `1e-6` produce warnings.
+An accepted singular candidate or a rejected move that changed the saved
+state stops the run. These checks use extra memory and computation.
+
 Set `MVMC_BF_PROFILE=1` to append BackFlow counters to the timing report.
 For API calls, also set `MVMC_C_TIMER=1`. The setting on rank zero controls
 profiling, and counts are summed over the job. The report includes row and pair
