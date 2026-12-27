@@ -65,9 +65,9 @@ This also applies to the initial state of stabilized Power-Lanczos.
 BackFlow supports measurements, direct SR and first-step Power-Lanczos on fixed-number electron models. Antiparallel pairing supports t-J and doublon-only sampling on paths 4 through 6.
 Use `NLanczosEstimatorMode=1` for stabilized fixed-number Power-Lanczos. The first step also supports grand-canonical sampling or a real independent operator.
 The stabilized estimator uses log magnitudes for guide weights, basis
-normalization, moment products and final sampling. In grand-canonical mode
-this also covers the Pfaffian pivot products, the projected sum and each
-application of the Hamiltonian. Individual matrix entries and elimination
+normalization, moment products and final sampling. This also covers Pfaffian
+pivot products, the projected sum and each application of the Hamiltonian,
+including the independent operator. Individual matrix entries and elimination
 steps must still fit in double precision. The moment matrices use compensated
 summation within each block. For the autocorrelation time, mVMC 1.5.0 centers
 the real energies using a serial sum. A zero centered variance gives

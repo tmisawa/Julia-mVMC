@@ -44,7 +44,7 @@ end
 
 @testset "Scaled Lanczos pivots and row assembly" begin
     M = MVMCOptimizers
-    pfaffian(a) = M.power_pfaffian!(-ComplexF64.(a), zeros(Int, size(a,1)))
+    pfaffian(a) = M.power_pfaffian!(ComplexF64.(a), zeros(Int, size(a,1)))
     @test pfaffian(zeros(0,0)) == M.POWER_ONE
     @test pfaffian(zeros(4,4)) == M.POWER_ZERO
     @test M.power_ratio(pfaffian([0 1im; -1im 0]), M.POWER_ONE) ≈ im
@@ -55,6 +55,21 @@ end
         pf = pfaffian(scale .* a)
         @test pf.phase ≈ sign(-1+4im)
         @test pf.logabs ≈ 2log(scale) + log(sqrt(17)) atol=1e-12
+        # A third pair tests the sign difference between the two matrix
+        # layouts. Each pivot fits even when the product does not.
+        b = zeros(6,6)
+        b[1:4,1:4] .= scale .* real.(a)
+        b[5,6] = scale
+        b[6,5] = -scale
+        for T in (Float64, ComplexF64)
+            raw = M.power_pfaffian!(T.(b), zeros(Int,6))
+            gc = M.power_pfaffian!(-T.(b), zeros(Int,6); negated=true)
+            @test raw.phase ≈ -1
+            @test raw.logabs ≈ 3log(scale) atol=1e-12
+            @test gc.phase == raw.phase
+            @test gc.logabs ≈ raw.logabs
+            @test M.power_ratio(M.power_projection(raw, -3log(scale)), M.POWER_ONE) ≈ -1 atol=1e-12
+        end
     end
     for K in (UInt64, UInt128, BigInt)
         row = M.PowerRow(K)

@@ -15,6 +15,23 @@ isdefined(@__MODULE__, :prepare_lanczos2) || include("lanczos2_inputs.jl")
     @test_throws ArgumentError layout(17, 2, true)
 end
 
+function prepare_stabilized_input(dir, name, step; independent=false)
+    files = prepare_lanczos2(dir, name)
+    para = joinpath(files.input, "modpara.def")
+    write(para, replace(read(para, String),
+        "NLanczosStep 2"=>"NLanczosStep $step\nNLanczosEstimatorMode 1"))
+    if independent
+        ref = joinpath(@__DIR__, "reference", "mvmc150", "stabilized")
+        for file in ("interall.def", "lsinterall.def")
+            cp(joinpath(ref, file), joinpath(files.input, file))
+        end
+        write(files.list,
+              replace(read(files.list, String), r"(?m)^ *CoulombIntra.*\n"=>""),
+              "InterAll interall.def\n")
+    end
+    return files
+end
+
 @testset "Stabilized canonical Power-Lanczos" begin
     for name in (
             "hubbard_chain_real",
@@ -26,15 +43,7 @@ end
         step = 1:2
 
         mktempdir() do dir
-            (; list, input, opt_para, mode)=prepare_lanczos2(dir, name)
-            para=joinpath(input, "modpara.def")
-            write(
-                para,
-                replace(
-                    read(para, String),
-                    "NLanczosStep 2"=>"NLanczosStep $step\nNLanczosEstimatorMode 1",
-                ),
-            )
+            (; list, input, opt_para, mode)=prepare_stabilized_input(dir, name, step)
             output_dir=joinpath(dir, "native")
             run_phys_cal_from_namelist(list; mode, opt_para, output_dir)
             outputs=[output_dir]
@@ -57,6 +66,43 @@ end
                         rtol = 1e-9,
                     ),
                 )
+            end
+        end
+    end
+end
+
+@testset "Fixed-number Lanczos with large projection exponents" begin
+    for (name, step, independent, indices, value, energy, variance) in (
+        ("hubbard_chain_real", 1, false, 7:3:12, 1100, 5.354840479724983, 0.14973827583940036),
+        ("hubbard_chain_cmp", 2, false, 7:3:12, -1100, -3.2059705199171855, 0.13202125181017976),
+        ("hubbard_projected", 2, false, 13:3:27, -1100, 0.8974142452301564, 7.843638612958624),
+        ("hubbard_chain_real", 1, true, 13:3:27, -800, 5.393684249998882, 0.4646544625878981),
+    )
+        mktempdir() do dir
+            files = prepare_stabilized_input(dir, name, step; independent)
+            (; list, input, mode) = files
+            if independent
+                open(list, "a") do io
+                    println(io, "LsInterAll lsinterall.def\nLsTrans trans.def")
+                end
+            end
+            # The Hubbard restart begins with two Gutzwiller and five
+            # Jastrow parameters after the six energy/variance entries.
+            v = parse.(Float64, split(read(files.opt_para, String)))
+            v[indices] .= value
+            opt_para = joinpath(input, "initial.def")
+            write(opt_para, join(v, ' '), "\n")
+            output_dir = joinpath(dir, "native")
+            run_phys_cal_from_namelist(list; mode, opt_para, output_dir)
+            result(out) = parse.(Float64, split(last(readlines(joinpath(out, "zvo_pl_out_001.dat")))))
+            row = result(output_dir)
+            @test all(isfinite, row)
+            @test row[1] ≈ energy atol=1e-8
+            @test row[3] ≈ variance atol=1e-8
+            if haskey(ENV, "MVMC_150_BIN")
+                run_mvmc_150(list; opt_para)
+                expected = result(joinpath(input, "output"))
+                @test all(isapprox.(row, expected; atol=1e-8, rtol=1e-8))
             end
         end
     end
@@ -231,23 +277,8 @@ end
     for name in ("hop", "inter", "both", "zero")
         mktempdir() do dir
             ref=joinpath(@__DIR__, "reference", "mvmc150", "stabilized")
-            (; list, input, opt_para, mode)=prepare_lanczos2(dir, "hubbard_chain_real")
-            for file in ("interall.def", "lsinterall.def")
-                cp(joinpath(ref, file), joinpath(input, file))
-            end
-            para=joinpath(input, "modpara.def")
-            write(
-                para,
-                replace(
-                    read(para, String),
-                    "NLanczosStep 2"=>"NLanczosStep 1\nNLanczosEstimatorMode 1",
-                ),
-            )
-            write(
-                list,
-                replace(read(list, String), r"(?m)^ *CoulombIntra.*\n"=>""),
-                "InterAll interall.def\n",
-            )
+            (; list, input, opt_para, mode) =
+                prepare_stabilized_input(dir, "hubbard_chain_real", 1; independent=true)
             if name=="zero"
                 # Keep the independent basis nontrivial while H is zero.
                 cp(joinpath(input, "trans.def"), joinpath(input, "lstrans.def"))

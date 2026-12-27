@@ -44,15 +44,12 @@ function gc_scaled_base!(c, mask)
     weights = gc_weights(cache)
     for q in eachindex(weights)
         a = gc_component_matrix!(cache, cfg.ele_idx, n, q)
-        pf = power_pfaffian!(a, cache.pivots)
+        pf = power_pfaffian!(a, cache.pivots; negated=true)
         c.components[q] = power_product(power_polar(weights[q]), pf)
     end
     projected = power_sum(c.components)
     gc_projected_zero(cache, mask, n) && return POWER_ZERO
-    if !iszero(projection)
-        projected = power_product(KrylovAmplitude(1.0+0.0im, projection), projected)
-    end
-    return KrylovAmplitude(conj(projected.phase), projected.logabs)
+    return power_projection(projected, projection)
 end
 
 function gc_scaled_power!(c, mask, order)::KrylovAmplitude

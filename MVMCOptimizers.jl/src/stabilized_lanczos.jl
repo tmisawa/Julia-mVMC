@@ -140,7 +140,7 @@ function power_sample_layout(samples, chains, independent)
 end
 
 function stabilized_bin(
-    cache::Union{LanczosPowerCache{K},GCPowerCache{K},IndependentPower{K}},
+    cache::Union{FixedPowerCache{K},GCPowerCache{K},IndependentPower{K}},
     data,
     state,
     complex_mode,
@@ -169,14 +169,13 @@ function stabilized_bin(
     current=Ref(zero(K))
     function value(x, k)
         gc && return gc_scaled_power!(cache, x, k)
-        z = independent ? independent_value!(cache, x, k, data, state) :
-            _power!(cache, x, k, data, state, complex_mode)
-        return power_polar(z)
+        independent && return independent_value!(cache, x, k, data, state)
+        return fixed_scaled_power!(cache, x, k, data, state, complex_mode)
     end
     image(x, k) = value(x, independent ? k+1 : k)
     # Discard complete snapshots only between proposals. Keep the pilot
     # normalization and the selected coefficients across cache flushes.
-    tables=gc ? cache.tables : independent ? cache.base.powers : cache.powers
+    tables=independent ? cache.base.tables : cache.tables
     function trim_cache!()
         if length(tables[1])>=65536
             foreach(empty!, tables)
@@ -344,7 +343,7 @@ function stabilized_phys!(data, state, ctx, dir, callback, complex_mode)
     end
     independent=!isempty(data.ls_terms)
     cache=independent ? independent_cache(data, complex_mode) :
-          p.grand_canonical ? gc_power_cache(data, state) : LanczosPowerCache(data)
+          p.grand_canonical ? gc_power_cache(data, state) : fixed_power_cache(data)
     M=p.nvmc_sample
     chains=cld(ctx.size0, p.nsplit_size)
     N=chains*M

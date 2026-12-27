@@ -33,21 +33,29 @@ function power_product(x, y)
     return KrylovAmplitude(power_unit(x.phase * y.phase), magnitude)
 end
 
-# U/P skew factorization of -S. Every row exchange changes the Pfaffian
-# sign, as does each pair of rows when converting from Pf(-S) to Pf(S).
-function power_pfaffian!(a, pivots)
+# U/P skew factorization. The grand-canonical matrix stores -S, so it
+# requires an extra sign per pair when converting from Pf(-S) to Pf(S).
+function power_pfaffian!(a, pivots; negated=false)
     n = size(a,1)
     n == 0 && return POWER_ONE
-    _ordinary_zsktf2_c_order!(a, pivots, Val(true)) == 0 || return POWER_ZERO
+    factor! = eltype(a) === Float64 ? _ordinary_dsktf2_c_order! : _ordinary_zsktf2_c_order!
+    factor!(a, pivots, Val(true)) == 0 || return POWER_ZERO
     product = POWER_ONE
     for i in 1:2:n
         z = a[i,i+1]
-        if (pivots[i] != i) == (pivots[i+1] != i+1)
+        if negated ⊻ (pivots[i] != i) ⊻ (pivots[i+1] != i+1)
             z = -z
         end
-        product = power_product(product, power_polar(z))
+        product = power_product(product, power_polar(ComplexF64(z)))
     end
     return product
+end
+
+function power_projection(projected, projection)
+    if !iszero(projection)
+        projected = power_product(KrylovAmplitude(1.0+0.0im, projection), projected)
+    end
+    return KrylovAmplitude(conj(projected.phase), projected.logabs)
 end
 
 function power_logadd(a, b)
