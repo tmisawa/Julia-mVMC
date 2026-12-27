@@ -328,7 +328,9 @@ function finish_lanczos_sampling!(
     failed = false,
 )
     r.logging || return
-    path = _output_path(@sprintf("sampler_drift_r%04d.dat", ctx.rank0), output_dir)
+    # MultiDef numbers files by world rank, including one-rank groups.
+    rank = ctx.is_mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
+    path = _output_path(@sprintf("sampler_drift_r%04d.dat", rank), output_dir)
     open(path, ismp==0 ? "w" : "a") do io
         if ismp == 0
             println(

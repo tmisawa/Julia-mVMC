@@ -75,6 +75,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
                                     binary_output::Bool = false,
                                     opt_trans::Union{Nothing,Bool} = nothing,
                                     _group = nothing,
+                                    _cli::Bool = false,
                                     output_dir::Union{AbstractString,Nothing} = nothing,
                                     seed::Union{Integer,Nothing} = nothing,
                                     initial_def::Union{AbstractString,Symbol,Nothing} = :auto)
@@ -93,7 +94,7 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
     # deprecated alias during migration off the old TimerOutputs path). This is
     # the single place that reads the env var and constructs the concrete
     # CTimer; it then flows into vmc_para_opt! through a function barrier.
-    c_timer_env = ctimer_env_enabled("MVMC_C_TIMER")
+    c_timer_env = get(ENV, "MVMC_C_TIMER", _cli ? "1" : "0") != "0"
     legacy_timer_env = ctimer_env_enabled("MVMC_TIMER")
     diag_envs = ctimer_diag_envs()
     if legacy_timer_env && !c_timer_env
@@ -231,15 +232,17 @@ function run_para_opt_from_namelist(namelist_path::AbstractString;
         data;
         rng = rng,
         output_dir = String(output_dir),
+        summary_dir = _cli ? pwd() : String(output_dir),
         c_timer = c_timer,
         ctx = ctx,
     )
 
     ctimer_stop!(c_timer, 0)   # end [0] All (post-run zvo readback below is bookkeeping, not timed)
     if timer_enabled && is_output_rank(ctx)
-        write_ctimer_para_opt(c_timer, String(output_dir))
+        prefix = isempty(data.modpara.c_data_file_head) ? "zvo" : data.modpara.c_data_file_head
+        write_ctimer_para_opt(c_timer, String(output_dir); prefix)
         if ctimer_any_diag_enabled(diag_envs)
-            write_ctimer_diag(c_timer, String(output_dir))
+            write_ctimer_diag(c_timer, String(output_dir); prefix)
         end
     end
     if diag_envs.weightavg && ctx.is_mpi

@@ -132,7 +132,7 @@ function run_job(opt, group)
     output_dir = isempty(p.output_dir) ? "output" : p.output_dir
     mode = any(x -> first(x) in ("OrbitalGeneral", "OrbitalParallel"), files) ? :fsz : :real
     # Solver dispatch uses the flags read from the orbital and RBM definitions.
-    args = (; mode, output_dir, binary_output=opt.binary, opt_trans=opt.opt_trans, _group=group)
+    args = (; mode, output_dir, binary_output=opt.binary, opt_trans=opt.opt_trans, _group=group, _cli=true)
     root = MPI.Comm_rank(isnothing(group) ? MPI.COMM_WORLD : group) == 0
     if p.vmc_calc_mode == 1
         job = run_phys_cal_from_namelist(opt.list; opt_para=opt.initial, args...)

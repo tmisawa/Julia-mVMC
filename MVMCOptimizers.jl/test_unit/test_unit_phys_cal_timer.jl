@@ -8,7 +8,7 @@ using Printf
 # test/integration/test_run_phys_cal_contract.jl.
 
 # Independent copy of C's OutputTimerPhysCal label/id layout
-# (mVMC 1.4.0 src/mVMC/vmcclock.c `OutputTimerPhysCal`, line 140). If the writer reuses the ParaOpt
+# (mVMC 1.5.0 src/mVMC/vmcclock.c `OutputTimerPhysCal`). If the writer reuses the ParaOpt
 # labels here, or drops/reorders a line, this list will not match.
 const C_PHYS_CAL_TIMER_LINES = [
     "All                         [0] ",
@@ -26,6 +26,8 @@ const C_PHYS_CAL_TIMER_LINES = [
     "      CalculateNewPfM2     [61] ",
     "      CalculateLogIP       [62] ",
     "      UpdateMAll           [63] ",
+    "      UpdateSlaterElmBF    [64] ",
+    "      CommitSlaterElmBF    [94] ",
     "    exchange update        [33] ",
     "      UpdateProjCnt        [65] ",
     "      CalculateNewPfMTwo2  [66] ",
@@ -50,8 +52,23 @@ const C_PHYS_CAL_TIMER_LINES = [
     "      addPhysCA            [52] ",
     "      addPhysCACA          [53] ",
     "      addPhysTwist         [54] ",
+    "  BF detail timers",
+    "    BF Green MakeProjBFCnt [81] ",
+    "    BF Green UpdateSlt     [82] ",
+    "    BF Green CalcNewPfM    [83] ",
+    "    BF GreenFunc1 real     [84] ",
+    "    BF GreenFunc2 real     [85] ",
+    "    BF Green setup/proj    [86] ",
+    "    BF Green CalculateIP   [87] ",
+    "    BF Green restore cfg   [88] ",
+    "    BF Green StoreSlater   [89] ",
+    "    BF Green merge lists   [90] ",
+    "    BF Update collect rows [91] ",
+    "    BF Update recompute    [92] ",
+    "    BF Update copy rows    [93] ",
     "    Lanczos1               [43] ",
     "    Lanczos2               [44] ",
+    "    2nd-step local powers  [95] ",
     "  UpdateSlaterElm          [20] ",
     "  WeightAverage            [21] ",
     "  outputData               [22] ",
@@ -75,7 +92,7 @@ const C_PHYS_CAL_TIMER_LINES = [
 
         expected_values = Dict(0 => 1.5, 3 => 2.25, 22 => 0.000123456)
         for (line, (label, id)) in zip(lines, MVMCOptimizers.CTIMER_PHYS_CAL_LINES)
-            expected = label * @sprintf("%12.5f", get(expected_values, id, 0.0))
+            expected = isnothing(id) ? label : label * @sprintf("%12.5f", get(expected_values, id, 0.0))
             @test line == expected
         end
     end

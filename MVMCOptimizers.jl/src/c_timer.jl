@@ -109,7 +109,37 @@ end
 # (mVMC/src/mVMC/vmcclock.c). Each prefix ends with a trailing space so that
 # appending an `%12.5f` value reproduces C's `"...[id] %12.5lf\n"` layout
 # exactly, letting the existing C zvo_CalcTimer.dat parser read Julia output.
-const CTIMER_PARA_OPT_LINES = Tuple{String,Int}[
+const CTIMER_BF_DETAIL_LINES = [
+    ("  BF detail timers", nothing),
+    ("    BF Green MakeProjBFCnt [81] ", 81),
+    ("    BF Green UpdateSlt     [82] ", 82),
+    ("    BF Green CalcNewPfM    [83] ", 83),
+    ("    BF GreenFunc1 real     [84] ", 84),
+    ("    BF GreenFunc2 real     [85] ", 85),
+    ("    BF Green setup/proj    [86] ", 86),
+    ("    BF Green CalculateIP   [87] ", 87),
+    ("    BF Green restore cfg   [88] ", 88),
+    ("    BF Green StoreSlater   [89] ", 89),
+    ("    BF Green merge lists   [90] ", 90),
+    ("    BF Update collect rows [91] ", 91),
+    ("    BF Update recompute    [92] ", 92),
+    ("    BF Update copy rows    [93] ", 93),
+]
+
+function write_ctimer_sections(path, timer, sections)
+    open(path, "w") do fp
+        for (label, id) in sections
+            if isnothing(id)
+                println(fp, label)
+            else
+                @printf(fp, "%s%12.5f\n", label, ctimer_seconds(timer, id))
+            end
+        end
+    end
+    return path
+end
+
+const CTIMER_PARA_OPT_LINES = Tuple{String,Union{Nothing,Int}}[
     ("All                         [0] ", 0),
     ("Initialization              [1] ", 1),
     ("  read options             [10] ", 10),
@@ -125,6 +155,8 @@ const CTIMER_PARA_OPT_LINES = Tuple{String,Int}[
     ("      CalculateNewPfM2     [61] ", 61),
     ("      CalculateLogIP       [62] ", 62),
     ("      UpdateMAll           [63] ", 63),
+    ("      UpdateSlaterElmBF    [64] ", 64),
+    ("      CommitSlaterElmBF    [94] ", 94),
     ("    exchange update        [33] ", 33),
     ("      UpdateProjCnt        [65] ", 65),
     ("      CalculateNewPfMTwo2  [66] ", 66),
@@ -146,6 +178,7 @@ const CTIMER_PARA_OPT_LINES = Tuple{String,Int}[
     ("    ReturnSlaterElmDiff    [42] ", 42),
     ("    calculate OO and HO    [43] ", 43),
     ("    multiply store OO      [45] ", 45),
+    CTIMER_BF_DETAIL_LINES...,
     ("  StochasticOpt             [5] ", 5),
     ("    preprocess             [50] ", 50),
     ("    stcOptMain             [51] ", 51),
@@ -173,12 +206,7 @@ lets rank 0 write; here there is only one process).
 """
 function write_ctimer_para_opt(timer::CTimer, output_dir::AbstractString; prefix::AbstractString = "zvo")
     path = joinpath(output_dir, string(prefix, "_CalcTimer.dat"))
-    open(path, "w") do fp
-        for (label, id) in CTIMER_PARA_OPT_LINES
-            print(fp, label, @sprintf("%12.5f\n", ctimer_seconds(timer, id)))
-        end
-    end
-    return path
+    return write_ctimer_sections(path, timer, CTIMER_PARA_OPT_LINES)
 end
 
 # Fixed label/id prefixes copied verbatim from C's `OutputTimerPhysCal`
@@ -186,7 +214,7 @@ end
 # ids 50-53 mean GreenFunc1/GreenFunc2/addPhysCA/addPhysCACA here, whereas the
 # ParaOpt report labels them preprocess/stcOptMain/postprocess. Keep the exact
 # C layout so the same C parser reads this file.
-const CTIMER_PHYS_CAL_LINES = Tuple{String,Int}[
+const CTIMER_PHYS_CAL_LINES = Tuple{String,Union{Nothing,Int}}[
     ("All                         [0] ", 0),
     ("Initialization              [1] ", 1),
     ("  read options             [10] ", 10),
@@ -202,6 +230,8 @@ const CTIMER_PHYS_CAL_LINES = Tuple{String,Int}[
     ("      CalculateNewPfM2     [61] ", 61),
     ("      CalculateLogIP       [62] ", 62),
     ("      UpdateMAll           [63] ", 63),
+    ("      UpdateSlaterElmBF    [64] ", 64),
+    ("      CommitSlaterElmBF    [94] ", 94),
     ("    exchange update        [33] ", 33),
     ("      UpdateProjCnt        [65] ", 65),
     ("      CalculateNewPfMTwo2  [66] ", 66),
@@ -225,10 +255,11 @@ const CTIMER_PHYS_CAL_LINES = Tuple{String,Int}[
     ("      GreenFunc2           [51] ", 51),
     ("      addPhysCA            [52] ", 52),
     ("      addPhysCACA          [53] ", 53),
-    # C 1.4.0 vmcclock.c:184 (Twist observables; not ported, so it stays 0).
     ("      addPhysTwist         [54] ", 54),
+    CTIMER_BF_DETAIL_LINES...,
     ("    Lanczos1               [43] ", 43),
     ("    Lanczos2               [44] ", 44),
+    ("    2nd-step local powers  [95] ", 95),
     ("  UpdateSlaterElm          [20] ", 20),
     ("  WeightAverage            [21] ", 21),
     ("  outputData               [22] ", 22),
@@ -243,12 +274,7 @@ stay at 0.0, exactly as C prints unused `Timer[i]` entries.
 """
 function write_ctimer_phys_cal(timer::CTimer, output_dir::AbstractString; prefix::AbstractString = "zvo")
     path = joinpath(output_dir, string(prefix, "_CalcTimer.dat"))
-    open(path, "w") do fp
-        for (label, id) in CTIMER_PHYS_CAL_LINES
-            print(fp, label, @sprintf("%12.5f\n", ctimer_seconds(timer, id)))
-        end
-    end
-    return path
+    return write_ctimer_sections(path, timer, CTIMER_PHYS_CAL_LINES)
 end
 
 const CTIMER_DIAG_LINES = Tuple{String,Int}[

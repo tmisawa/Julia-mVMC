@@ -220,6 +220,7 @@ function canonical_phys!(
     ctx,
     dir,
     callback,
+    summary_dir = dir,
 ) where {K}
     d=cache.data
     burn=nothing
@@ -250,7 +251,7 @@ function canonical_phys!(
                 try
                     check_backflow_rejections(counts[1], counts[2], is_output_rank(ctx))
                 catch
-                    drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, dir; failed=true)
+                    drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, summary_dir; failed=true)
                     rethrow()
                 end
             end
@@ -265,7 +266,7 @@ function canonical_phys!(
         weight_average_green_func!(ctx, state)
         reduce_counter!(ctx, state)
         is_output_rank(ctx) && output_data_phys!(d, state, bin; output_dir = dir)
-        drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, dir)
+        drift === nothing || finish_lanczos_sampling!(drift, d, ctx, bin, summary_dir)
         callback===nothing || callback(bin, d, state.energy.etot, 0)
     end
     return 0

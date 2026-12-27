@@ -56,3 +56,42 @@ import MVMCExpertModeParsers
         @test_throws ErrorException parse_files(list; opt_trans=true)
     end
 end
+
+@testset "CLI working-directory summaries and prefixed timer" begin
+    source = joinpath(@__DIR__, "reference", "mvmc150", "gc", "S1", "inputs")
+    mktempdir() do dir
+        cp(source, joinpath(dir, "inputs"))
+        cd(dir) do
+            list = joinpath("inputs", "namelist.def")
+            initial = joinpath("inputs", "initial.def")
+            params = joinpath("inputs", "modpara.def")
+            text = replace(read(params, String), "CDataFileHead zvo" => "CDataFileHead probe",
+                           "NVMCWarmUp 1024" => "NVMCWarmUp 8", "NVMCSample 8192" => "NVMCSample 64")
+            write(params, text)
+            withenv("MVMC_C_TIMER"=>nothing, "MVMC_TIMER"=>nothing) do
+                for cli in (false, true)
+                    out = joinpath("results", cli ? "cli" : "api")
+                    job = run_phys_cal_from_namelist(list; mode=:cmp, opt_para=initial,
+                                                       output_dir=out, _cli=cli)
+                    @test job.status == 0
+                    @test isfile(joinpath(out, "probe_anomalousg_001.dat"))
+                    @test isfile(joinpath(out, "probe_CalcTimer.dat")) == cli
+                    @test !isfile(joinpath(out, "zvo_CalcTimer.dat"))
+                    @test isfile(joinpath(out, "zvo_gc.dat")) == !cli
+                    @test isfile("zvo_gc.dat") == cli
+                end
+                @test read("zvo_gc.dat") == read(joinpath("results", "api", "zvo_gc.dat"))
+                write(params, replace(text, "NVMCCalMode 1" => "NVMCCalMode 0"))
+                write(list, replace(read(list, String), r"(?m)^(AnomalousG|NBodyG|OneBodyG|TwoBodyG).+\n"=>""))
+                write("zvo_gc.dat", "previous run\n")
+                out = joinpath("results", "opt")
+                job = run_para_opt_from_namelist(list; mode=:cmp, initial_def=initial,
+                                                  nsteps=1, output_dir=out, _cli=true)
+                @test job.status == 0
+                @test isfile(joinpath(out, "probe_CalcTimer.dat"))
+                @test !isfile(joinpath(out, "zvo_gc.dat"))
+                @test length(parse.(Float64, split(read("zvo_gc.dat", String)))) == 3
+            end
+        end
+    end
+end

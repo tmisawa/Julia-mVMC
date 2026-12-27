@@ -75,6 +75,7 @@ function run_phys_cal_from_namelist(
     binary_output::Bool = false,
     opt_trans::Union{Nothing,Bool} = nothing,
     _group = nothing,
+    _cli::Bool = false,
     output_dir::Union{AbstractString,Nothing} = nothing,
 )
     mode in (:real, :cmp, :fsz) ||
@@ -86,7 +87,7 @@ function run_phys_cal_from_namelist(
     # deprecated alias). This is the single place that reads the env var and
     # constructs the concrete CTimer; it flows into vmc_phys_cal! through a
     # function barrier, exactly like run_para_opt_from_namelist.
-    c_timer_env = ctimer_env_enabled("MVMC_C_TIMER")
+    c_timer_env = get(ENV, "MVMC_C_TIMER", _cli ? "1" : "0") != "0"
     legacy_timer_env = ctimer_env_enabled("MVMC_TIMER")
     diag_envs = ctimer_diag_envs()
     if legacy_timer_env && !c_timer_env
@@ -162,6 +163,7 @@ function run_phys_cal_from_namelist(
         data;
         rng = rng,
         output_dir = out_dir,
+        summary_dir = _cli ? pwd() : out_dir,
         ctx = ctx,
         c_timer = c_timer,
     )
@@ -169,9 +171,10 @@ function run_phys_cal_from_namelist(
     ctimer_stop!(c_timer, 0)    # end [0] All
 
     if timer_enabled && is_output_rank(ctx)
-        write_ctimer_phys_cal(c_timer, out_dir)
+        prefix = isempty(data.modpara.c_data_file_head) ? "zvo" : data.modpara.c_data_file_head
+        write_ctimer_phys_cal(c_timer, out_dir; prefix)
         if ctimer_any_diag_enabled(diag_envs)
-            write_ctimer_diag(c_timer, out_dir)
+            write_ctimer_diag(c_timer, out_dir; prefix)
         end
     end
 

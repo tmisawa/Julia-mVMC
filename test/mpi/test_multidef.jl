@@ -83,3 +83,31 @@ end
         end
     end
 end
+
+@testset "MultiDef drift files use the world rank in each working directory" begin
+    root = normpath(joinpath(@__DIR__, "..", ".."))
+    cli = joinpath(root, "tool", "vmc.jl")
+    ref = joinpath(root, "test", "integration", "reference", "kondo_chain_real", "physcal_ref")
+    mktempdir() do dir
+        write(joinpath(dir, "dirs"), "a\nb\n")
+        for name in ("a", "b")
+            job = joinpath(dir, name)
+            cp(joinpath(ref, "inputs"), job)
+            cp(joinpath(ref, "zqp_opt.dat"), joinpath(job, "restart.dat"))
+            list = joinpath(job, "namelist.def")
+            write(list, replace(read(list, String), r"(?m)^ *(One|Two)BodyG.*\n" => ""))
+            params = joinpath(job, "modpara.def")
+            write(params, replace(read(params, String), r"NLanczosMode +0" => "NLanczosMode 1"),
+                  "\nOutputDir results\n")
+        end
+        cmd = `$(mpiexec()) -n 2 $(Base.julia_cmd()) -t1 --project=$root $cli -m 2 dirs namelist.def restart.dat`
+        withenv("MVMC_SAMPLER_DRIFT_LOG"=>"1", "MVMC_SAMPLER_REPAIR"=>"1") do
+            run(pipeline(Cmd(cmd; dir); stdout=devnull))
+        end
+        for (name, rank) in (("a", 0), ("b", 1))
+            drift(path) = filter(n -> startswith(n, "sampler_drift_"), readdir(path))
+            @test drift(joinpath(dir, name)) == ["sampler_drift_r000$rank.dat"]
+            @test isempty(drift(joinpath(dir, name, "results")))
+        end
+    end
+end

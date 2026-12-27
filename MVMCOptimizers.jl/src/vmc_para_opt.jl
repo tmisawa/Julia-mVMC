@@ -79,6 +79,7 @@ function vmc_para_opt!(
     callback::Union{Nothing,Function} = nothing,
     rng::Union{AbstractRNG,Nothing} = nothing,
     output_dir::Union{String,Nothing} = nothing,
+    summary_dir::Union{String,Nothing} = output_dir,
     skip_sr::Bool = false,
     c_timer::Union{CTimer,Nothing} = nothing,
     ctx::ParallelContext = serial_context(),
@@ -240,7 +241,7 @@ function vmc_para_opt!(
             K = n_site <= 32 ? UInt64 : n_site <= 64 ? UInt128 : BigInt
             cache = GrandCanonicalCache(K, data, state)
             gc_burn = grand_canonical ?
-                gc_opt_step!(cache, state, rng, ctx, step, gc_burn, output_dir) :
+                gc_opt_step!(cache, state, rng, ctx, step, gc_burn, summary_dir) :
                 canonical_opt_step!(cache, state, rng, ctx, step, gc_burn)
         elseif !all_complex  # real
             # Convert to real arrays if needed ([69] MAll: real/complex copy)

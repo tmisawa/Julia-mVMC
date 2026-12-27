@@ -4368,10 +4368,12 @@ function vmc_main_cal!(
                data.modpara.lanczos_mode > 0 &&
                worker_state.phys_quantities !== nothing
                 if ls2 === nothing
+                    ctimer_start!(c_timer, 43)
                     lanczos_h2 = calculate_lanczos_h2!(
                         e, ip, ele_idx, ele_cfg, ele_num, ele_proj_cnt, data, worker_state;
                         all_complex,
                     )
+                    ctimer_stop!(c_timer, 43)
                     if sampling isa NearZeroGuide && !isfinite(lanczos_h2)
                         sampling.stats[4] += 1
                         continue
@@ -4379,7 +4381,9 @@ function vmc_main_cal!(
                     accumulate_lanczos_qqqq!(local_acc.phys, w, e, lanczos_h2; all_complex)
                     h3 = zero(ComplexF64)
                 else
+                    ctimer_start!(c_timer, 95)
                     lanczos_h2, h3 = lanczos_powers!(ls2, ele_num, data, worker_state, all_complex)
+                    ctimer_stop!(c_timer, 95)
                 end
                 rows = state.phys_quantities.lanczos_samples
                 rows[4sample+1] = w
@@ -4406,6 +4410,7 @@ function vmc_main_cal!(
                     all_complex = complex_green,
                 )
                 if data.modpara.lanczos_mode > 1
+                    ctimer_start!(c_timer, 44)
                     accumulate_lanczos_green!(
                         local_acc.phys,
                         worker_state.phys_quantities,
@@ -4421,6 +4426,7 @@ function vmc_main_cal!(
                         ele_proj_cnt;
                         all_complex = all_complex,
                     )
+                    ctimer_stop!(c_timer, 44)
                 end
                 ctimer_stop!(maincal_diag_timer, 947)
                 ctimer_stop!(maincal_diag_timer, 940)
