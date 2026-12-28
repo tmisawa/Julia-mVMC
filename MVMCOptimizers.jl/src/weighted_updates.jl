@@ -66,7 +66,7 @@ function try_pair_spin_flip!(
     log_ip = T === Float64 ? calculate_log_ip_real : calculate_log_ip_fcmp
     candidate = log_ip(pf, first, stop, data; ctx, reduce = :comm1)
     log_ratio = spin ? log_proj_ratio(new_counts, ec.tmp_ele_proj_cnt, data) : 0.0
-    weight = exp(2 * (log_ratio + real(candidate - old)))
+    weight = _sampler_exp(2 * (log_ratio + real(candidate - old)))
     draw = rng_real2(rng)
     if isfinite(weight) && weight > draw
         status = if block === nothing

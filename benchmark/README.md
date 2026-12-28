@@ -47,6 +47,31 @@ history and the final parameter file use the Standard comparison tolerances.
 The report also counts unequal values within tolerance. The diagnostic check
 is sensitive to the BLAS implementation and floating-point reduction order.
 
+### Reproduce the C block arithmetic on long runs
+
+For a direct comparison with a serial Release build of mVMC 1.5.0, set
+`PFAFFIAN_BLOCKED=ON` and `USE_GEMMT=ON` at build time. The comparison
+uses one BLAS and OpenMP thread. Specify the checkout and the block width.
+
+```sh
+export MVMC_150_BIN=/path/to/blocked/vmc.out
+julia -t1 --project=. benchmark/compare_block_replay_150.jl /path/to/mVMC 4 Spin/Kagome
+julia -t1 --project=. benchmark/compare_block_replay_150.jl /path/to/mVMC 2 Hubbard/L128
+julia -t1 --project=. benchmark/compare_block_replay_150.jl /path/to/mVMC 4
+```
+
+The last command runs all seven Standard examples and five SR steps with
+300 samples each on the repository's 128-site Hubbard chain. This is a CPU
+comparison. Width 1 is restricted to the chain's one-electron moves.
+The script checks every numeric field of the energy, parameter history,
+SR diagnostics and final restart file for equality. The reference uses
+OpenBLAS with a 64-column SYTRF panel. Other BLAS builds can change the result.
+
+This script uses `MVMCOptimizers.with_c_block_replay` for comparison only.
+It retains finite errors in near-singular projections that can change a
+Metropolis decision. For production calculations, `VMC_BLOCK_UPDATE_SIZE`
+enables the guarded updates described in the [optimization guide](../docs/src/en/optimization.md).
+
 # Inner conversion-copy dispatch
 
 Run the standalone copy timing probe through the workspace project, with native

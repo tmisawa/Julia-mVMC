@@ -12,6 +12,7 @@
 # change sample weights enough to alter an SR-CG stopping decision.
 mutable struct PfaffianBlock{T}
     width::Int
+    replay::Bool
     sites::Int
     range::UnitRange{Int}
     slater::Vector{T}
@@ -41,10 +42,14 @@ mutable struct PfaffianBlock{T}
 end
 
 function pfaffian_block_width(::Type{T}, path, general) where {T}
-    raw = get(ENV, "VMC_BLOCK_UPDATE_SIZE", nothing)
-    raw === nothing && return 0
+    width = _C_BLOCK_REPLAY_WIDTH[]
+    if width == 0
+        raw = get(ENV, "VMC_BLOCK_UPDATE_SIZE", nothing)
+        raw === nothing && return 0
+        width = Int(ccall(:atoi, Cint, (Cstring,), raw))
+    end
     # vmcmake_fsz_real.c uses the path default even in a blocked build.
-    width = T === Float64 && general ? 0 : Int(ccall(:atoi, Cint, (Cstring,), raw))
+    T === Float64 && general && (width = 0)
     1 <= width <= 100 && return width
     path == 0 || return 20
     return T === Float64 && !general ? 2 : 4
@@ -71,7 +76,8 @@ function sampler_block(::Type{T}, data, state, first, stop, idx, spin) where {T}
     labels = block_labels!(zeros(Int, n), p.nsite, idx, spin)
     planes, order = stop-first, max(n, 2capacity)
     U = zeros(T, n, capacity, planes)
-    return PfaffianBlock(width, p.nsite, first:stop-1, S, B, pf, zeros(T, planes),
+    return PfaffianBlock(width, _C_BLOCK_REPLAY_WIDTH[] > 0,
+        p.nsite, first:stop-1, S, B, pf, zeros(T, planes),
         copy(labels), labels, similar(labels), sizehint!(Int[], 2),
         sizehint!(Int[], capacity), U, similar(U), similar(U),
         zeros(T, capacity, capacity, planes), 0, zeros(T, n, 2capacity),
@@ -97,8 +103,7 @@ function block_factor!(b::PfaffianBlock{T}, q, labels, commit) where {T}
     for j in 1:n, i in 1:n
         A[i,j] = -block_entry(b, q, labels[j], labels[i])
     end
-    factor! = T === Float64 ? _ordinary_dsktf2_c_order! : _ordinary_zsktf2_c_order!
-    info = factor!(A, b.pivots)
+    info = _full_skew_factor!(A, b.pivots, b.work)
     pf = _full_skew_usable(info, A) ? utu2pfa(n, A, n, b.pivots) : zero(T)
     if commit
         B = block_inverse(b, q)
@@ -217,7 +222,7 @@ function block_small!(b::PfaffianBlock{T}, plane, ::Val{partial}) where {T,parti
     end
     k == 1 && return -C[1,2]
     factor! = T === Float64 ? _ordinary_dsktf2_c_order! : _ordinary_zsktf2_c_order!
-    info = factor!(C, b.pivots, Val(partial))
+    info = partial ? factor!(C, b.pivots, Val(true)) : _full_skew_factor!(C, b.pivots, b.work)
     _full_skew_usable(info, C) || return zero(T)
     ratio = utu2pfa(2k, C, 2k, b.pivots)
     return isodd(k*(k+1) ÷ 2) ? -ratio : ratio
@@ -291,7 +296,8 @@ function block_merge!(b::PfaffianBlock{T}, plane, q) where {T}
     # Large or nonfinite residuals still require an immediate rebuild.
     residual = maximum(abs, P)
     b.refresh[plane] |= residual > 64eps(Float64) * n
-    return residual <= 1e-10
+    # Only an explicit C comparison preserves finite residuals this large.
+    return b.replay ? isfinite(residual) : residual <= 1e-10
 end
 
 function block_merge_pending!(b)
@@ -357,7 +363,7 @@ function block_propose!(b, target, idx, spin, first_change=0)
         block_product!(b, plane, block_inverse(b, q), k-1)
         ratio = block_small!(b, plane, Val(true))
         value = b.base_pf[plane] * ratio
-        if !isfinite(value) || iszero(value) || abs(ratio) <= sqrt(eps(Float64))
+        if !isfinite(value) || iszero(value) || (!b.replay && abs(ratio) <= sqrt(eps(Float64)))
             b.rebuild = true
         end
         target[q] = value

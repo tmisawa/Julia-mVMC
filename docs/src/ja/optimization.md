@@ -53,6 +53,23 @@ result = run_para_opt_from_namelist(
 含む `zvo_SRinfo.dat` の全数値が C mVMC 1.5.0 と一致するか検査します。
 丸めに敏感なため、再現時には BLAS と MPI の実装を揃えてください。
 
+CPU で C 版のサンプル列を追試する場合は、次のように呼び出します。
+この設定は処理が終了すると、例外が生じた場合も含めて元に戻ります。
+
+```julia
+using MVMCOptimizers
+
+job = MVMCOptimizers.with_c_block_replay(4) do
+    run_para_opt_from_namelist("namelist.def"; mode=:real, nsteps=5, nsmp=1)
+end
+```
+
+追試では C 版の演算順に従い、通常の計算なら補正する有限の誤差も引き継ぎます。
+例えば、幅 4 のかごめ格子では 95 ステップ目に提案の採否が変わります。
+物理量を求めるときは、特異行列に近い射影成分を再分解する通常の計算を使ってください。
+`benchmark/compare_block_replay_150.jl` ではエネルギー、変分パラメータ、
+SR 診断値と再開用ファイルの全数値を許容誤差なしで比較します。
+
 幅は 1 から 100 までです。範囲外では交換を含む経路で 20、ホップのみの
 経路で実数なら 2、複素数なら 4 を使います。実数の一般軌道では、C 版に
 合わせて環境変数の指定値によらずホップのみなら 4、それ以外なら 20 に

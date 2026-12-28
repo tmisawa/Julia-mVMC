@@ -1,4 +1,4 @@
-using Test, Random, MVMCOptimizers
+using Test, Random, LinearAlgebra, MVMCOptimizers
 using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
 
 @testset "Delayed Pfaffian updates" begin
@@ -21,6 +21,75 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
         @test width(Float64, 0, true) == 4
         @test width(ComplexF64, 2, true) == 3
         @test width(Float64, 1, false) == 3
+    end
+
+    @testset "Scoped reproduction of the C sampler" begin
+        withenv("VMC_BLOCK_UPDATE_SIZE" => "4") do
+            @test_throws ArgumentError M.with_c_block_replay(() -> nothing, 0)
+            @test_throws ArgumentError M.with_c_block_replay(() -> nothing, 101)
+            @test M.with_c_block_replay(2) do
+                @test width(Float64, 0, false) == 2
+                @test width(Float64, 1, true) == 20
+                @test fetch(Threads.@spawn width(ComplexF64, 0, false)) == 2
+                @test_throws ErrorException M.with_c_block_replay(10) do
+                    @test width(ComplexF64, 1, false) == 10
+                    error("leave nested comparison")
+                end
+                @test ENV["VMC_BLOCK_UPDATE_SIZE"] == "4"
+                # Subtract the log overlaps before adding the projector.
+                @test M._real_hop_weight(1e-15, 100.0, 100.0) == M.reference_exp(2e-15)
+                width(Float64, 0, false) == 2
+            end
+            @test width(Float64, 0, false) == 4
+            @test M._real_hop_weight(1e-15, 100.0, 100.0) == 1.0
+        end
+    end
+
+    @testset "Full factorization across the 64-column panel boundary" begin
+        rng = MersenneTwister(808)
+        M.with_c_block_replay(4) do
+            for T in (Float64, ComplexF64), n in (126, 128, 130, 192)
+                # Compare with elimination without panels and poison the
+                # unused lower triangle and the scratch space.
+                X = randn(rng, T, n, n)
+                A = X - transpose(X)
+                scalar = copy(A)
+                p = zeros(Int, n)
+                @test M._scalar_skew_factor!(scalar, p) == 0
+                expected = M.utu2pfa(n, scalar, n, p)
+                F = copy(A)
+                for j in 1:n, i in j+1:n
+                    F[i,j] = T(NaN)
+                end
+                pivots = zeros(Cint, n)
+                work = fill(T(NaN), n, n)
+                @test M._full_skew_factor!(F, pivots, work) == 0
+                @test M.utu2pfa(n, F, n, pivots) ≈ expected rtol=1e-10
+                invert! = T === Float64 ? M._ordinary_utu2inv_real_c_order! :
+                                          M._ordinary_utu2inv_complex_c_order!
+                invert!(n, F, n, pivots, zeros(T, n), work, n)
+                @test maximum(abs, A * F - I) < 1e-10
+                @test F == -transpose(F)
+            end
+            for T in (Float64, ComplexF64)
+                n = 128
+                F = zeros(T, n, n)
+                p = zeros(Int, n)
+                W = zeros(T, n, 64)
+                @test_throws DimensionMismatch M._replay_sktrf!(F, p, view(W, :, 1:63))
+                for singular in (false, true)
+                    fill!(F, 0)
+                    for i in 1:2:n
+                        F[i,i+1] = 1
+                    end
+                    singular && (F[1,2] = 0)
+                    info = M._full_skew_factor!(F, p, W)
+                    @test info > 0 # unpaired links vanish even in the invertible case
+                    @test M._full_skew_usable(info, F) == !singular
+                    @test M.utu2pfa(n, F, n, p) == (singular ? zero(T) : one(T))
+                end
+            end
+        end
     end
 
     # A split rank owns only the second and third planes. The first plane
@@ -141,6 +210,25 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
             @test isempty(b.pending)
             @test only(b.pf) ≈ 0.1
             @test M.block_inverse(b, 1) ≈ [0 10; -10 0]
+
+            # A small but finite projected Pfaffian can carry a large
+            # relative error. Only the C comparison should retain it.
+            for x in (1e-7, 1e-9)
+                b = two_electron_block(T, x, 1)
+                M.block_propose!(b, pf, [1, 0], nothing)
+                M.block_accept!(b, pf)
+                @test only(b.pf) == x
+                @test M.block_inverse(b, 1)[1,2] ≈ 1/x
+                M.with_c_block_replay(1) do
+                    replay = two_electron_block(T, x, 1)
+                    M.block_propose!(replay, pf, [1, 0], nothing)
+                    M.block_accept!(replay, pf)
+                    @test only(replay.pf) == 1 - (1 - x) != x
+                    @test only(replay.refresh)
+                    M.block_flush!(replay)
+                    @test only(replay.pf) == x
+                end
+            end
 
             # Neither single hop has weight, but the pair is legal. Width
             # one must neither split it nor access a nonexistent column.
