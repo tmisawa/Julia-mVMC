@@ -149,6 +149,18 @@ of Green functions, then compares the PhysCal means. A second batch of 32
 configurations per model checks the energy and every parameter after one
 direct SR step. The test uses committed fixtures and requires no C installation.
 
+`test/gpu/chain_transitions.jl` enumerates all 766 occupations of the three
+small chains and checks 95,952 deterministic proposal packets against CPU
+weights. It covers invalid moves, acceptance and rejection. Each packet
+specifies both the proposed move and the acceptance draw.
+
+An optional test in `test/gpu/reference/mvmc150/verify_steps.jl` takes the
+original and recording C executables described in the adjacent README.
+It replays 32 configurations per step for 20 steps per chain, using CUDA's
+updated parameters at each step. On two RTX 3060 devices tested separately,
+the largest absolute differences from C were `7.15e-11` for energies and
+`7.88e-9` for updated parameters.
+
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero
 odd elimination columns (only even pivots enter its product); the CPU full-normal

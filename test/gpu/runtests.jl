@@ -97,3 +97,6 @@ end
 module MVMC150Parity
 include("mvmc150.jl")
 end
+module ChainTransitions
+include("chain_transitions.jl")
+end

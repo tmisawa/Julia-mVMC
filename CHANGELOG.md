@@ -48,7 +48,8 @@
   Hubbard and GeneralRBM regression inputs.
 - Reject unsupported grand-canonical, BackFlow and reweighted runs on CUDA.
   Reject diagonalization in CUDA optimization. Check physical observables
-  and direct SR against C mVMC 1.5.0 for three real chain models.
+  and direct SR against C mVMC 1.5.0 for three real chain models. Test all
+  occupations of these small chains and provide a 20-step SR replay check.
 - Preserve nonzero pairing parameters at and below `1e-14` in Slater
   matrices. Tiny restart amplitudes can determine which particle sectors
   are accessible after momentum projection.

@@ -2,7 +2,7 @@
 # and switch off Lanczos so C and CUDA measure the same observables.
 const models = ("hubbard_chain_real", "heisenberg_chain_real", "kondo_chain_real")
 
-function fixed_input(f, model, phys)
+function fixed_input(f, model, phys; steps=1)
     ref = joinpath(@__DIR__, "..", "..", "..", "integration", "reference", model)
     source = phys ? joinpath(ref, "physcal_ref") : ref
     mktempdir() do tmp
@@ -14,7 +14,7 @@ function fixed_input(f, model, phys)
         path = joinpath(dir, "modpara.def")
         settings = Dict("NLanczosMode"=>0, "NSRCG"=>0, "NSplitSize"=>1,
                         "NDataQtySmp"=>(phys ? 8 : 1), "NVMCSample"=>(phys ? 1 : 32),
-                        "NSROptItrStep"=>1, "NSROptItrSmp"=>1)
+                        "NSROptItrStep"=>steps, "NSROptItrSmp"=>1)
         lines = readlines(path)
         for i in eachindex(lines)
             fields = split(lines[i])

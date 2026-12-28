@@ -52,6 +52,17 @@ Hubbard・Heisenberg・Kondo の実数鎖それぞれで、8 配置の局所エ�
 別の 32 配置で直接 SR を 1 回実行し、エネルギーと更新後の全パラメータを比較します。
 この検査は GPU テスト一式に含まれ、C 版のインストールは不要です。
 
+`test/gpu/chain_transitions.jl` では 3 模型の全 766 配置を列挙し、移動と
+受理判定に使う乱数を指定します。無効な移動を含む 95,952 通りについて、
+CPU で求めた波動関数の重みに基づく採否、移動後の配置、重なりの絶対値と
+相関因子を GPU の結果と照合します。
+
+さらに `test/gpu/reference/mvmc150/verify_steps.jl` では、同じディレクトリの
+README に従って用意した C 版の実行ファイル 2 本を使い、各模型で 20 ステップの
+直接 SR を比較できます。各ステップで C 版の 32 配置を渡し、GPU が更新した
+パラメータを引き継ぎます。RTX 3060 を 2 枚、個別に検査したときの最大絶対差は
+エネルギーで `7.15e-11`、更新後のパラメータで `7.88e-9` でした。
+
 ```sh
 JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/runtests.jl
 JULIA_MVMC_GPU_DEVICE=1 JULIA_MVMC_GPU_PROFILE=1 \

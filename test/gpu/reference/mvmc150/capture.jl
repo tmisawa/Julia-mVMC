@@ -2,6 +2,16 @@
 using TOML
 include("inputs.jl")
 
+function reference_binaries(args)
+    length(args) == 2 || error("Pass the original and recording mVMC 1.5.0 executables")
+    binaries = abspath.(args)
+    for binary in binaries
+        version = readchomp(`$binary -v`)
+        occursin(r"^mVMC version 1\.5\.0(\s|$)", version) || error("Unexpected version: $version")
+    end
+    return binaries
+end
+
 function rows(path)
     return [parse.(Float64, split(line)) for line in eachline(path) if !isempty(strip(line))]
 end
@@ -14,8 +24,8 @@ function read_observation(dir, i)
                 only(table("cisajscktaltex"))[1:2:end])
 end
 
-function capture(model, phys, original, recording)
-    fixed_input(model, phys) do dir
+function with_c_samples(f, model, phys, original, recording; steps=1)
+    fixed_input(model, phys; steps) do dir
         recorded = dir * "-recorded"
         cp(dir, recorded)
         for (binary, path) in ((original, dir), (recording, recorded))
@@ -35,7 +45,13 @@ function capture(model, phys, original, recording)
                 error("recording changed $model $file")
         end
         cfg = [parse.(Int, split(line)) for line in eachline(joinpath(recorded, "sample-index.txt"))]
-        @assert length(cfg) == (phys ? 8 : 32)
+        @assert length(cfg) == (phys ? 8 : 32 * steps)
+        return f(dir, cfg)
+    end
+end
+
+function capture(model, phys, original, recording)
+    with_c_samples(model, phys, original, recording) do dir, cfg
         if phys
             return [Dict("sites"=>cfg[i], "values"=>read_observation(dir, i)) for i in eachindex(cfg)]
         end
@@ -44,12 +60,13 @@ function capture(model, phys, original, recording)
     end
 end
 
-length(ARGS) == 2 || error("usage: capture.jl /path/to/vmc.out /path/to/recording/vmc.out")
-original, recording = abspath.(ARGS)
-for model in models
-    phys = capture(model, true, original, recording)
-    opt = capture(model, false, original, recording)
-    open(joinpath(@__DIR__, model * ".toml"), "w") do io
-        TOML.print(io, Dict("opt"=>opt, "phys"=>phys); sorted=true)
+if abspath(PROGRAM_FILE) == @__FILE__
+    original, recording = reference_binaries(ARGS)
+    for model in models
+        phys = capture(model, true, original, recording)
+        opt = capture(model, false, original, recording)
+        open(joinpath(@__DIR__, model * ".toml"), "w") do io
+            TOML.print(io, Dict("opt"=>opt, "phys"=>phys); sorted=true)
+        end
     end
 end
