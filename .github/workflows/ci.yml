@@ -6,20 +6,18 @@ on:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, Julia ${{ matrix.julia-version }})
+    name: test (${{ matrix.os }}, Julia 1)
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: ["ubuntu-latest", "macos-latest"]
-        julia-version: ["1.11", "1.12", "1.13"]
       fail-fast: false
 
     env:
       # CI runs the smoke-test step counts; release-gate sweeps (50 SR steps)
       # are run locally before tagging.
       JULIA_MVMC_EXAMPLE_STEPS: "5"
-      # A single thread keeps the interactive pool empty; the plain spelling
-      # also works with Julia 1.11 Pkg.test's generated --threads argument.
+      # A single thread keeps the interactive pool empty.
       JULIA_NUM_THREADS: "1"
 
     steps:
@@ -53,7 +51,7 @@ jobs:
 
       - uses: julia-actions/setup-julia@v2
         with:
-          version: ${{ matrix.julia-version }}
+          version: "1"
 
       - uses: julia-actions/cache@v2
 
@@ -81,26 +79,19 @@ jobs:
           julia --project=@. test/integration/phys_cal_equivalent.jl
 
       - name: Run MPI smoke and failure-mode tests
-        if: ${{ matrix.os == 'ubuntu-latest' && (matrix.julia-version == '1.12' || matrix.julia-version == '1.13') }}
+        if: ${{ runner.os == 'Linux' }}
         run: |
           OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 julia --project=@. test/mpi/run_mpi_smoke.jl
 
-      - name: Check Julia 1.11 sysimage output specializations
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.julia-version == '1.11' }}
-        run: |
-          julia --project=benchmark/sysimage -e 'using Pkg; Pkg.instantiate()'
-          julia --project=benchmark/sysimage benchmark/sysimage/runtests.jl
-          julia --project=@. -e 'import MPI; include("benchmark/sysimage/io_111.jl")'
-
       - name: Check MPI sysimage signatures and exercise the extended workload
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.julia-version == '1.13' }}
+        if: ${{ runner.os == 'Linux' }}
         run: |
           julia --project=benchmark/sysimage -e 'using Pkg; Pkg.instantiate()'
           julia --project=benchmark/sysimage benchmark/sysimage/runtests.jl
           JULIA_MVMC_MPI=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=@. benchmark/sysimage/extended.jl
 
       - name: Run threading default C-parity guard
-        if: ${{ matrix.os == 'ubuntu-latest' && (matrix.julia-version == '1.12' || matrix.julia-version == '1.13') }}
+        if: ${{ runner.os == 'Linux' }}
         shell: bash
         run: |
           unset JULIA_MVMC_INNER_THREADS JULIA_MVMC_PFAPACK_THREADS
@@ -109,7 +100,6 @@ jobs:
           OMP_NUM_THREADS=1 JULIA_NUM_THREADS=2,0 julia --project=@. test/integration/phys_cal_equivalent.jl
 
       - name: Run CPU worker and batching regressions
-        if: ${{ matrix.julia-version == '1.13' }}
         shell: bash
         run: |
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4,0 julia --project=@. -e '

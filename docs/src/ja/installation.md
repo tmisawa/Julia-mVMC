@@ -6,7 +6,7 @@
 
 | Item | Requirement |
 |------|-------------|
-| Julia | 1.11 以降。CI では Julia 1.11 / 1.12 を検証。 |
+| Julia | 1.11 以降。CI では Julia 1 系の最新安定版を検証。 |
 | OS | Linux と macOS。Windows はこの release では未検証。 |
 | Native tools | `gfortran`, `g++`, `make`, BLAS, LAPACK。 |
 
