@@ -509,6 +509,28 @@ BLAS と OpenMP を各 1 スレッドにした。合計 3,400 ステップの `z
 すべて一致した。数値ライブラリや並列度によって丸めとサンプル列は変わり得る。
 検証時には最初に差が出た行を確認する。
 
+### ブロック更新の SR 診断
+
+C mVMC 1.5.0 を MPI、`PFAFFIAN_BLOCKED=ON`、`USE_GEMMT=ON` でビルドし、
+Julia のワークスペースから[比較スクリプト](../benchmark/compare_blocked_150.jl)を実行する。
+MPI.jl と同じ MPI 実装を使い、BLAS も揃える。
+
+```sh
+julia --project=. benchmark/compare_blocked_150.jl /path/to/blocked/vmc.out
+```
+
+再重み付けした Hubbard 鎖で対角前処理付き SR-CG を実行すると、C 版と Julia 版の
+反復回数はともに幅 1 で 17 回、幅 2 で 16 回になった。実数 GeneralRBM の
+幅 2 と、2 ランクの `NSplitSize=2` での幅 4 でも `sDiagMax` を含む診断値が一致した。
+スクリプトは `zvo_SRinfo.dat` の全数値を許容誤差なしで検査する。
+
+Linux x86-64、Julia 1.13.5 で直列 6,947 ケース（幅 1・2・4・20・100）と
+MPI 504 ケース（2・4 ランク、幅 2・4・20）を比較した。SR 診断を出力した
+6,506 ファイルの計 33,577 行、272,185 個の数値がすべて一致した。
+物理量や変分パラメータの一部には丸め差があり、診断値と同じ完全一致は保証しない。
+幅 1 の直列比較は、C 版で実行できる 1 電子更新が対象。
+Julia の幅 1 での同時 2 電子更新は個別の単体テストで検査する。
+
 ### 個別機能と参照値
 
 `julia -t1 --project=. test/integration/runtests.jl` で

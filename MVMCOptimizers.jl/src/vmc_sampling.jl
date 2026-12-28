@@ -2558,7 +2558,7 @@ function vmc_make_sample!(
                         state,
                     )
                 else
-                    block_propose!(block, pf_m_new, tmp_ele_idx, nothing)
+                    block_propose!(block, pf_m_new, tmp_ele_idx, nothing, mi + s*n_elec + 1)
                 end
                 ctimer_stop!(c_timer, 66)
 
@@ -3558,7 +3558,7 @@ function vmc_make_sample_fsz!(
                         state,
                     )
                 else
-                    block_propose!(block, pf_m_new, tmp_ele_idx, tmp_ele_spn)
+                    block_propose!(block, pf_m_new, tmp_ele_idx, tmp_ele_spn, mi + 1)
                 end
 
                 log_ip_new = calculate_log_ip_fcmp(
@@ -5517,7 +5517,7 @@ function vmc_make_sample_real!(
                         state.workspace,
                     )
                 else
-                    block_propose!(block, pf_m_new_real, tmp_ele_idx, nothing)
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, nothing, mi + s*n_elec + 1)
                 end
                 ctimer_stop!(c_timer, 66)
 
@@ -6069,7 +6069,7 @@ function vmc_make_sample_fsz_real!(
                         state.workspace,
                     )
                 else
-                    block_propose!(block, pf_m_new_real, tmp_ele_idx, tmp_ele_spn)
+                    block_propose!(block, pf_m_new_real, tmp_ele_idx, tmp_ele_spn, mi + 1)
                 end
 
                 log_ip_new = calculate_log_ip_real(

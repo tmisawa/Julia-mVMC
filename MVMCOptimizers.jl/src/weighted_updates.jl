@@ -61,7 +61,7 @@ function try_pair_spin_flip!(
             T === Float64 ? calculate_new_pf_m_two2_fsz_real! : calculate_new_pf_m_two_fsz!
         propose!(a, t, b, t, pf, idx, spn, first, stop, data, state)
     else
-        block_propose!(block, pf, idx, spn)
+        block_propose!(block, pf, idx, spn, a + 1)
     end
     log_ip = T === Float64 ? calculate_log_ip_real : calculate_log_ip_fcmp
     candidate = log_ip(pf, first, stop, data; ctx, reduce = :comm1)

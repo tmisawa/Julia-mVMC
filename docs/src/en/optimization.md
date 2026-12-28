@@ -45,9 +45,15 @@ sampler. Both parameter optimization and physical measurements use the setting.
 The width counts changed electron labels. The sampler collects accepted
 corrections and applies them together before a label is reused or the block
 overflows. An exchange or pair spin flip always fits as a single proposal,
-including at width 1. A small or nonfinite ratio or a failed residual check
-triggers full factorization. The arithmetic order can affect the last printed
-digits and the number of SR-CG iterations.
+including at width 1. The sampler evaluates each proposed Pfaffian relative
+to the start of the block. It undoes rejected changes before the next proposal.
+Tiny or nonfinite ratios and large inverse residuals trigger full factorization.
+Smaller accumulated errors are corrected when the sampler publishes the inverse.
+
+The comparison in `benchmark/compare_blocked_150.jl` checks every numerical
+field of `zvo_SRinfo.dat` against C mVMC 1.5.0, including `sDiagMax` and
+the SR-CG iteration count. Use matching BLAS and MPI implementations when
+reproducing these rounding-sensitive cases.
 
 The C range is 1 through 100. Other values select 20 for exchange paths
 and 2 (real) or 4 (complex) for hopping alone. For real general orbitals,
