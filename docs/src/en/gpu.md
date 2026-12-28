@@ -106,9 +106,13 @@ summary once at the end. No configuration, sampled O
 matrix, Green matrix or SR matrix is copied to the host in the numerical loops.
 No CPU scalar indexing of CuArrays is allowed in the verification suite.
 
-Log derivatives are analytic: each projection sector uses Pfaffian cofactors
-obtained from a pivoted inverse. A singular individual sector uses exact Pfaffian
-minors so its nonzero derivative is retained inside the projected sum.
+Log derivatives use Pfaffian cofactors. Before measuring observables or
+reusing their inverses for SR, CUDA checks the infinity-norm condition number
+of each occupied pairing matrix. A singular matrix or a condition number
+above `1/sqrt(eps(Float64))` triggers direct Pfaffian evaluation for that
+sector and explicit minors for its derivatives. This avoids cancellation
+in two-electron exchange and keeps nonzero contributions to the projected
+sum. The check runs on the GPU and leaves the sampling cache unchanged.
 Floating-point comparisons use explicit tolerances, not bitwise equality. The
 GPU inverse algorithm, cuBLAS reductions, and cuSOLVER differ from CPU operation
 order; numerical acceptance differences can subsequently change trajectories.
