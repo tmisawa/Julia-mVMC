@@ -2,7 +2,7 @@
 
 ## Verified environment
 
-- **Julia**: 1.11+ (CI tests 1.11 and 1.12)
+- **Julia**: 1.11+ (CI tests the latest stable Julia 1.x release)
 - **OS**: macOS, Linux. Windows is **not verified**; reports welcome.
 
 ## Native prerequisites
@@ -72,12 +72,11 @@ the GitHub URL into each subpackage's `[sources]` block.
 
 ## Manifest files
 
-`Manifest-v1.11.toml` is committed as a Julia 1.11 reproducibility snapshot.
-The root `Manifest.toml` and subpackage `Manifest.toml` files are local
-artifacts and are ignored by git. Normal installation and CI instantiate from
-the workspace `Project.toml` and its relative `[sources]` entries; Julia 1.12
-therefore resolves a compatible environment rather than using a committed
-Julia 1.12 manifest.
+The workspace and `test/gpu` each track a `Manifest-v1.13.toml` snapshot.
+Julia 1.13 uses the matching snapshot when instantiating that environment.
+Other Julia minor versions resolve dependencies from the corresponding
+`Project.toml` if no local manifest exists. Git ignores unversioned
+`Manifest.toml` files.
 
 ## Smoke test
 

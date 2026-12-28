@@ -67,6 +67,8 @@
 
 ### Changed
 
+- Run CI and documentation builds on the latest stable Julia 1.x release.
+  Keep Julia 1.13 manifests for the workspace and GPU tests.
 - Accelerated the CPU L=128 half-filled Hubbard path toward the Rust-port
   timings. The real accepted-hop rank-1 update holds 16 accumulators in
   registers, the real `utu2inv` uses the Rust port's 64-column upper-triangle

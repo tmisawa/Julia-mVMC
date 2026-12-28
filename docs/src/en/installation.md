@@ -6,7 +6,7 @@
 
 | Item | Requirement |
 |------|-------------|
-| Julia | 1.11 or newer. CI tests Julia 1.11 and 1.12. |
+| Julia | 1.11 or newer. CI tests the latest stable Julia 1.x release. |
 | OS | Linux and macOS. Windows is not verified in this release. |
 | Native tools | `gfortran`, `g++`, `make`, BLAS, and LAPACK. |
 
