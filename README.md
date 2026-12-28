@@ -14,6 +14,7 @@ on combining features and the available diagnostics.
 
 | Component | Status | Notes |
 |-----------|--------|-------|
+| Blocked Pfaffian updates | Verified SR diagnostics | [Guarded updates](docs/src/en/optimization.md#blocked-pfaffian-updates) matched all 272,185 reported diagnostic fields in the serial and MPI comparisons. Use `with_c_block_replay` only for reproducing the C build's rounding on long trajectories. |
 | VMCParaOpt (parameter optimization) | ✅ Verified | Strict first-10-step C-reference checks, C ctest-equivalent gates for supported standard fixtures, and `NSRCG = 1` first-step tolerance gates for serial and `mpiexec -n 2`; see `test/integration/` and `test/mpi/`. |
 | VMCPhysCal (physical quantities) | ✅ Verified for supported paths | C-referenced one-body, direct two-body, and factored/product two-body Green-function output for supported fixtures. `NSplitSize > 1` is supported for sz-conserved normal-Green and Lanczos runs and smoke-tested under MPI. |
 | Shared-memory threading | 🚧 Experimental | Conservative inner-loop opt-ins only; sample-level `VMCMainCal` threading is intentionally disabled for C-parity. |

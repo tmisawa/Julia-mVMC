@@ -47,6 +47,12 @@ history and the final parameter file use the Standard comparison tolerances.
 The report also counts unequal values within tolerance. The diagnostic check
 is sensitive to the BLAS implementation and floating-point reduction order.
 
+For strict MPI comparisons, run each case in a fresh MPI job on both sides.
+In long batches in a single process, MPICH 5.0.2 can switch collective
+algorithms as its shared memory budget is consumed. On four local ranks
+this changed low bits in some observables and parameters. It did not
+change any of the reported SR diagnostics.
+
 ### Reproduce the C block arithmetic on long runs
 
 For a direct comparison with a serial Release build of mVMC 1.5.0, set
