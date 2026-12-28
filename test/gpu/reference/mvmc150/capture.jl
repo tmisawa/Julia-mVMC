@@ -16,21 +16,20 @@ function rows(path)
     return [parse.(Float64, split(line)) for line in eachline(path) if !isempty(strip(line))]
 end
 
-function read_observation(dir, i)
+function read_observation(dir, i; factored=true)
     suffix = "_" * lpad(i, 3, '0') * ".dat"
     table(name) = rows(joinpath(dir, "output", "zvo_" * name * suffix))
     green(name) = [row[end-1] for row in table(name)]
-    return vcat(only(table("out"))[1], green("cisajs"), green("cisajscktalt"),
-                only(table("cisajscktaltex"))[1:2:end])
+    extra = factored ? only(table("cisajscktaltex"))[1:2:end] : Float64[]
+    return vcat(only(table("out"))[1], green("cisajs"), green("cisajscktalt"), extra)
 end
 
-function with_c_samples(f, model, phys, original, recording; steps=1)
-    fixed_input(model, phys; steps) do dir
-        recorded = dir * "-recorded"
+function record_samples(dir, original, recording; initial=String[])
+    mktempdir() do tmp
+        recorded = joinpath(tmp, "recording")
         cp(dir, recorded)
         for (binary, path) in ((original, dir), (recording, recorded))
             mkpath(joinpath(path, "output"))
-            initial = phys ? ["zqp_opt.dat"] : isfile(joinpath(path, "initial.def")) ? ["initial.def"] : String[]
             command = Cmd(`$binary -e namelist.def $initial`; dir=path)
             withenv("OMP_NUM_THREADS"=>"1", "OPENBLAS_NUM_THREADS"=>"1") do
                 run(command)
@@ -42,9 +41,16 @@ function with_c_samples(f, model, phys, original, recording; steps=1)
             endswith(file, ".dat") || continue
             occursin(r"time|Timer", file) && continue
             read(joinpath(dir, "output", file)) == read(joinpath(recorded, "output", file)) ||
-                error("recording changed $model $file")
+                error("recording changed $file in $dir")
         end
-        cfg = [parse.(Int, split(line)) for line in eachline(joinpath(recorded, "sample-index.txt"))]
+        return [parse.(Int, split(line)) for line in eachline(joinpath(recorded, "sample-index.txt"))]
+    end
+end
+
+function with_c_samples(f, model, phys, original, recording; steps=1)
+    fixed_input(model, phys; steps) do dir
+        initial = phys ? ["zqp_opt.dat"] : isfile(joinpath(dir, "initial.def")) ? ["initial.def"] : String[]
+        cfg = record_samples(dir, original, recording; initial)
         @assert length(cfg) == (phys ? 8 : 32 * steps)
         return f(dir, cfg)
     end

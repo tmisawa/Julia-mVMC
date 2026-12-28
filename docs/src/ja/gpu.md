@@ -63,6 +63,12 @@ README に従って用意した C 版の実行ファイル 2 本を使い、各�
 パラメータを引き継ぎます。RTX 3060 を 2 枚、個別に検査したときの最大絶対差は
 エネルギーで `7.15e-11`、更新後のパラメータで `7.88e-9` でした。
 
+同じ C 実行ファイルを使う `test/gpu/reference/mvmc150/verify_large.jl` では、
+128 サイトの Hubbard 鎖で大きな行列用の CUDA カーネルを検査します。
+各 300 配置で直接 SR を 5 回実行し、GPU が更新したパラメータを次の計算に渡します。
+物理量測定では双方が C 版の最適化結果を読み、8 配置でエネルギーと
+1 体・直接 2 体 Green 関数の各値と平均を比較します。
+
 ```sh
 JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/runtests.jl
 JULIA_MVMC_GPU_DEVICE=1 JULIA_MVMC_GPU_PROFILE=1 \

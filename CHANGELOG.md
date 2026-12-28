@@ -54,6 +54,8 @@
   Reject diagonalization in CUDA optimization. Check physical observables
   and direct SR against C mVMC 1.5.0 for three real chain models. Test all
   occupations of these small chains and provide a 20-step SR replay check.
+  Compare the 128-site Hubbard CUDA kernels with C over five direct SR
+  updates and eight configurations for physical measurements.
 - Preserve nonzero pairing parameters at and below `1e-14` in Slater
   matrices. Tiny restart amplitudes can determine which particle sectors
   are accessible after momentum projection.
