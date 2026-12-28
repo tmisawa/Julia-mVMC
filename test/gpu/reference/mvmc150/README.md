@@ -29,6 +29,10 @@ sector is preserved.
 - `opt` contains the 32 samples for one optimization step. Its energy and
   updated real parameters are from the first and subsequent parameter
   triplets of `zqp_opt.dat`, skipping the second moment triplet.
+  `max_cutoff_parameters` comes from a second C run with `DSROptRedCut=1`.
+  Each chain retains one parameter at the exact variance threshold.
+  Regeneration checks that the configurations and energy are unchanged
+  and that `zvo_SRinfo.dat` reports one active parameter.
 
 ## Regeneration
 

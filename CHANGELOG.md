@@ -61,6 +61,9 @@
   Hubbard and GeneralRBM regression inputs.
 - Use the overlap ratio in all CUDA Metropolis kernels. A fixed offset
   previously made moves between tiny overlaps too likely to be accepted.
+- Include CUDA direct SR parameters at the exact `DSROptRedCut` threshold,
+  matching C and the CPU solver. Ignore negative roundoff when computing
+  the largest diagonal variance.
 - Reject unsupported grand-canonical, BackFlow and reweighted runs on CUDA.
   Reject diagonalization in CUDA optimization. Check physical observables
   and direct SR against C mVMC 1.5.0 for three real chain models. Test all
