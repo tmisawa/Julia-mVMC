@@ -41,8 +41,8 @@ end
     moments=(;meanO=CuArray(meanO),meanE=CuArray([meanE]),
         HO=CuArray(HO),covariance=CuArray(covariance))
     flags=Array(sr.flags)
-    threshold=maximum(abs,diag(covariance))*data.modpara.dsr_opt_red_cut
-    active=flags .& (diag(covariance) .> threshold)
+    threshold=max(0.0,maximum(diag(covariance)))*data.modpara.dsr_opt_red_cut
+    active=flags .& (diag(covariance) .>= threshold)
     rhs=-2data.modpara.dsr_opt_step_dt .* (HO .- meanE.*meanO)
     system=copy(covariance)
     for i=1:np
@@ -66,4 +66,34 @@ end
     GPU.resident_sr_update!(s,sr,failed,data.modpara,solver)
     @test_throws ErrorException GPU.check_sr_solver(solver)
     @test Array(s.parameters)≈before atol=1e-13 rtol=1e-13
+end
+
+@testset "Direct SR includes the C variance cutoff" begin
+    path = joinpath(@__DIR__, "..", "..", "examples", "inputs", "hubbard_chain_real", "namelist.def")
+    data, rng = GPU.prepared_gpu_data(path; seed=79)
+    s = gpu_state(data; configurations=GPU.initial_configurations(data, 2, rng))
+    sr = GPU.CUDASR(s, data)
+    np = length(s.parameters)
+    copyto!(sr.flags, [i <= 4 for i in 1:np])
+    settings = (; dsr_opt_red_cut=0.5, dsr_opt_sta_del=0.25, dsr_opt_step_dt=0.5)
+    for scale in (1.0, eps(Float64))
+        # The second variance is exactly on the cutoff. Its two floating
+        # point neighbors fall on opposite sides. The fifth is fixed.
+        variances = zeros(np)
+        variances[1:5] = scale .* [4.0, 2.0, prevfloat(2.0), nextfloat(2.0), 3.0]
+        # Roundoff in OO - meanO² can make a tiny diagonal negative.
+        scale < 1 && (variances[end] = -8scale)
+        moments = (; meanO=CUDA.zeros(Float64, np), meanE=CUDA.zeros(Float64, 1),
+                     HO=CuArray(1.25 .* variances), covariance=CuArray(Matrix(Diagonal(variances))))
+        expected = zeros(np)
+        expected[[1,2,4]] .= -1.0
+        before = Array(s.parameters)
+        solver = GPU.CUDASRSolver(np)
+        update = GPU.resident_sr_update!(s, sr, moments, settings, solver)
+        GPU.check_sr_solver(solver)
+        @test Array(update) ≈ expected atol=1e-14 rtol=0
+        @test Array(s.parameters) ≈ before + expected atol=1e-14 rtol=0
+        copyto!(s.parameters, before)
+        @test Array(GPU.sr_update!(s, sr, moments, settings)) ≈ expected atol=1e-14 rtol=0
+    end
 end

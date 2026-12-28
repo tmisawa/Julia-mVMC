@@ -12,7 +12,7 @@ function large_optimization_input(dir, steps)
         r"(?m)^NSROptItrSmp\s+.*$" => "NSROptItrSmp 1"))
 end
 
-function fixed_input(f, model, phys; steps=1)
+function fixed_input(f, model, phys; steps=1, max_cutoff=false)
     ref = joinpath(@__DIR__, "..", "..", "..", "integration", "reference", model)
     source = phys ? joinpath(ref, "physcal_ref") : ref
     mktempdir() do tmp
@@ -25,6 +25,7 @@ function fixed_input(f, model, phys; steps=1)
         settings = Dict("NLanczosMode"=>0, "NSRCG"=>0, "NSplitSize"=>1,
                         "NDataQtySmp"=>(phys ? 8 : 1), "NVMCSample"=>(phys ? 1 : 32),
                         "NSROptItrStep"=>steps, "NSROptItrSmp"=>1)
+        max_cutoff && (settings["DSROptRedCut"] = 1)
         lines = readlines(path)
         for i in eachindex(lines)
             fields = split(lines[i])

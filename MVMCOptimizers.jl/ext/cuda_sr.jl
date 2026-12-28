@@ -265,14 +265,21 @@ function sr_moments(sr::CUDASR, energies)
     return (; meanO, meanE, OO, HO, covariance)
 end
 
+# C includes the zero imaginary diagonals for real parameters in sDiagMax.
+# Roundoff can make OO - meanO² slightly negative. Such entries must not
+# increase the cutoff. Keep the scalar reduction on the device.
+sr_cutoff(variance, reduction) =
+    maximum(x -> max(x, 0.0), variance; dims=1) .* reduction
+
 function sr_system_kernel!(S, rhs, variance, flags, meanO, meanE, HO, cutoff, delta, dt, np)
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     i > np && return nothing
     @inbounds begin
-        active_i = flags[i] && variance[i] > cutoff[1]
+        # stcOpt cuts only variances strictly below the threshold.
+        active_i = flags[i] && variance[i] >= cutoff[1]
         rhs[i] = active_i ? -2dt * (HO[i] - meanE[1]*meanO[i]) : 0.0
         for j in 1:np
-            active_j = flags[j] && variance[j] > cutoff[1]
+            active_j = flags[j] && variance[j] >= cutoff[1]
             if !active_i || !active_j
                 S[i,j] = i == j ? 1.0 : 0.0
             elseif i == j
@@ -286,8 +293,7 @@ end
 function sr_update!(s::CUDAState, sr::CUDASR, moments, modpara)
     S = copy(moments.covariance)
     variance = diag(S)
-    # Preserve the reduction on device, including the scalar cutoff result.
-    cutoff = maximum(abs, variance; dims=1) .* modpara.dsr_opt_red_cut
+    cutoff = sr_cutoff(variance, modpara.dsr_opt_red_cut)
     rhs = similar(s.parameters)
     np = length(rhs)
     @cuda threads=128 blocks=cld(np,128) fastmath=false sr_system_kernel!(S, rhs,

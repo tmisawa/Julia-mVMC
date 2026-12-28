@@ -47,8 +47,8 @@ function record_samples(dir, original, recording; initial=String[])
     end
 end
 
-function with_c_samples(f, model, phys, original, recording; steps=1)
-    fixed_input(model, phys; steps) do dir
+function with_c_samples(f, model, phys, original, recording; steps=1, max_cutoff=false)
+    fixed_input(model, phys; steps, max_cutoff) do dir
         initial = phys ? ["zqp_opt.dat"] : isfile(joinpath(dir, "initial.def")) ? ["initial.def"] : String[]
         cfg = record_samples(dir, original, recording; initial)
         @assert length(cfg) == (phys ? 8 : 32 * steps)
@@ -56,12 +56,16 @@ function with_c_samples(f, model, phys, original, recording; steps=1)
     end
 end
 
-function capture(model, phys, original, recording)
-    with_c_samples(model, phys, original, recording) do dir, cfg
+function capture(model, phys, original, recording; max_cutoff=false)
+    with_c_samples(model, phys, original, recording; max_cutoff) do dir, cfg
         if phys
             return [Dict("sites"=>cfg[i], "values"=>read_observation(dir, i)) for i in eachindex(cfg)]
         end
         zqp = only(rows(joinpath(dir, "output", "zqp_opt.dat")))
+        if max_cutoff
+            info = last(readlines(joinpath(dir, "output", "zvo_SRinfo.dat")))
+            parse(Int, split(info)[2]) == 1 || error("Expected one active SR parameter for $model")
+        end
         return Dict("sites"=>cfg, "energy"=>zqp[1], "parameters"=>zqp[7:3:end])
     end
 end
@@ -71,6 +75,9 @@ if abspath(PROGRAM_FILE) == @__FILE__
     for model in models
         phys = capture(model, true, original, recording)
         opt = capture(model, false, original, recording)
+        cutoff = capture(model, false, original, recording; max_cutoff=true)
+        @assert cutoff["sites"] == opt["sites"] && cutoff["energy"] == opt["energy"]
+        opt["max_cutoff_parameters"] = cutoff["parameters"]
         open(joinpath(@__DIR__, model * ".toml"), "w") do io
             TOML.print(io, Dict("opt"=>opt, "phys"=>phys); sorted=true)
         end

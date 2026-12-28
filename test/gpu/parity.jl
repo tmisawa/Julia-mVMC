@@ -35,9 +35,9 @@ include("cpu_oracle.jl")
         me = sum(expected[1,:])/32
         S = expectedO*expectedO'/32-mo*mo'
         v = diag(S)
-        cutoff = maximum(abs,v)*data.modpara.dsr_opt_red_cut
+        cutoff = max(0.0,maximum(v))*data.modpara.dsr_opt_red_cut
         flags = [CPU.get_opt_flag_for_parameter(data,2(p-1)) != 0 for p in eachindex(mo)]
-        active = flags .& (v .> cutoff)
+        active = flags .& (v .>= cutoff)
         rhs = -2data.modpara.dsr_opt_step_dt .* (expectedO*expected[1,:]/32 .- me.*mo)
         for i in eachindex(mo)
             if active[i]

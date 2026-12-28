@@ -33,7 +33,7 @@ function resident_sr_update!(s,sr,moments,modpara,solver::CUDASRSolver)
     size(solver.system)==(np,np) || throw(DimensionMismatch("SR solver parameter count"))
     copyto!(solver.system,moments.covariance)
     variance=diag(solver.system)
-    cutoff=maximum(abs,variance;dims=1) .* modpara.dsr_opt_red_cut
+    cutoff=sr_cutoff(variance,modpara.dsr_opt_red_cut)
     @cuda threads=128 blocks=cld(np,128) fastmath=false sr_system_kernel!(solver.system,
         solver.rhs,variance,sr.flags,moments.meanO,moments.meanE,moments.HO,cutoff,
         modpara.dsr_opt_sta_del,modpara.dsr_opt_step_dt,np)

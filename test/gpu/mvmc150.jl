@@ -32,8 +32,8 @@ include("reference/mvmc150/inputs.jl")
                 @test maximum(abs, means - vec(sum(expected; dims=2)) / length(samples)) < 1e-9
             end
         end
-        @testset "$model direct SR" begin
-            fixed_input(model, false) do dir
+        @testset "$model direct SR, max_cutoff=$max_cutoff" for max_cutoff in (false, true)
+            fixed_input(model, false; max_cutoff) do dir
                 data, _ = GPU.prepared_gpu_data(joinpath(dir, "namelist.def"))
                 opt = reference["opt"]
                 cfg = Int32.(hcat(opt["sites"]...))
@@ -43,7 +43,8 @@ include("reference/mvmc150/inputs.jl")
                 @test abs(only(result.energies) - opt["energy"]) < 1e-9
                 # The damped covariance solve amplifies reduction roundoff,
                 # particularly for the Heisenberg chain with DSROptStaDel=1e-5.
-                @test maximum(abs, result.parameters - opt["parameters"]) < 1e-8
+                key = max_cutoff ? "max_cutoff_parameters" : "parameters"
+                @test maximum(abs, result.parameters - opt[key]) < 1e-8
             end
         end
     end
