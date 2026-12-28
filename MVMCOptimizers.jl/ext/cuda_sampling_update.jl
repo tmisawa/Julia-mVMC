@@ -39,6 +39,10 @@ end
     cooperative_inverse_cache_kernel!(c.inverse,c.pfaffians,c.valid,
         s.configurations,s.slater,c.factors,c.inverse_scratch,c.pivots,
         s.nsite,s.nelec,s.nqp,size(s.configurations,2))
+    for q in 1:s.nqp
+        check_inverse_condition!(c.valid,c.inverse,s.configurations,s.slater,
+            s.nsite,s.nelec,size(s.configurations,2),b,q)
+    end
     if threadIdx().x==1
         @inbounds c.accepted_since_refactor[b]=0
     end
@@ -319,8 +323,13 @@ function cached_sampling_kernel!(s,c,tape,exchange_fraction,empty_destinations,
                     move[7]=1
                     move[8]=move[6]==0 || c.accepted_since_refactor[b]>s.nsite
                     for q in 1:s.nqp
-                        if move[6]!=0 && (c.candidate_pf[q,b]==0 || !isfinite(c.candidate_pf[q,b]))
-                            move[8]=1
+                        if move[6]!=0
+                            # A tiny accepted pivot can put just one sector
+                            # near a node while the projected sum stays finite.
+                            pf=c.candidate_pf[q,b]
+                            if abs(pf)<=sqrt(eps(Float64))*abs(c.pfaffians[q,b]) || !isfinite(pf)
+                                move[8]=1
+                            end
                         end
                     end
                 else

@@ -81,6 +81,7 @@ function refresh_sampling_state!(s,cache::GPUSamplingCache,extra::PairedSampling
     @cuda threads=128 blocks=cld(batch,128) fastmath=false paired_fallback_flags!(
         extra.fallback,work.pfaffians,s.weights,work.inverse_info,batch,s.nqp)
     @cuda threads=256 blocks=cld(n*n*count,256) fastmath=false publish_batched_inverse!(cache.inverse,cache.pfaffians,cache.valid,work.inverse,work.pfaffians,work.lu_info,work.inverse_info,n,batch,count)
+    check_inverse_cache!(s,cache.valid,work.inverse)
     @cuda threads=128 blocks=batch shmem=16n maxregs=64 fastmath=false paired_boundary_fallback!(cooperative_state(s),sampling_cache_state(cache),extra.fallback)
     @cuda threads=32 blocks=cld(batch,32) fastmath=false publish_sampling_boundary!(cooperative_state(s),sampling_cache_state(cache))
     cache.initialized=true

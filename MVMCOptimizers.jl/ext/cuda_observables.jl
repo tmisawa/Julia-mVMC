@@ -213,14 +213,13 @@ function CUDAObservables(s::CUDAState, data; measure_greens=true, compact_transf
 end
 
 # A skew inverse can still lose the exchange ratio in the subtraction
-# of two large products. Use the direct Pfaffian and minor paths when
+# of two large products. Even a single hop can amplify errors if the
+# Pfaffian and inverse use different factorizations. Use direct paths when
 # the infinity-norm condition number costs half the significand. This
 # criterion is independent of the normalization of the pairing matrix.
-function check_observable_inverse_kernel!(valid, inverse, cfg, slater, ns, ne, batch)
-    m = blockIdx().x
-    b = (m-1) % batch + 1
-    q = (m-1) ÷ batch + 1
+@inline function check_inverse_condition!(valid, inverse, cfg, slater, ns, ne, batch, b, q)
     @inbounds valid[q,b] || return nothing
+    m = (q-1)*batch + b
     lane = threadIdx().x
     n = 2ne
     norm_a = norm_inv = 0.0
@@ -236,22 +235,44 @@ function check_observable_inverse_kernel!(valid, inverse, cfg, slater, ns, ne, b
         norm_a = max(norm_a, row_a)
         norm_inv = max(norm_inv, row_inv)
     end
-    norms = CuStaticSharedArray(Float64, (128,2))
-    @inbounds begin
-        norms[lane,1] = norm_a
-        norms[lane,2] = norm_inv
-        sync_threads()
-        for step in (64,32,16,8,4,2,1)
-            if lane <= step
-                norms[lane,1] = max(norms[lane,1], norms[lane+step,1])
-                norms[lane,2] = max(norms[lane,2], norms[lane+step,2])
-            end
-            sync_threads()
-        end
-        if lane == 1
-            valid[q,b] = norms[1,1] * norms[1,2] <= inv(sqrt(eps(Float64)))
-        end
+    # Both the boundary kernel and the in-sampler refactor use complete
+    # warps. One pair per warp keeps shared storage within 512 bytes even
+    # with eight sampling groups (1,024 threads).
+    for offset in (16,8,4,2,1)
+        norm_a = max(norm_a, CUDA.shfl_down_sync(typemax(UInt32), norm_a, offset))
+        norm_inv = max(norm_inv, CUDA.shfl_down_sync(typemax(UInt32), norm_inv, offset))
     end
+    norms = CuStaticSharedArray(Float64, (32,2))
+    @inbounds begin
+        if (lane-1) % 32 == 0
+            warp = (lane-1) ÷ 32 + 1
+            norms[warp,1] = norm_a
+            norms[warp,2] = norm_inv
+        end
+        sync_threads()
+        if lane == 1
+            for w in 2:blockDim().x÷32
+                norm_a = max(norm_a, norms[w,1])
+                norm_inv = max(norm_inv, norms[w,2])
+            end
+            valid[q,b] = norm_a * norm_inv <= inv(sqrt(eps(Float64)))
+        end
+        sync_threads()
+    end
+    return nothing
+end
+
+function check_inverse_condition_kernel!(valid, inverse, cfg, slater, ns, ne, batch)
+    m = blockIdx().x
+    b = (m-1) % batch + 1
+    q = (m-1) ÷ batch + 1
+    return check_inverse_condition!(valid, inverse, cfg, slater, ns, ne, batch, b, q)
+end
+
+function check_inverse_cache!(s, valid, inverse)
+    batch = size(s.configurations,2)
+    @cuda threads=128 blocks=batch*s.nqp fastmath=false check_inverse_condition_kernel!(
+        valid, inverse, s.configurations, s.slater, s.nsite, s.nelec, batch)
     return nothing
 end
 
@@ -274,9 +295,7 @@ function prepare_observable_inverses!(s, o, sampling_cache)
     # Check only the observable copy. A sampler can reuse its own cache
     # after a measurement, even when the exchange needs a fresh Pfaffian.
     inverse = o.batched_inverse === nothing ? cache_view(o.inverse) : o.batched_inverse.inverse
-    @cuda threads=128 blocks=batch*s.nqp fastmath=false check_observable_inverse_kernel!(
-        o.valid, inverse, s.configurations, s.slater, s.nsite, s.nelec, batch)
-    return nothing
+    return check_inverse_cache!(s, o.valid, inverse)
 end
 
 function CPU.gpu_observables!(s::CUDAState, o::CUDAObservables;sampling_cache=nothing)

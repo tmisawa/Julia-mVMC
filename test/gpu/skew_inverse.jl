@@ -116,14 +116,116 @@ end
             @test Array(o.values)[2] ≈ -28 / (1 + 11gap) atol=tol rtol=0
             if mode == "batched" && gap == 2.0^-24
                 GPU.refresh_sampling_state!(s, cache)
-                @test Array(cache.valid)[end,1]
+                flags = Array(cache.valid)
+                @test flags[1,1] && !flags[end,1]
                 gpu_observables!(s, o; sampling_cache=cache)
                 @test !Array(o.valid)[end,1]
-                @test Array(cache.valid)[end,1]
+                @test Array(cache.valid) == flags
                 @test Array(o.values)[2] ≈ -28 / (1 + 11gap) atol=tol rtol=0
             end
             @test vec(Array(s.configurations)) == Int32.(0:n-1)
         end
+    end
+end
+
+@testset "Cached hop out of a nearly singular projection sector" begin
+    for n in (6, 128)
+        (; s) = exchange_example(n, 0.0)
+        # Moving label 1 from 0 to n-1 changes the two contributing
+        # Pfaffians from (1, 0) to (0, -78). Thus P(accept) = 1/4.
+        # The zero in the second sector rounds to about 1.7e-14.
+        weights = Array(s.weights)
+        weights[end] = -1/156
+        copyto!(s.weights, weights)
+        config = reshape(Int32.(0:n-1), n, 1)
+        variants = n == 6 ? (:fresh, :cached) : (:fresh, :cached, :delayed, :lu, :paired)
+        for variant in variants
+            cache = variant == :fresh ? nothing : GPU.GPUSamplingCache(s; delayed=variant == :delayed)
+            work = variant == :lu ? GPU.BatchedSamplingInverse(s) :
+                   variant == :paired ? GPU.PairedSamplingInverse(s) : nothing
+            for (draw, accepted) in ((0x20000000, true), (0x50000000, false))
+                copyto!(s.configurations, config)
+                if cache === nothing
+                    gpu_wavefunctions!(s)
+                elseif work === nothing
+                    GPU.refresh_sampling_state!(s, cache)
+                else
+                    GPU.refresh_sampling_state!(s, cache, work)
+                end
+                if cache !== nothing
+                    @test !Array(cache.valid)[end,1]
+                end
+                tape = CuArray(reshape(UInt32[0, 0, n-1, 0, draw], 5, 1, 1))
+                gpu_sample!(s; steps=1, tape, cache)
+                @test only(Array(s.accepted)) == accepted
+                expected = copy(config)
+                accepted && (expected[1] = n-1)
+                @test Array(s.configurations) == expected
+                @test only(Array(s.overlaps)) ≈ (accepted ? 0.5 : 1.0) atol=1e-13 rtol=0
+            end
+        end
+    end
+end
+
+@testset "An accepted hop can move just one sector close to a node" begin
+    for n in (6, 128)
+        gap = 2.0^-28
+        (; s, slater) = exchange_example(n, gap)
+        # Start with every sector invertible. Returning label 1 to site
+        # zero leaves the first Pfaffian at one, the last at 11*gap.
+        slater[n,2,1:end-1] .= -0.5
+        slater[2,n,1:end-1] .= 0.5
+        copyto!(s.slater, slater)
+        weights = Array(s.weights)
+        weights[end] = -1/156
+        copyto!(s.weights, weights)
+        cfg = reshape(Int32.(0:n-1), n, 1)
+        cfg[1] = n-1
+        copyto!(s.configurations, cfg)
+        cache = GPU.GPUSamplingCache(s; delayed=n == 128)
+        GPU.refresh_sampling_state!(s, cache)
+        @test all(Array(cache.valid))
+        gpu_sample!(s; steps=1, tape=CUDA.zeros(UInt32,5,1,1), cache)
+        @test only(Array(s.accepted)) == 1
+        @test vec(Array(s.configurations)) == Int32.(0:n-1)
+        @test only(Array(cache.accepted_since_refactor)) == 0
+        @test Array(cache.valid)[1,1] && !Array(cache.valid)[end,1]
+        @test only(Array(s.overlaps)) ≈ 1 - 11gap/156 atol=1e-13 rtol=0
+    end
+end
+
+@testset "Mixed walkers at the inverse condition threshold" begin
+    # A final weak pair beyond the first 128 rows exercises the second
+    # pass of the GPU reduction. Each walker occupies disjoint sites.
+    n, batch, nq = 130, 3, 3
+    ns, ne = n*batch, n÷2
+    cfg = reshape(Int32.(0:ns-1), n, batch)
+    slater = zeros(2ns, 2ns, nq)
+    inverse = zeros(n, n, nq, batch)
+    flags = fill(true, nq, batch)
+    flags[1,1] = false  # A failed factorization must stay invalid.
+    expected = copy(flags)
+    for b in 1:batch, q in 1:nq
+        sites = cfg[:,b] .+ [ones(Int,ne); fill(ns+1,ne)]
+        scale = (2.0^-300, 1.0, 2.0^300)[q]
+        exponent = (25, 26, 27)[mod1(b+q-1,3)]
+        expected[q,b] &= exponent <= 26
+        for i in 1:2:n
+            j = i+1
+            x = i == n-1 ? scale * 2.0^(-exponent) : scale
+            slater[sites[i],sites[j],q] = -x
+            slater[sites[j],sites[i],q] = x
+            inverse[i,j,q,b] = -inv(x)
+            inverse[j,i,q,b] = inv(x)
+        end
+    end
+    s = (; configurations=CuArray(cfg), slater=CuArray(slater), nsite=ns, nelec=ne, nqp=nq)
+    packed = CuArray(reshape(permutedims(inverse, (1,2,4,3)), n, n, :))
+    strided = GPU.cache_view(CuArray(permutedims(inverse, (4,1,2,3))))
+    for layout in (CuArray(inverse), packed, strided)
+        valid = CuArray(flags)
+        GPU.check_inverse_cache!(s, valid, layout)
+        @test Array(valid) == expected
     end
 end
 

@@ -129,9 +129,15 @@ copied to the host during production sampling.
 Large-lattice runners select an electron and rank a destination among allowed
 empty sites, or select opposite-spin electrons for an exchange and reject invalid
 exchanges. Exact integer projection-count deltas avoid full recounting per hop.
-A resident Pfaffian/inverse cache applies C-order hopping updates; batched native
-LU refreshes it at parameter boundaries. Observables reuse those inverse and
-Pfaffian values, retaining the exact minor fallback for singular sectors. `NExUpdatePath=0/1/2` selects hopping,
+A resident Pfaffian/inverse cache applies hopping updates in C order. When
+the sampler rebuilds the cache, it checks every sector's condition number.
+If any inverse is unreliable, it evaluates the proposed overlap directly
+before deciding whether to accept a hop. A hop that reduces the magnitude
+of any sector's Pfaffian by a factor of at least `1/sqrt(eps(Float64))`
+triggers a rebuild on acceptance. This protects small sectors even when
+the total overlap barely changes. The checks consume no random words.
+Observables reuse the cached Pfaffians and suitable inverses.
+`NExUpdatePath=0/1/2` selects hopping,
 a 50/50 mixture, or exchange. The fixed-word GPU stream differs from C's draw-until-empty SFMT stream.
 The uniform-empty hopping distribution agrees for the L128 half-filled Hubbard
 workload; independent chains and thermalization budgets differ from the CPU
