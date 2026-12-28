@@ -102,6 +102,7 @@ end
     include("../test_unit/test_unit_real_hop_threading.jl")
     include("../test_unit/test_unit_real_maincal_batch.jl")
     include("../test_unit/test_unit_green_threading.jl")
+    include("../test_unit/test_unit_nbody.jl")
     include("../test_unit/test_unit_gc_pick.jl")
     include("../test_unit/test_unit_gc_updates.jl")
     include("../test_unit/test_unit_gc_green_updates.jl")
