@@ -1,43 +1,4 @@
 # Analytic Pfaffian log derivatives and device SR moments.
-# Gauss-Jordan supplies A^-1, independently of the CPU LTL inverse algorithm.
-@inline function inverse!(a, inv, n, b)
-    @inbounds for j in 1:n, i in 1:n
-        inv[i,j,b] = i == j ? 1.0 : 0.0
-    end
-    @inbounds for k in 1:n
-        pivot = k
-        best = abs(a[k,k,b])
-        for i in k+1:n
-            x = abs(a[i,k,b])
-            if x > best
-                pivot = i
-                best = x
-            end
-        end
-        best == 0 && return false
-        if pivot != k
-            for j in 1:n
-                a[k,j,b], a[pivot,j,b] = a[pivot,j,b], a[k,j,b]
-                inv[k,j,b], inv[pivot,j,b] = inv[pivot,j,b], inv[k,j,b]
-            end
-        end
-        scale = 1.0 / a[k,k,b]
-        for j in 1:n
-            a[k,j,b] *= scale
-            inv[k,j,b] *= scale
-        end
-        for i in 1:n
-            if i != k
-                x = a[i,k,b]
-                for j in 1:n
-                    a[i,j,b] -= x * a[k,j,b]
-                    inv[i,j,b] -= x * inv[k,j,b]
-                end
-            end
-        end
-    end
-    return true
-end
 
 function derivative_kernel!(sensitivity, inv, cfg, counts, overlaps, slater, weights,
                             factors, pivots, pfs, ns, ne, nproj, nq, np, batch)
@@ -52,12 +13,7 @@ function derivative_kernel!(sensitivity, inv, cfg, counts, overlaps, slater, wei
         end
         pfaffian_kernel!(pfs, factors, pivots, n, batch)
         pf = pfs[b]
-        for i in 1:n, j in 1:n
-            ri = cfg[i,b] + (i > ne ? ns : 0) + 1
-            rj = cfg[j,b] + (j > ne ? ns : 0) + 1
-            factors[i,j,b] = -slater[ri,rj,q]
-        end
-        nonsingular = pf != 0 && inverse!(factors, inv, n, b)
+        nonsingular = pf != 0 && inverse_from_factors!(factors, inv, pivots, n, b)
         for j in 2:n, i in 1:j-1
             ri = cfg[i,b] + (i > ne ? ns : 0) + 1
             rj = cfg[j,b] + (j > ne ? ns : 0) + 1
@@ -246,20 +202,53 @@ function sr_moments(O, energies)
     return (; meanO, meanE, OO, HO, covariance)
 end
 
-# Keep BLAS scalar arguments resident. The generic products above construct
-# alpha/beta CuRefs on each call; CuMatrix subtraction also invokes GEAM with
-# uploaded scalars. Retain the same products and division order as the reference.
+# The C SR system uses the unit row of O*Oᵀ as the derivative mean.
+# One lane per parameter accumulates in sample order. A tree reduction
+# can change a small covariance by many ulps after subtracting meanO².
+function sr_means_kernel!(meanO, meanE, HO, O, energies, invweight, np, batch)
+    p = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+    p > np + 1 && return nothing
+    x = 0.0
+    y = 0.0
+    @inbounds if p <= np
+        for b in 1:batch
+            value = O[p,b]
+            x = CUDA.add_rn(x, value)
+            y = CUDA.add_rn(y, CUDA.mul_rn(value, energies[b]))
+        end
+        meanO[p] = x * invweight
+        HO[p] = y * invweight
+    else
+        for b in 1:batch
+            x = CUDA.add_rn(x, energies[b])
+        end
+        meanE[1] = x * invweight
+    end
+    return nothing
+end
+
+# Keep BLAS scalar arguments resident. Small batches can form all
+# first moments in one kernel. Retain parallel reductions on long batches.
 function sr_moments(sr::CUDASR, energies)
     O = sr.derivatives
-    batch = size(O,2)
-    meanO = vec(sum(O; dims=2)) ./ batch
-    meanE = sum(energies; dims=1) ./ batch
-    OO = similar(O, size(O,1), size(O,1))
-    HO = similar(energies, size(O,1))
+    np, batch = size(O)
+    OO = similar(O, np, np)
+    HO = similar(energies, np)
     CUDA.cuBLAS.gemm!('N', 'T', sr.alpha, O, O, sr.beta, OO)
-    CUDA.cuBLAS.gemv!('N', sr.alpha, O, energies, sr.beta, HO)
-    OO ./= batch
-    HO ./= batch
+    if batch <= 256
+        meanO = similar(O, np)
+        meanE = similar(energies, 1)
+        invweight = 1.0 / batch
+        @cuda threads=128 blocks=cld(np+1,128) fastmath=false sr_means_kernel!(
+            meanO, meanE, HO, O, energies, invweight, np, batch)
+        OO .*= invweight
+    else
+        meanO = vec(sum(O; dims=2)) ./ batch
+        meanE = sum(energies; dims=1) ./ batch
+        CUDA.cuBLAS.gemv!('N', sr.alpha, O, energies, sr.beta, HO)
+        OO ./= batch
+        HO ./= batch
+    end
     outer = meanO * transpose(meanO)
     covariance = OO .- outer
     return (; meanO, meanE, OO, HO, covariance)

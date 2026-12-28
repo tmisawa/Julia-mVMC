@@ -13,6 +13,9 @@ end
 module NodalDerivatives
 include("nodal_derivatives.jl")
 end
+module SkewInverse
+include("skew_inverse.jl")
+end
 module CooperativeSampling
 include("cooperative_sampling.jl")
 end

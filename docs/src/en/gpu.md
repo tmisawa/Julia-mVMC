@@ -164,8 +164,8 @@ An optional test in `test/gpu/reference/mvmc150/verify_steps.jl` takes the
 original and recording C executables described in the adjacent README.
 It replays 32 configurations per step for 20 steps per chain, using CUDA's
 updated parameters at each step. On two RTX 3060 devices tested separately,
-the largest absolute differences from C were `7.15e-11` for energies and
-`7.88e-9` for updated parameters.
+the largest absolute differences from C were `1.26e-11` for energies and
+`3.52e-9` for updated parameters.
 
 For the large-matrix kernels, run `test/gpu/reference/mvmc150/verify_large.jl`
 with the same C executables. The 128-site Hubbard chain uses 300 configurations
@@ -187,6 +187,19 @@ recording build with the upstream Standard inputs. It checks the first
 example. The six examples include the square, triangular and kagome
 lattices. The general complex orbitals in the Kitaev example require the
 CPU runner.
+
+`test/gpu/reference/mvmc150/verify_standard_steps.jl` checks 20 direct SR
+updates per real example, carrying the updated CUDA parameters through
+1,000 new C samples per step. Append `--full` to run all 2,400 updates
+and compare all 403,000 updated parameter values.
+
+For fewer than 64 electrons the observable
+and derivative kernels reuse the pivoted Pfaffian factors to construct
+a skew-symmetric inverse. This matters for two-electron exchange when
+one projection sector has a small Pfaffian but the projected sum is finite.
+For batches of up to 256 samples the SR solver accumulates derivative
+and energy means and their cross moments in sample order. Larger batches
+use parallel reductions.
 
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero

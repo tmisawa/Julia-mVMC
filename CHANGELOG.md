@@ -49,6 +49,11 @@
 
 ### Fixed
 
+- Build the small CUDA inverse from the pivoted Pfaffian factors and
+  preserve exact skew symmetry. This fixes two-electron observables near
+  a node of one projection sector, including in the kagome SR history.
+- Accumulate CUDA direct SR means in sample order for batches of up to
+  256 configurations to reduce rounding errors in the covariance matrix.
 - Accumulate real one- and two-body Green measurements in the same order
   as the C measurement routines. Keep the separate reduction order for
   Metropolis proposals and local energies.

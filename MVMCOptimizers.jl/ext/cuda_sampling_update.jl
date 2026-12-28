@@ -36,28 +36,9 @@ function sampling_cache_state(cache)
 end
 
 @inline function rebuild_sampling_cache!(s,c,b)
-    n=2s.nelec
     cooperative_inverse_cache_kernel!(c.inverse,c.pfaffians,c.valid,
         s.configurations,s.slater,c.factors,c.inverse_scratch,c.pivots,
         s.nsite,s.nelec,s.nqp,size(s.configurations,2))
-    # C publishes a skew inverse. Mirroring one rounded pair avoids relying on
-    # the tiny antisymmetry residual of the independent Gauss-Jordan setup.
-    @inbounds for q in 1:s.nqp
-        if c.valid[q,b]
-            for index in threadIdx().x:blockDim().x:n*n
-                i=(index-1)%n+1
-                j=(index-1)÷n+1
-                if i<j
-                    x=CUDA.mul_rn(0.5,CUDA.add_rn(c.inverse[i,j,q,b],-c.inverse[j,i,q,b]))
-                    c.inverse[i,j,q,b]=x
-                    c.inverse[j,i,q,b]=-x
-                elseif i==j
-                    c.inverse[i,i,q,b]=0.0
-                end
-            end
-        end
-    end
-    sync_threads()
     if threadIdx().x==1
         @inbounds c.accepted_since_refactor[b]=0
     end
