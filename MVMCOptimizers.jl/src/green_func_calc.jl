@@ -1329,7 +1329,7 @@ function calculate_green_func_into!(
     accumulate_twist!(dst.phys_twist, data.twist, ele_num, w)
     for (k, term) in enumerate(data.nbody_g)
         dst.phys_nbody[k] += w * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
-                                            ele_proj_cnt, data, state, all_complex)
+                                            ele_proj_cnt, data, state, all_complex; measurement=true)
     end
 end
 
@@ -1514,7 +1514,7 @@ function calculate_green_func_fsz_into!(
     accumulate_twist!(dst.phys_twist, data.twist, ele_num, w)
     for (k, term) in enumerate(data.nbody_g)
         dst.phys_nbody[k] += w * nbody_green(term, ip, ele_idx, ele_cfg, ele_num,
-                                            ele_proj_cnt, data, state, true, ele_spn)
+                                            ele_proj_cnt, data, state, true, ele_spn; measurement=true)
     end
     accumulate_factored_green!(dst, phys, w)
 end

@@ -49,6 +49,9 @@
 - Accumulate real one- and two-body Green measurements in the same order
   as the C measurement routines. Keep the separate reduction order for
   Metropolis proposals and local energies.
+- Preserve the operator order of small `NBodyG` measurements and compute
+  disjoint complex hops with a small Pfaffian update. This also removes
+  the remaining low-bit differences in the blocked correlation tests.
 - Match the C mVMC 1.5.0 delayed Pfaffian update order, including
   rejected proposals and two-electron moves. This fixes rounding
   differences in `sDiagMax` and SR-CG iteration counts for the reweighted
