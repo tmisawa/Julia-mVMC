@@ -1226,7 +1226,7 @@ function calculate_green_func_into!(
                 value = green_func1_real_value!(
                     ri, rj, sj, ip_real,
                     scratch_idx[tid], ele_cfg, scratch_num[tid], ele_proj_cnt,
-                    data, state, scratch_proj[tid], scratch_pf[tid],
+                    data, state, scratch_proj[tid], scratch_pf[tid]; measurement=true,
                 )
                 one_body_values[idx] = ComplexF64(value, 0.0)
             end
@@ -1235,7 +1235,7 @@ function calculate_green_func_into!(
                 (ri, si, rj, sj) = phys.cis_ajs_idx[idx]
                 one_body_values[idx] = green_func1(
                     ri, rj, sj, ip, ele_idx, ele_cfg, ele_num, ele_proj_cnt,
-                    data, state; all_complex = all_complex,
+                    data, state; all_complex, measurement=true,
                 )
             end
         end
@@ -1248,7 +1248,7 @@ function calculate_green_func_into!(
         for (idx, (ri, _, rj, sj)) in enumerate(phys.cis_ajs_idx)
             value = green_func1_real_value!(
                 ri, rj, sj, real(ip), ele_idx, ele_cfg, ele_num, ele_proj_cnt,
-                data, state, scratch.proj_cnt_new, scratch.pf_m_new_real,
+                data, state, scratch.proj_cnt_new, scratch.pf_m_new_real; measurement=true,
             )
             accumulate_phys_cis_ajs!(dst, phys, idx, w, complex(value))
         end
@@ -1266,7 +1266,7 @@ function calculate_green_func_into!(
                 ele_proj_cnt,
                 data,
                 state;
-                all_complex = all_complex,
+                all_complex, measurement=true,
             )
 
             accumulate_phys_cis_ajs!(dst, phys, idx, w, local_val)
@@ -1300,7 +1300,7 @@ function calculate_green_func_into!(
             ele_proj_cnt,
             data,
             state;
-            all_complex = all_complex,
+            all_complex, measurement=true,
         )
 
         accumulate_phys_cis_ajs_ckt_alt_dc!(dst, phys, idx, w, local_val)

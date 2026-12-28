@@ -1046,12 +1046,8 @@ function calculate_new_pf_m2!(
         inv_offset = ((qp-1)*2ne + label)*2ne
         slt_offset = ((qp-1)*2n + row)*2n
         # CalculateNewPfM2 has a separate OpenMP reduction for each spin.
-        up = down = zero(ComplexF64)
-        @inbounds for j in 1:ne
-            up += m.inv_m[inv_offset+j] * m.slater_elm[slt_offset+ele_idx[j]+1]
-            down += m.inv_m[inv_offset+ne+j] * m.slater_elm[slt_offset+n+ele_idx[ne+j]+1]
-        end
-        pf_m_new[qp] = -(up + down) * m.pf_m[qp]
+        ratio = ordered_hop_dot(m.inv_m, m.slater_elm, ele_idx, inv_offset, slt_offset+1, ne, n)
+        pf_m_new[qp] = -ratio * m.pf_m[qp]
     end
 end
 
@@ -1791,6 +1787,25 @@ function _exchange_work_real(work::SamplingWorkspace, n::Int)
     return p, q, a, b
 end
 
+# The C measurement routines call the complex Green kernels even on
+# real samples. Keep their scalar order while using the real workspaces.
+@inline function ordered_hop_dot(inv_m, slater, sites, offset, row, ne, ns)
+    up = down = zero(eltype(inv_m))
+    @inbounds for j in 1:ne
+        up += inv_m[offset+j] * slater[row+sites[j]]
+        down += inv_m[offset+ne+j] * slater[row+ns+sites[ne+j]]
+    end
+    return up + down
+end
+
+@inline function ordered_pair_dot(inv_m, v, offset, n)
+    value = 0.0
+    @inbounds for i in 1:n
+        value += inv_m[offset+i] * v[i]
+    end
+    return value
+end
+
 # Both real two-particle kernels in the GCC/OpenMP build reduce the
 # contiguous rows with two partial sums. The row length is twice Ne.
 @inline function real_pair_dot(inv_m, v, offset, n)
@@ -1804,15 +1819,15 @@ end
 
 # The proposal uses a sequential outer product. The commit below also
 # splits the outer sum, and uses the original pairing at (ia, ib).
-function real_pair_ratio(inv_m, a, b, offset, n, ia, ib)
+function real_pair_ratio(inv_m, a, b, offset, n, ia, ib, row_dot=real_pair_dot)
     row_a, row_b = offset + ia*n, offset + ib*n
-    pa = real_pair_dot(inv_m, a, row_a, n)
-    pb = real_pair_dot(inv_m, a, row_b, n)
-    qa = real_pair_dot(inv_m, b, row_a, n)
-    qb = real_pair_dot(inv_m, b, row_b, n)
+    pa = row_dot(inv_m, a, row_a, n)
+    pb = row_dot(inv_m, a, row_b, n)
+    qa = row_dot(inv_m, b, row_a, n)
+    qb = row_dot(inv_m, b, row_b, n)
     bMa = 0.0
     @inbounds for i in 1:n
-        bMa += b[i] * real_pair_dot(inv_m, a, offset+(i-1)*n, n)
+        bMa += b[i] * row_dot(inv_m, a, offset+(i-1)*n, n)
     end
     ab = inv_m[row_a+ib+1]
     return ab*b[ia+1] + ab*bMa + pa*qb - pb*qa
@@ -4529,7 +4544,8 @@ Equivalent to C's `CalculateNewPfM2_real()`.
     qp_start::Int,
     qp_end::Int,
     data::ExpertModeData,
-    state::VMCOptimizationState,
+    state::VMCOptimizationState;
+    measurement::Bool = false,
 )
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -4561,10 +4577,11 @@ Equivalent to C's `CalculateNewPfM2_real()`.
         end
     end
 
+    hop_dot = measurement ? ordered_hop_dot : real_hop_dot
     for qpidx = qp_start:(qp_end-1)
         inv_base = (qpidx - 1) * n_size * n_size + msa * n_size
         slt_row = (qpidx - 1) * n_site2 * n_site2 + rsa * n_site2 + 1
-        ratio = real_hop_dot(inv_m_real, slater_elm_real, ele_idx, inv_base, slt_row, n_elec, n_site)
+        ratio = hop_dot(inv_m_real, slater_elm_real, ele_idx, inv_base, slt_row, n_elec, n_site)
 
         # pfMNew_real[qpidx] = -ratio * PfM_real[qpidx]
         pf_m_new_real[qpidx] = -ratio * pf_m_real[qpidx]
@@ -4695,7 +4712,8 @@ function calculate_new_pf_m_two2_real!(
     qp_end::Int,
     data::ExpertModeData,
     state::VMCOptimizationState,
-    scratch::Union{Nothing,SamplingWorkspace} = nothing,
+    scratch::Union{Nothing,SamplingWorkspace} = nothing;
+    measurement::Bool = false,
 )
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -4714,7 +4732,7 @@ function calculate_new_pf_m_two2_real!(
             qp_start,
             qp_end,
             data,
-            state,
+            state; measurement,
         )
         return
     end
@@ -4729,6 +4747,7 @@ function calculate_new_pf_m_two2_real!(
         (Vector{Float64}(undef, n_size), Vector{Float64}(undef, n_size)) :
         _exchange_rows_real(scratch, n_size)
 
+    row_dot = measurement ? ordered_pair_dot : real_pair_dot
     qp_num = qp_end - qp_start
     for local_qpidx = 0:(qp_num-1)
         qpidx = qp_start + local_qpidx  # Global index (1-based)
@@ -4750,7 +4769,7 @@ function calculate_new_pf_m_two2_real!(
             vec_a[msi+1] = slater_elm_real[slt_offset+rsa*n_site2+rsi+1]
             vec_b[msi+1] = slater_elm_real[slt_offset+rsb*n_site2+rsi+1]
         end
-        ratio = real_pair_ratio(inv_m_real, vec_a, vec_b, inv_offset, n_size, msa, msb)
+        ratio = real_pair_ratio(inv_m_real, vec_a, vec_b, inv_offset, n_size, msa, msb, row_dot)
         pf_m_new_real[qpidx] = ratio * pf_m_real[qpidx]
     end
 end

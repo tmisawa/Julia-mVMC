@@ -301,6 +301,7 @@ function green_func1(
     state::VMCOptimizationState;
     all_complex::Bool = true,
     reuse_workspace::Bool = false,
+    measurement::Bool = false,
 )::ComplexF64
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -370,7 +371,7 @@ function green_func1(
             1,
             n_qp_full + 1,
             data,
-            state,
+            state; measurement,
         )
         ip_new_real = calculate_ip_real(pf_m_new_real, 1, n_qp_full + 1, data; reduce = :none)
         ip_new = ComplexF64(ip_new_real, 0.0)
@@ -411,7 +412,8 @@ function green_func1_real_value!(
     c_timer::CTimer = CTIMER_DISABLED,
     direct_projection::Bool = false,
     fused_pf_ip::Bool = false,
-    calh1_scratch::Union{Nothing,VMCMainCalScratch} = nothing,
+    calh1_scratch::Union{Nothing,VMCMainCalScratch} = nothing;
+    measurement::Bool = false,
 )::Float64
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -480,7 +482,7 @@ function green_func1_real_value!(
                 1,
                 n_qp_full + 1,
                 data,
-                state,
+                state; measurement,
             )
             ctimer_stop!(c_timer, 923)
             ctimer_start!(c_timer, 924)
@@ -1245,6 +1247,7 @@ function green_func2(
     data::ExpertModeData,
     state::VMCOptimizationState;
     all_complex::Bool = true,
+    measurement::Bool = false,
 )::ComplexF64
     n_site = data.modpara.nsite
     n_elec = data.modpara.nelec
@@ -1274,7 +1277,7 @@ function green_func2(
                     ele_proj_cnt,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, measurement,
                 )
             end
         elseif rj == rl
@@ -1296,7 +1299,7 @@ function green_func2(
                     ele_proj_cnt,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, measurement,
                 )
             end
         elseif rj == rk  # CisAls(1-Njs)
@@ -1316,7 +1319,7 @@ function green_func2(
                     ele_proj_cnt,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, measurement,
                 )
             end
         elseif ri == rk
@@ -1336,7 +1339,7 @@ function green_func2(
                     ele_proj_cnt,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, measurement,
                 )
             end
         end
@@ -1358,7 +1361,7 @@ function green_func2(
                     ele_proj_cnt,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, measurement,
                 )
             end
         elseif ri == rj  # NisCktAlt
@@ -1376,7 +1379,7 @@ function green_func2(
                     ele_proj_cnt,
                     data,
                     state;
-                    all_complex = all_complex,
+                    all_complex, measurement,
                 )
             end
         end
@@ -1431,7 +1434,7 @@ function green_func2(
             1,
             n_qp_full + 1,
             data,
-            state,
+            state; measurement,
         )
         ip_new_real = calculate_ip_real(pf_m_new_real, 1, n_qp_full + 1, data; reduce = :none)
         ip_new = ComplexF64(ip_new_real, 0.0)
