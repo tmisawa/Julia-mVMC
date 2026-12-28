@@ -2,6 +2,7 @@
 # See README.md for the C executables. No GPU input or output is committed.
 using CUDA, MVMCOptimizers, Test
 include("capture.jl")
+include("checkpoint.jl")
 const GPU = Base.get_extension(MVMCOptimizers, :MVMCCUDAExt)
 CUDA.device!(parse(Int, get(ENV, "JULIA_MVMC_GPU_DEVICE", "0")))
 CUDA.allowscalar(false)
@@ -34,35 +35,6 @@ function large_optimization(dir, binaries)
     @test parameter_error < 1e-8
 end
 
-function large_measurement(dir, binaries)
-    path = joinpath(dir, "modpara.def")
-    write(path, replace(read(path, String),
-        r"(?m)^NVMCCalMode\s+.*$" => "NVMCCalMode 1",
-        r"(?m)^NDataQtySmp\s+.*$" => "NDataQtySmp 8",
-        r"(?m)^NVMCSample\s+.*$" => "NVMCSample 1"))
-    cfg = Int32.(stack(record_samples(dir, binaries...; initial=["zqp_opt.dat"])))
-    data, _ = GPU.prepared_gpu_data(joinpath(dir, "namelist.def");
-        opt_para=joinpath(dir, "zqp_opt.dat"), physcal=true)
-    @test size(cfg) == (128, 8)
-    # The chain requests one-body and direct two-body Green functions.
-    expected = stack(read_observation(dir, i; factored=false) for i in 1:8)
-    @test size(expected) == (1025, 8)
-    state = gpu_state(data; configurations=cfg)
-    work = gpu_observables_workspace(state, data)
-    gpu_observables!(state, work)
-    actual = Array(work.values)
-    @test size(actual) == size(expected)
-    result = gpu_phys_cal!(data; configurations=cfg, nsamples=1, warmup=0, interval=0)
-    @test result.status == 0
-    @test Array(result.state.configurations) == cfg
-    means = vcat(result.energy, result.green_one, result.green_two, result.green_two_ex)
-    sample_error = maximum(abs, actual - expected)
-    mean_error = maximum(abs, means - vec(sum(expected; dims=2)) / size(cfg, 2))
-    @info "L128 PhysCal" sample_error mean_error
-    @test sample_error < 1e-9
-    @test mean_error < 1e-9
-end
-
 const binaries = reference_binaries(ARGS)
 @testset "C mVMC 1.5.0 and CUDA on the 128-site Hubbard chain" begin
     mktempdir() do tmp
@@ -72,6 +44,6 @@ const binaries = reference_binaries(ARGS)
         # Measure the same C checkpoint to isolate the estimators.
         cp(large_input, phys)
         cp(joinpath(opt, "output", "zqp_opt.dat"), joinpath(phys, "zqp_opt.dat"))
-        large_measurement(phys, binaries)
+        verify_checkpoint(phys, binaries, 128, 1025)
     end
 end

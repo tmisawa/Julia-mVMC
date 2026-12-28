@@ -181,6 +181,13 @@ devices tested separately, all decisions and electron labels matched for
 824 proposals on the small chains and 39,680 on the large chain. The
 large-chain check covers immediate and delayed inverse updates.
 
+`test/gpu/reference/mvmc150/verify_standard.jl` uses the same sampler
+recording build with the upstream Standard inputs. It checks the first
+1,000-sample optimization step and eight PhysCal configurations per real
+example. The six examples include the square, triangular and kagome
+lattices. The general complex orbitals in the Kitaev example require the
+CPU runner.
+
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero
 odd elimination columns (only even pivots enter its product); the CPU full-normal

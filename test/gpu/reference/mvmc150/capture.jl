@@ -24,6 +24,10 @@ function read_observation(dir, i; factored=true)
     return vcat(only(table("out"))[1], green("cisajs"), green("cisajscktalt"), extra)
 end
 
+# Sampler recordings also contain the initial state and proposals. Only
+# samples saved for measurements start with a nonnegative site number.
+saved_sites(records) = Int32.(stack(filter(row -> row[1] >= 0, records)))
+
 function record_samples(dir, original, recording; initial=String[])
     mktempdir() do tmp
         recorded = joinpath(tmp, "recording")
@@ -35,8 +39,8 @@ function record_samples(dir, original, recording; initial=String[])
                 run(command)
             end
         end
-        # The recorded run supplies only the occupied sites. Check that the
-        # recording hook left every numerical result byte-for-byte unchanged.
+        # Check that the recording hooks left every numerical result
+        # byte-for-byte unchanged.
         for file in readdir(joinpath(dir, "output"))
             endswith(file, ".dat") || continue
             occursin(r"time|Timer", file) && continue

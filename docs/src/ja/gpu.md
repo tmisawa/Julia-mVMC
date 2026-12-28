@@ -80,6 +80,12 @@ RTX 3060 の各 GPU で小規模な 3 鎖の計 824 回、128 サイトの鎖の
 採否と各時点の全電子の配置が一致しました。後者は逆行列の即時更新と遅延更新の
 両方が対象です。
 
+`test/gpu/reference/mvmc150/verify_standard.jl` は同じ記録用の C 実行ファイルを
+使い、上流の Standard 例のうち、正方格子・三角格子・かごめ格子を含む実数 6 例を
+検査します。各例で最初の 1 ステップの採否と 1,000 サンプルの直接 SR、
+最適化後の 8 配置での PhysCal を比較します。複素数の一般軌道を使う
+Kitaev の例では、GPU ランナーが入力を拒否することを確認します。
+
 ```sh
 JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/runtests.jl
 JULIA_MVMC_GPU_DEVICE=1 JULIA_MVMC_GPU_PROFILE=1 \
