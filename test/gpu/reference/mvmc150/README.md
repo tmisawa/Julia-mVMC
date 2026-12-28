@@ -9,6 +9,13 @@ Run the comparison from the workspace on a CUDA device with
 `julia --project=test/gpu test/gpu/mvmc150.jl`. The tests use the committed
 tables and need no C installation.
 
+The GPU suite also runs [chain_transitions.jl](../../chain_transitions.jl).
+It enumerates 400 Hubbard, 20 Heisenberg and 346 Kondo occupations. For each
+electron and each destination allowed by the update path, the test compares
+the CUDA acceptance decision with the ratio of CPU wavefunction weights.
+It tests two acceptance words per proposal, including moves which must stay
+at the current site. All 95,952 packets are deterministic.
+
 ## Contents
 
 [inputs.jl](inputs.jl) stages the existing Expert files and PhysCal checkpoints
@@ -52,3 +59,21 @@ julia --project=test/gpu test/gpu/reference/mvmc150/capture.jl \
 The script checks that the numerical files from the two runs are identical
 before writing a fixture. Only the site lists come from the recording build.
 Compiler and BLAS differences can affect low-order digits.
+
+## Direct SR across 20 updates
+
+To exercise parameter feedback, run the following optional integration test
+with the same two binaries on a CUDA machine.
+
+```sh
+julia --project=test/gpu test/gpu/reference/mvmc150/verify_steps.jl \
+  /path/to/original/vmc.out /path/to/recording/vmc.out
+```
+
+The test uses temporary files and leaves the committed fixtures unchanged.
+After each update it supplies the next 32 C configurations to the GPU and
+refreshes their overlaps using the parameters just computed by CUDA.
+For steps 1 through 19 it checks the new parameters against the following
+row of `zvo_var_001.dat`. With `NSROptItrSmp=1`, `zqp_opt.dat` supplies the
+last update. It checks all 60 energies and 2,180 updated parameters over
+the three chains, with absolute tolerances of `1e-9` and `1e-8` respectively.
