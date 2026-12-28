@@ -50,6 +50,8 @@
   rejected proposals and two-electron moves. This fixes rounding
   differences in `sDiagMax` and SR-CG iteration counts for the reweighted
   Hubbard and GeneralRBM regression inputs.
+- Use the overlap ratio in all CUDA Metropolis kernels. A fixed offset
+  previously made moves between tiny overlaps too likely to be accepted.
 - Reject unsupported grand-canonical, BackFlow and reweighted runs on CUDA.
   Reject diagonalization in CUDA optimization. Check physical observables
   and direct SR against C mVMC 1.5.0 for three real chain models. Test all

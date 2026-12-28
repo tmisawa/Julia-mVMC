@@ -142,6 +142,12 @@ Tests compare every proposal/acceptance step on 20-step shared-tape paths, exact
 configuration/draw packets, numerically close overlaps/observables/SR updates,
 solver residuals and 20-step same-implementation production repeatability.
 
+The Metropolis kernels use the ratio of nonzero overlaps. A fixed additive
+offset can bias the result when both overlaps are small. Tests at 6, 64
+and 128 sites scale the entire pairing matrix while holding the proposal
+and acceptance words fixed. They also check the strict rejection at a draw
+equal to the acceptance probability.
+
 The C mVMC 1.5.0 test replays the configurations that the C sampler retained
 for real Hubbard, Heisenberg and Kondo chains. It checks eight separate
 measurements per model, including each local energy and all three types

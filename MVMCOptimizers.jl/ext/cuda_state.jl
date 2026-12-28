@@ -213,6 +213,21 @@ function CPU.gpu_wavefunctions!(s::CUDAState)
     return s
 end
 
+# The absolute normalization of a Pfaffian is arbitrary. Adding even a
+# tiny offset to the overlaps changes the acceptance probability when
+# both are small. Use the ratio directly unless the division loses range.
+@inline function accept_metropolis(oldip, newip, delta, word)
+    isfinite(oldip) && isfinite(newip) && isfinite(delta) || return false
+    iszero(newip) && return false
+    (iszero(oldip) || iszero(word)) && return true
+    u = Float64(word) * 2.0^-32
+    ratio = abs(newip / oldip)
+    iszero(delta) && return u < ratio * ratio
+    logratio = floatmin(Float64) <= ratio < Inf ? log(ratio) :
+               log(abs(newip)) - log(abs(oldip))
+    return log(u) < 2 * (delta + logratio)
+end
+
 # A fixed-draw, symmetric Metropolis proposal. Its rejection self-loops differ
 # from C's draw-until-empty proposal. Shared tapes verify numerics/decisions;
 # CPU SFMT trajectories remain a separate unchanged contract.
@@ -256,9 +271,7 @@ function sampling_kernel!(cfg, counts, occ, overlaps, logs, accepted, localspins
         exchange && (cfg[j, b] = ri)
         newlog = correlation!(counts, occ, cfg, gutz, jastrow, parameters, ns, ne, ng, nj, b)
         newip = projected_overlap!(slater, weights, cfg, factors, pivots, pfs, ns, ne, nq, batch, b)
-        logratio = 2 * (newlog - oldlog + log(abs(newip) + 1e-100) - log(abs(oldip) + 1e-100))
-        u = Float64(tape[5, b, step]) / 4294967296.0
-        if newip != 0 && log(u) < logratio
+        if accept_metropolis(oldip, newip, newlog - oldlog, tape[5, b, step])
             oldip = newip
             oldlog = newlog
             naccepted += Int32(1)
