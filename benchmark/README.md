@@ -79,6 +79,23 @@ It retains finite errors in near-singular projections that can change a
 Metropolis decision. For production calculations, `VMC_BLOCK_UPDATE_SIZE`
 enables the guarded updates described in the [optimization guide](../docs/src/en/optimization.md).
 
+### Check the bundled Expert inputs with both samplers
+
+Use the same serial blocked executable. The command below runs the four
+inputs in `examples/inputs` for 7,500 SR steps per sampler at each width.
+Append a directory name such as `heisenberg_chain_fsz` to select one input.
+
+```sh
+for width in 2 4 20 100; do
+    julia -t1 --project=. benchmark/compare_expert_150.jl "$MVMC_150_BIN" "$width"
+done
+```
+
+Each case gets a fresh C run. Both guarded and replay runs must match
+every numeric field, including SR diagnostics and each separate indexed
+restart table. The checker also compares the index headers and row counts.
+It uses temporary directories and reads `initial.def` when present.
+
 # Inner conversion-copy dispatch
 
 Run the standalone copy timing probe through the workspace project, with native

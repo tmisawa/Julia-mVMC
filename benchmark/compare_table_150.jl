@@ -4,6 +4,18 @@ function compare_table(reference, actual, expected_rows; exact=false)
     max_error = 0.0
     open(reference) do c
         open(actual) do jl
+            if expected_rows === :indexed
+                # Per-parameter restart tables declare the number of index
+                # rows in the second line of a five-line definition header.
+                for i in 1:5
+                    fields = split(readline(c))
+                    fields == split(readline(jl)) || error("Header differs in $actual line $i")
+                    if i == 2
+                        length(fields) == 2 || error("Missing index count in $reference")
+                        expected_rows = parse(Int, fields[2])
+                    end
+                end
+            end
             while !eof(c) && !eof(jl)
                 left, right = readline(c), readline(jl)
                 if startswith(left, "#")
