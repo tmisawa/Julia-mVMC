@@ -79,7 +79,9 @@ Expected output ends with a line like `Final energy / site = -0.44...`. Each exa
 An optional experimental CUDA backend runs both optimization and PhysCal with
 resident walkers and CUDA-generated XORWOW proposal words. See the
 [GPU guide](docs/src/en/gpu.md) for supported real/sz-conserved inputs, CPU parity
-checks, two-device benchmarking, and measured performance limits.
+checks, two-device benchmarking, and measured performance limits. The
+[CUDA reference tests](test/gpu/reference/mvmc150/README.md) compare fixed
+configurations and direct SR updates against C mVMC 1.5.0.
 
 [`docs/src/`](docs/src/) — bilingual user manual source (English / Japanese), built with Documenter.jl for GitHub Pages.
 

@@ -34,6 +34,10 @@ pivot_view(a::CuMatrix{Int32}) = PermutedDimsArray(a, (2,1))
 cache_view(a::CuArray{Float64,4}) = PermutedDimsArray(a, (2,3,4,1))
 
 function validate_cuda_data(data)
+    data.modpara.grand_canonical && throw(ArgumentError("Grand-canonical sampling requires the CPU backend"))
+    isempty(data.bf_neighbors) && isempty(data.bf_params) ||
+        throw(ArgumentError("BackFlow requires the CPU backend"))
+    data.modpara.reweight == 0 || throw(ArgumentError("Sample reweighting requires the CPU backend"))
     isempty(data.nbody_g) && isempty(data.nbody_inter_all) ||
         throw(ArgumentError("N-body operators require the CPU backend"))
     data.update_weights === nothing || throw(ArgumentError("InUpdateWeight requires the CPU backend"))

@@ -6,7 +6,7 @@ GPU では複数の独立 walker をまとめて処理し、配置・Pfaffian・
 観測量・変分微分・SR 行列をデバイスに保持します。
 
 ```sh
-julia +1.13.1 --project=test/gpu -e 'using Pkg; Pkg.instantiate(); Pkg.build(["SFMT", "PfaPack"])'
+julia +1.13.5 --project=test/gpu -e 'using Pkg; Pkg.instantiate(); Pkg.build(["SFMT", "PfaPack"])'
 ```
 
 ```julia
@@ -32,26 +32,47 @@ GPU ランナーは CPU の C 形式ファイルを出力せず、計算結果�
 
 現時点では実数・Sz 保存・`2Sz=0`、Gutzwiller/Jastrow、固定されたスピン・並進射影、
 通常の Hamiltonian、1体・直接2体・積形式2体 Green 関数、直接 SR (`NSRCG=0`) に対応します。
-FSZ、複素数ランナー、RBM、doublon-holon、変分 OptTrans、Lanczos、MPI split は拒否します。
+グランドカノニカル、BackFlow、N 体項、`InUpdateWeight`、`reweight=1`、
+FSZ、複素数ランナー、RBM、doublon-holon、変分 OptTrans、Lanczos、
+MPI 分割には CPU 版を使用してください。GPU での最適化では
+`DSROptStepDt < 0` の対角化も対象外です。
 詳細な対応範囲と転送境界は [英語版](../en/gpu.md) に記載しています。
 
 乱数は検証環境の CUDA.jl 6.4.2 では cuRAND の XORWOW を使います。
 提案ごとに UInt32 を5語 GPU 上で生成し、無効・棄却された提案でも固定の5語を消費します。
 CPU の SFMT と同じ seed でも軌跡は一致しません。
-共通の UInt32 列を渡す CPU oracle との比較、観測量・微分・SR 更新の比較、
+共通の UInt32 列を渡す CPU 版との比較、観測量・微分・SR 更新の比較、
 20ステップの同一実装再現性と将来の整数乱数列の一致で検証します。
 
+## C mVMC 1.5.0 との比較
+
+`test/gpu/mvmc150.jl` は C 版が採用した電子配置を GPU に渡します。
+Hubbard・Heisenberg・Kondo の実数鎖それぞれで、8 配置の局所エネルギーと
+1 体・直接 2 体・積形式 2 体 Green 関数、PhysCal の平均値を比較します。
+別の 32 配置で直接 SR を 1 回実行し、エネルギーと更新後の全パラメータを比較します。
+この検査は GPU テスト一式に含まれ、C 版のインストールは不要です。
+
 ```sh
-JULIA_MVMC_GPU_DEVICE=0 julia +1.13.1 --project=test/gpu test/gpu/runtests.jl
+JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/runtests.jl
 JULIA_MVMC_GPU_DEVICE=1 JULIA_MVMC_GPU_PROFILE=1 \
-  julia +1.13.1 --project=test/gpu test/gpu/benchmark.jl
+  julia +1.13.5 --project=test/gpu test/gpu/benchmark.jl
+```
+
+## 2 台の GPU での検証
+
+```sh
+JULIA_MVMC_GPU_WALKERS=256 julia +1.13.5 --threads=2,0 --project=test/gpu test/gpu/benchmark_multi_gpu.jl
 ```
 
 2台ある場合は GPU 0 をデバッグ、GPU 1 をベンチマークに分けられます。
 最適化・PhysCal ランナー自体は1台の GPU で実行します。
 `test/gpu/benchmark_multi_gpu.jl` は同じ固定配置バッチを2台に分割し、
 永続的な Julia worker で並列に観測量・微分を計算します。
-この計測は分散 SR や Monte Carlo 全体の高速化率ではありません。
+Julia 1.13.5、CUDA.jl 6.4.2、GeForce RTX 3060 を 2 枚使い、128 サイトの
+Hubbard 鎖の 256 配置を等分して CPU 版と比較しました。
+`abs(gpu - cpu) / max(1, abs(gpu), abs(cpu))` の最大値は、観測量 262,400 個で
+`2.37e-11`、微分 197,632 個で `6.00e-11` でした。
+どちらも判定基準の `1e-9` を満たしています。
 ウォームアップ後の同期済み計測と
 CUPTI によるループ内転送の検査を行い、[測定結果](../en/gpu_benchmark.md) に記録します。
 小さなバッチでは起動・計算のコストが効くため、GPU を使えば常に高速になるとは限りません。

@@ -32,7 +32,8 @@
 | SpinJastrow | `SpinJastrow` と `InSpinJastrow` を読み、実数パラメータでスピン密度の積を指数に加える。SR と再開ファイルでは Jastrow の直後に置く。[テスト](../test/integration/spinjastrow.jl) |
 | Twist | `Lattice` と `Twist` を使った期待値測定。実部、虚部、絶対値、偏角を `zvo_twist_001.dat` などに出力する。[テスト](../test/integration/twist.jl) |
 | greenr2k | 一体相関、密度・スピン構造因子の Fourier 変換と標準誤差、FermiSurfer 向けデータの出力 |
-| その他 | MPI の全組み合わせの同等性は未確認。GPU の全機能は未検証 |
+| GPU | 実数・Sz 保存系の直接 SR と PhysCal を [C 版の電子配置で比較](src/ja/gpu.md)。複素数ランナー、グランドカノニカル、BackFlow、Lanczos、N 体項などは CPU 版で実行 |
+| その他 | MPI の全組み合わせの同等性は未確認 |
 
 ## 1.4.0 の入力から移行する場合
 
@@ -519,6 +520,13 @@ S=2 の安定化推定には `-DMVMC_GC_REFINEMENT=ON` でビルドし、`MVMC_1
 Power-Lanczos 第2ステップの動作を確認した。
 [性能比較](../benchmark/results/mvmc150.md) は Julia ネイティブの CPU 計算だけを対象とした。
 
+GPU は Julia 1.13.5、CUDA.jl 6.4.2、GeForce RTX 3060 で検証した。
+Hubbard・Heisenberg・Kondo の実数鎖で、C 版が採用した電子配置を
+[参照データ](../test/gpu/reference/mvmc150/README.md)として再生した。
+各配置で比較した局所エネルギーと Green 関数は合計 1,760 個で、
+最大絶対差は `5.33e-15`。直接 SR を 1 回実行した後の 109 パラメータでは
+最大絶対差が `5.99e-9` だった。GPU と C 版の乱数生成器と連鎖は異なる。
+
 ## 追加監査
 
 リリースノートの機能追加、修正と移行時の注意を、対応する C 版の読み込み・実行・出力処理と比較した。
@@ -538,4 +546,4 @@ Power-Lanczos 第2ステップの動作を確認した。
 | 一般軌道の MPI 分割 | `NSPGaussLeg=1` の並進射影で、直接法 SR と通常の物理量測定を分割できる。実数・複素数ともに 3 射影点を 1・2・4 ランクへ分配し、空の担当範囲を含むケースを検証。[テスト](../test/mpi/mpi_direct_sr_150.jl) |
 | MPI | 直接法の独立連鎖で 2・4 ランクの最適化と物理量出力を比較。分割実行の対応範囲と計測条件は上記および性能記録を参照 |
 | 上流固有の変更 | C のビルド・ABI、StdFace のビルド、配布用 tarball の変更は Julia 本体への移植対象に含めていない。別プログラムは該当する上流版を使用する |
-| 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量、GPU |
+| 未検証の範囲 | 非標準の射影・複数の相関因子と MPI の組み合わせ、全 RBM 種別、巨大な配置空間でのメモリ使用量 |

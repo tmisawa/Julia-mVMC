@@ -72,6 +72,18 @@ expectedO = hcat(last.(reference)...)
 println("GPU_two_devices_wall_min_median_max_s=",(minimum(values),sort(values)[3],maximum(values)))
 println("CPU_single_thread_min_median_max_s=",(minimum(cpu_times),sort(cpu_times)[3],maximum(cpu_times)))
 println("max_observable_error=",maximum(abs,actual-expected)," max_derivative_error=",maximum(abs,actualO-expectedO))
+# A near-cancelling projected overlap can produce large local energies.
+# Give the scale of the largest absolute difference and report the error
+# normalized by the same mixed absolute/relative criterion used below.
+function report_error(label, actual, expected)
+    difference = abs.(actual .- expected)
+    index = argmax(difference)
+    scaled = maximum(difference ./ max.(1.0, abs.(actual), abs.(expected)))
+    println(label, " count=", length(actual), " max_scaled_error=", scaled,
+            " at_max_abs_gpu=", actual[index], " at_max_abs_cpu=", expected[index])
+end
+report_error("observables", actual, expected)
+report_error("derivatives", actualO, expectedO)
 bad = findall(.!isapprox.(actual,expected;atol=1e-9,rtol=1e-9))
 badO = findall(.!isapprox.(actualO,expectedO;atol=1e-9,rtol=1e-9))
 println("mismatched_observables=",length(bad)," mismatched_derivatives=",length(badO))
