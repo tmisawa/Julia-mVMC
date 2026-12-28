@@ -21,7 +21,7 @@ on combining features and the available diagnostics.
 | Lanczos | ✅ Verified for supported PhysCal paths | Native CPU `NLanczosMode = 1/2` on spin-conserving inputs. Set `NLanczosMode = 1` and `NLanczosStep = 2` for quadratic Power-Lanczos on supported electron and spin models. Use `NLanczosEstimatorMode = 1` for stabilized Power-Lanczos. The default classic support test requires at least 32 valid samples. |
 | Projected sectors | Native CPU | t-J and doublon-only measurements and direct SR on paths 4, 5 and 6 with antiparallel pairing. |
 | BackFlow | Native CPU | Signed bonds, compact or full groups, measurements, direct SR and first-step Power-Lanczos. |
-| CUDA | Verified for real, spin-conserving chains | [Fixed-configuration C comparisons](test/gpu/reference/mvmc150/README.md) cover PhysCal and direct SR on Hubbard, Heisenberg and Kondo chains, including the 128-site Hubbard kernels. CUDA and C use different random streams. |
+| CUDA | Verified for real, spin-conserving chains | [Comparisons with C](test/gpu/reference/mvmc150/README.md) cover Metropolis decisions, PhysCal and direct SR on Hubbard, Heisenberg and Kondo chains, including the 128-site Hubbard kernels. CUDA and C use different random streams. |
 | MPI parallelization | 🧪 Partially verified / smoke-tested | Direct SR and normal Green measurements support multiple OptTrans sectors with spin-conserving or general orbitals. Spin-conserving Lanczos can also split multiple OptTrans sectors. FSZ first-step Lanczos distributes samples within each chain and requires OptTrans off. FSZ has no spin projection. SR-CG requires `NSplitSize = 1`. |
 
 The [command-line guide](docs/mvmc-1.5.0.md) covers Expert and MultiDef jobs,

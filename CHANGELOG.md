@@ -53,12 +53,16 @@
   rejected proposals and two-electron moves. This fixes rounding
   differences in `sDiagMax` and SR-CG iteration counts for the reweighted
   Hubbard and GeneralRBM regression inputs.
+- Use the overlap ratio in all CUDA Metropolis kernels. A fixed offset
+  previously made moves between tiny overlaps too likely to be accepted.
 - Reject unsupported grand-canonical, BackFlow and reweighted runs on CUDA.
   Reject diagonalization in CUDA optimization. Check physical observables
   and direct SR against C mVMC 1.5.0 for three real chain models. Test all
   occupations of these small chains and provide a 20-step SR replay check.
   Compare the 128-site Hubbard CUDA kernels with C over five direct SR
   updates and eight configurations for physical measurements.
+  Replay C Metropolis decisions with recorded proposals and uniforms on
+  the small chains and on 128 sites.
 - Preserve nonzero pairing parameters at and below `1e-14` in Slater
   matrices. Tiny restart amplitudes can determine which particle sectors
   are accessible after momentum projection.

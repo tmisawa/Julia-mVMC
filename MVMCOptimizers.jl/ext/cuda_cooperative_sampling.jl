@@ -105,9 +105,7 @@ function cooperative_sampling_kernel!(s, tape, exchange_fraction)
         if move[1] != 0
             ip = cooperative_overlap!(s,b)
             if lane == 1
-                logratio = 2*(values[3]-values[2]+log(abs(ip)+1e-100)-log(abs(values[1])+1e-100))
-                u = Float64(tape[5,b,step])/4294967296.0
-                if ip != 0 && log(u) < logratio
+                if accept_metropolis(values[1], ip, values[3]-values[2], tape[5,b,step])
                     values[1] = ip
                     values[2] = values[3]
                     s.accepted[b] += 1

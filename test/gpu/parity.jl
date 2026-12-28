@@ -92,7 +92,7 @@ end
                 cfg[i,b] = rj
                 exchange && (cfg[j,b] = ri)
                 new = cpu_overlap(data,c,cfg[:,b])
-                logratio = 2*(new.logcorr-old.logcorr+log(abs(new.ip)+1e-100)-log(abs(old.ip)+1e-100))
+                logratio = 2*(new.logcorr-old.logcorr+log(abs(new.ip))-log(abs(old.ip)))
                 u = Float64(tape[5,b,1])/4294967296.0
                 if new.ip != 0 && log(u) < logratio
                     expected_accepted[b] = 1

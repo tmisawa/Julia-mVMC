@@ -331,9 +331,7 @@ function cached_sampling_kernel!(s,c,tape,exchange_fraction,empty_destinations,
             end
             sync_threads()
             if lane==1
-                logratio=2*(values[3]-values[2]+log(abs(values[4])+1e-100)-log(abs(values[1])+1e-100))
-                u=Float64(tape[5,b,step])/4294967296.0
-                if values[4]!=0 && log(u)<logratio
+                if accept_metropolis(values[1], values[4], values[3]-values[2], tape[5,b,step])
                     values[1]=values[4];values[2]=values[3]
                     s.accepted[b]+=1
                     c.accepted_since_refactor[b]+=1

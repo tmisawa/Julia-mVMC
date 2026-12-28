@@ -18,6 +18,54 @@ function cache_test_state(ns,cfg,slater)
         CUDA.zeros(Float64,2ne,2ne,batch),nothing)
 end
 
+@testset "A change of normalization leaves the Metropolis probability invariant" begin
+    # Zero and nonfinite amplitudes need explicit handling. The division
+    # can also overflow or underflow while the total log weight is finite.
+    half = 0x80000000
+    @test !GPU.accept_metropolis(1.0, 0.0, 0.0, 0x00000000)
+    @test GPU.accept_metropolis(0.0, 1e-200, 0.0, half)
+    @test !GPU.accept_metropolis(1.0, Inf, 0.0, half)
+    @test !GPU.accept_metropolis(NaN, 1.0, 0.0, half)
+    @test GPU.accept_metropolis(1e200, 1e-200, 922.0, half)
+    @test !GPU.accept_metropolis(1e-200, 1e200, -922.0, half)
+    for (ns, exponent) in ((6, -160), (64, -15), (128, -8))
+        ne = ns ÷ 2
+        # Pair each up-spin electron with one down-spin electron. The
+        # proposed hop replaces the first row and column by half their
+        # original values. Without correlations the probability is
+        # 1/4. A positive Gutzwiller parameter favors the new doublon.
+        cfg = repeat(Int32.(0:ns-1), 1, 3)
+        packet = zeros(UInt32, 5, 3, 1)
+        packet[3,:,:] .= ne
+        packet[5,:,1] .= (0x20000000, 0x40000000, 0x80000000)
+        for scale in (1.0, exp2(Float64(exponent))), cached in (false, true), g in (0.0, 0.1)
+            slater = zeros(2ns, 2ns, 2)
+            for q in 1:2, i in 1:ne
+                j = ns + ne + i
+                slater[i,j,q] = scale
+                slater[j,i,q] = -scale
+                if i == 1
+                    slater[ne+1,j,q] = scale / 2
+                    slater[j,ne+1,q] = -scale / 2
+                end
+            end
+            state = cache_test_state(ns, cfg, slater)
+            fill!(state.parameters, g)
+            gpu_wavefunctions!(state)
+            old = Array(state.overlaps)
+            @test all(isfinite, old) && all(!iszero, old)
+            cache = cached ? GPU.GPUSamplingCache(state) : nothing
+            gpu_sample!(state; steps=1, tape=CuArray(packet), cache)
+            accepted = [true, g > 0, false]
+            trial = copy(cfg)
+            trial[1,accepted] .= ne
+            @test Array(state.accepted) == accepted
+            @test Array(state.configurations) == trial
+            @test Array(state.overlaps) ./ old ≈ ifelse.(accepted, 0.5, 1.0)
+        end
+    end
+end
+
 @testset "Resident hopping inverse cache preserves fixed control paths" begin
     for ns in (64,128)
         ne,batch=ns÷2,4

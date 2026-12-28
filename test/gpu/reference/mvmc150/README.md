@@ -98,3 +98,65 @@ The PhysCal comparison uses the optimized C checkpoint on both sides.
 It checks each of eight local energies, all requested one-body and
 two-body Green functions, and their means. The test checks the 8,200
 individual values and the 1,025 means to an absolute tolerance of `1e-9`.
+
+## Replay the C Metropolis decisions
+
+The optional [sampler test](verify_sampler.jl) exercises each kernel with
+the actual proposals and acceptance uniforms from C. Use another copy of
+the recording build above. Keep the `saveEleConfig` hook. In
+`src/mVMC/vmcmake_real.c`, insert the following block immediately before
+the outer `outStep` loop in `VMCMakeSample_real`.
+
+```c
+{
+  FILE *fp = fopen("sample-index.txt", "a");
+  if (!fp) abort();
+  fprintf(fp, "-1");
+  for (int j = 0; j < Nsize; ++j) fprintf(fp, " %d", TmpEleIdx[j]);
+  fprintf(fp, "\n");
+  fclose(fp);
+}
+```
+
+In the same function, insert the following block after **each** of the two
+`SamplerRepairProposal` calls for hopping and exchange.
+
+```c
+{
+  FILE *fp = fopen("sample-index.txt", "a");
+  if (!fp) abort();
+  int ex = updateType == EXCHANGE;
+  fprintf(fp, "%d %d %d %d %.0f %d\n", ex ? -3 : -2, mi, s,
+          ex ? mj : rj, uniform * 4294967296.0, accepted);
+  fclose(fp);
+}
+```
+
+Rebuild this serial C executable. Use it only for the sampler test.
+The other scripts expect the recording file to contain only saved samples.
+
+```sh
+julia --project=test/gpu test/gpu/reference/mvmc150/verify_sampler.jl \
+  /path/to/original/vmc.out /path/to/sampler-recording/vmc.out
+```
+
+The negative tags identify the initial configuration, a hop and an
+exchange. The C acceptance uniform is a 32-bit word divided by `2^32`,
+so the recording recovers the word exactly. Proposals discarded by C
+before the Metropolis test consume no entry. The test checks the numerical
+C files against the original build and reconstructs every retained sample
+from the recorded decisions.
+
+The GPU receives the initial state and proposal words. It computes the
+acceptance decisions independently. For each proposal the test checks
+that decision and every electron label. A second run in one kernel launch
+checks the total number accepted and the final configuration.
+
+- The three small chains exercise full refactorization and inverse updates
+  over the warm-up and 32 samples.
+- The 128-site Hubbard chain exercises immediate and delayed updates over
+  the warm-up and 300 samples. Each recorded destination is converted to
+  its rank among the empty sites of that spin, as expected by this kernel.
+
+Replay controls the proposals and the uniforms. Production runs still
+use independent CUDA random streams.

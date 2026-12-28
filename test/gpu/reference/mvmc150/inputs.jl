@@ -1,6 +1,16 @@
 # Use existing Expert inputs and checkpoints. Only change the run lengths
 # and switch off Lanczos so C and CUDA measure the same observables.
 const models = ("hubbard_chain_real", "heisenberg_chain_real", "kondo_chain_real")
+const large_input = joinpath(@__DIR__, "..", "..", "..", "..", "benchmark",
+                             "cuda", "inputs", "hubbard_chain_L128")
+
+function large_optimization_input(dir, steps)
+    cp(large_input, dir)
+    path = joinpath(dir, "modpara.def")
+    write(path, replace(read(path, String),
+        r"(?m)^NSROptItrStep\s+.*$" => "NSROptItrStep $steps",
+        r"(?m)^NSROptItrSmp\s+.*$" => "NSROptItrSmp 1"))
+end
 
 function fixed_input(f, model, phys; steps=1)
     ref = joinpath(@__DIR__, "..", "..", "..", "integration", "reference", model)

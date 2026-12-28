@@ -142,6 +142,12 @@ Tests compare every proposal/acceptance step on 20-step shared-tape paths, exact
 configuration/draw packets, numerically close overlaps/observables/SR updates,
 solver residuals and 20-step same-implementation production repeatability.
 
+The Metropolis kernels use the ratio of nonzero overlaps. A fixed additive
+offset can bias the result when both overlaps are small. Tests at 6, 64
+and 128 sites scale the entire pairing matrix while holding the proposal
+and acceptance words fixed. They also check the strict rejection at a draw
+equal to the acceptance probability.
+
 The C mVMC 1.5.0 test replays the configurations that the C sampler retained
 for real Hubbard, Heisenberg and Kondo chains. It checks eight separate
 measurements per model, including each local energy and all three types
@@ -167,6 +173,13 @@ per direct SR update for five steps. The test carries CUDA's own parameters
 forward. For PhysCal, both sides start from the same C checkpoint and compare
 the local energies and one-body and direct two-body Green functions on eight
 configurations, as well as the means.
+
+`test/gpu/reference/mvmc150/verify_sampler.jl` also checks the actual
+Metropolis decisions against C. Its recording build requires two extra
+hooks, described in `test/gpu/reference/mvmc150/README.md`. On two RTX 3060
+devices tested separately, all decisions and electron labels matched for
+824 proposals on the small chains and 39,680 on the large chain. The
+large-chain check covers immediate and delayed inverse updates.
 
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero

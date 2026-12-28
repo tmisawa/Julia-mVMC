@@ -6,14 +6,7 @@ const GPU = Base.get_extension(MVMCOptimizers, :MVMCCUDAExt)
 CUDA.device!(parse(Int, get(ENV, "JULIA_MVMC_GPU_DEVICE", "0")))
 CUDA.allowscalar(false)
 
-const large_input = joinpath(@__DIR__, "..", "..", "..", "..", "benchmark",
-                             "cuda", "inputs", "hubbard_chain_L128")
-
 function large_optimization(dir, binaries)
-    path = joinpath(dir, "modpara.def")
-    write(path, replace(read(path, String),
-        r"(?m)^NSROptItrStep\s+.*$" => "NSROptItrStep 5",
-        r"(?m)^NSROptItrSmp\s+.*$" => "NSROptItrSmp 1"))
     cfg = Int32.(stack(record_samples(dir, binaries...)))
     data, _ = GPU.prepared_gpu_data(joinpath(dir, "namelist.def"))
     history = stack(rows(joinpath(dir, "output", "zvo_var_001.dat")))
@@ -74,7 +67,7 @@ const binaries = reference_binaries(ARGS)
 @testset "C mVMC 1.5.0 and CUDA on the 128-site Hubbard chain" begin
     mktempdir() do tmp
         opt, phys = joinpath(tmp, "opt"), joinpath(tmp, "phys")
-        cp(large_input, opt)
+        large_optimization_input(opt, 5)
         large_optimization(opt, binaries)
         # Measure the same C checkpoint to isolate the estimators.
         cp(large_input, phys)
