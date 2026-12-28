@@ -62,6 +62,10 @@
 - Preserve nonzero pairing parameters at and below `1e-14` in Slater
   matrices. Tiny restart amplitudes can determine which particle sectors
   are accessible after momentum projection.
+- Scale the inverse residual by the matrix norms before triggering an
+  early refactorization in blocked sampling. This preserves SR-CG
+  diagnostics on independent MPI chains while retaining an absolute
+  limit on the error.
 - Apply the full sample weight to SR-CG derivative averages when
   `reweight = 1`, including real and complex stored samples.
 - Form the complex direct-SR matrix from stored derivatives with the
