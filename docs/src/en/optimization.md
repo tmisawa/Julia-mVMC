@@ -48,7 +48,10 @@ overflows. An exchange or pair spin flip always fits as a single proposal,
 including at width 1. The sampler evaluates each proposed Pfaffian relative
 to the start of the block. It undoes rejected changes before the next proposal.
 Tiny or nonfinite ratios and large inverse residuals trigger full factorization.
-Smaller accumulated errors are corrected when the sampler publishes the inverse.
+For a residual between `1e-10` and `sqrt(eps(Float64))`, the sampler also
+checks its size relative to the product of the infinity norms of the inverse
+and the changed columns. It corrects small accumulated errors when publishing
+the inverse.
 
 The comparison in `benchmark/compare_blocked_150.jl` checks every numerical
 field of `zvo_SRinfo.dat` against C mVMC 1.5.0, including `sDiagMax` and

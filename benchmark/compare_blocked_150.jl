@@ -16,9 +16,9 @@ end
 
 # The ten-site case follows the upstream RealRBM_sr_reweight input. The
 # six-site case uses two hidden units and alternating optimization flags.
-function general_rbm!(dir, split_run)
-    hidden, couplings = split_run ? (2, 6) : (1, 4)
-    physical = split_run ? ["$i $s" for i in 0:5 for s in 0:1] :
+function general_rbm!(dir, six_sites)
+    hidden, couplings = six_sites ? (2, 6) : (1, 4)
+    physical = six_sites ? ["$i $s" for i in 0:5 for s in 0:1] :
                            ["$i $s" for s in 0:1 for i in 0:9]
     pairs = ["$p $k" for p in physical for k in 0:hidden-1]
     list = joinpath(dir, "namelist.def")
@@ -34,13 +34,13 @@ function general_rbm!(dir, split_run)
                 println(io, label, " ", (i-1) % count)
             end
             for k in 0:count-1
-                println(io, k, " ", split_run ? 1 - k % 2 : 1)
+                println(io, k, " ", six_sites ? 1 - k % 2 : 1)
             end
         end
     end
-    split_run && reverse!(entries)
+    six_sites && reverse!(entries)
     write(list, join(entries, "\n"), "\n")
-    if split_run
+    if six_sites
         file = joinpath(dir, "initial.def")
         params = split(read(file, String))
         offset = 3 * (2 + 2 + 5)  # energy, Gutzwiller and Jastrow triples
@@ -59,7 +59,7 @@ end
 function compare_blocked(binary, case, width)
     root = dirname(@__DIR__)
     fixture = case == :rbm ? "general_rbm_cmp" : "hubbard_chain_real"
-    ranks = case == :split ? 2 : 1
+    ranks = case == :chains ? 4 : case == :split ? 2 : 1
     steps = case == :cg ? 1 : 4
     println("Running $case with block width $width and $ranks MPI rank(s)")
     flush(stdout)
@@ -70,10 +70,13 @@ function compare_blocked(binary, case, width)
             set_parameters!(c; NSROptItrStep=1, NSROptItrSmp=1, DSROptStepDt=0.01,
                             NSRCG=2, reweight=1)
         else
-            general_rbm!(c, case == :split)
+            general_rbm!(c, ranks > 1)
+            if case == :chains
+                set_parameters!(c; NSplitSize=1, NSRCG=1, NSROptCGMaxIter=512)
+            end
         end
         cp(c, jl)
-        args = case == :split ? ["namelist.def", "initial.def"] : ["namelist.def"]
+        args = ranks > 1 ? ["namelist.def", "initial.def"] : ["namelist.def"]
         tool = joinpath(root, "tool", "vmc.jl")
         native = `$(Base.julia_cmd()) -t1 --project=$root $tool`
         for (dest, exe) in ((c, `$binary`), (jl, native))
@@ -96,7 +99,7 @@ function main(args)
     isfile(binary) || error("Missing C executable at $binary")
     version = readchomp(`$(MPI.mpiexec()) -n 1 $binary -v`)
     occursin(r"^mVMC version 1\.5\.0(\s|$)", version) || error("Unexpected version: $version")
-    for (case, width) in ((:cg, 1), (:cg, 2), (:rbm, 2), (:split, 4))
+    for (case, width) in ((:cg, 1), (:cg, 2), (:rbm, 2), (:split, 4), (:chains, 2))
         compare_blocked(binary, case, width)
     end
 end

@@ -291,13 +291,18 @@ function block_merge!(b::PfaffianBlock{T}, plane, q) where {T}
     for j in 1:k
         P[b.pending[j],j] -= 1
     end
-    # Refactoring at roundoff level in the middle of a sampling interval
-    # changes the next ratio. Refresh those planes at the sampler boundary.
-    # Large or nonfinite residuals still require an immediate rebuild.
+    # Refresh accumulated roundoff at the sampler boundary. Refactoring
+    # in the middle of an interval changes the next Pfaffian ratio.
     residual = maximum(abs, P)
     b.refresh[plane] |= residual > 64eps(Float64) * n
-    # Only an explicit C comparison preserves finite residuals this large.
-    return b.replay ? isfinite(residual) : residual <= 1e-10
+    b.replay && return isfinite(residual)
+    tolerance = 1e-10
+    residual <= tolerance && return true
+    residual <= sqrt(eps(Float64)) || return false
+    # B*Q can cancel large terms. In this narrow range check the
+    # normwise residual of the changed columns before rebuilding.
+    scale = opnorm(B, Inf) * opnorm(Q, Inf)
+    return isfinite(scale) && opnorm(P, Inf) <= tolerance * scale
 end
 
 function block_merge_pending!(b)

@@ -39,9 +39,10 @@ julia --project=. benchmark/compare_blocked_150.jl /path/to/blocked/vmc.out
 ```
 
 The script runs C and Julia in separate temporary directories. It exercises
-reweighted diagonal SR-CG at widths 1 and 2, the ten-site real GeneralRBM
-at width 2, and a six-site GeneralRBM with two MPI ranks and `NSplitSize=2`
-at width 4. It requires exact numeric equality in every `zvo_SRinfo.dat`
+reweighted diagonal SR-CG at widths 1 and 2 and the ten-site real GeneralRBM
+at width 2. A six-site GeneralRBM runs with two MPI ranks sharing one chain
+at width 4 and four independent chains (`NSplitSize=1`, `NSRCG=1`) at width 2.
+It requires exact numeric equality in every `zvo_SRinfo.dat`
 column, including `sDiagMax` and the SR-CG iteration count. Energy, parameter
 history and the final parameter file use the Standard comparison tolerances.
 The report also counts unequal values within tolerance. The diagnostic check

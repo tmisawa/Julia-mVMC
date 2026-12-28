@@ -173,6 +173,40 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
         end
     end
 
+    @testset "Scale of the inverse residual" begin
+        # One hop doubles the first row of the pairing matrix. Only
+        # the small gap makes the two rows nearly proportional.
+        for T in (Float64, ComplexF64), gap in (1.0, 1/1024), error in (2e-9, 2e-7)
+            data = ExpertModeData()
+            data.modpara = ModParaParameters(nsite=3, nelec=2, nsp_gauss_leg=1, nmp_trans=1)
+            state = M.VMCOptimizationState(3, 2, 0, 0, 1, 1, T === ComplexF64, false)
+            sm = state.slater_matrix
+            slater = T === Float64 ? sm.slater_elm_real : sm.slater_elm
+            A = zeros(T, 6, 6)
+            A[1:3,4:5] = T[1 1; 1 1+gap; 2 2]
+            slater .= vec(transpose(A) - A)
+            idx = [0, 1, 0, 1]
+            factor! = T === Float64 ? M.calculate_m_all_real! : M.calculate_m_all_fcmp!
+            @test factor!(idx, 1, 2, data, state) == 0
+            b = withenv("VMC_BLOCK_UPDATE_SIZE" => "1") do
+                M.sampler_block(T, data, state, 1, 2, idx, nothing)
+            end
+            pf = similar(b.pf)
+            M.block_propose!(b, pf, [2, 1, 0, 1], nothing)
+            b.H[1,1,1] += error  # perturb the contraction before merging
+            M.block_accept!(b, pf)
+            delayed = gap < 1 && error == 2e-9
+            @test only(b.refresh) == delayed
+            labels = [3, 2, 4, 5]
+            B = M.block_inverse(b, 1)
+            S = (transpose(A) - A)[labels,labels]
+            @test (maximum(abs, B*S - I) > 1e-10) == delayed
+            M.block_flush!(b)
+            @test !only(b.refresh)
+            @test maximum(abs, B*S - I) < 1e-10
+        end
+    end
+
     @testset "Block-relative ratios and rejected proposals" begin
         function two_electron_block(T, x, limit)
             data = ExpertModeData()
