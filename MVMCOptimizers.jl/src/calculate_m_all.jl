@@ -18,6 +18,7 @@ include("ordinary_real_factor.jl")
 include("ordinary_real_inverse.jl")
 include("ordinary_complex_inverse.jl")
 include("ordinary_complex_factor.jl")
+include("block_replay.jl")
 
 # mVMC 1.5.0 matrix.c (#188). Full factorization also tests the links
 # *between* 2x2 pairs. A zero link need not make the matrix singular.
@@ -128,7 +129,7 @@ function calculate_m_all_child_fcmp!(
     # LTL decomposition (upper triangular)
     # M_ZSKTRF("U", "N", &n, invM, &lda, iwork, bufM, &nsq, &info)
     # Ordinary C upper/normal factor: IZAMAX, native quotient and ZSKR2 order.
-    info = _ordinary_zsktf2_c_order!(inv_m, iwork)
+    info = _full_skew_factor!(inv_m, iwork, m_work)
     _full_skew_usable(info, inv_m) || return info
 
     # Calculate Pfaffian using utu2pfa from LTL-decomposed matrix
@@ -543,7 +544,7 @@ function calculate_m_all_child_real!(
     # LTL decomposition (upper triangular)
     # M_DSKTRF("U", "N", &n, invM, &lda, iwork, bufM, &nsq, &info)
     # Private scalar DSKTF2 preserves the C rank-2 operation order.
-    info = _ordinary_dsktf2_c_order!(inv_m, iwork)
+    info = _full_skew_factor!(inv_m, iwork, m_work)
     _full_skew_usable(info, inv_m) || return info
 
     # Calculate Pfaffian using utu2pfa from LTL-decomposed matrix

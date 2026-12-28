@@ -38,6 +38,11 @@ function _ordinary_utu2inv_complex_c_order!(n::Int, A::AbstractMatrix{ComplexF64
         vt[i] = -A[i,i+1]
     end
     _ordinary_sktdsmx_complex_c_order!(n,vt,M,A)
+    panel_trmmt = n > _ORDINARY_TRMMT_PANEL && _C_BLOCK_REPLAY_WIDTH[] > 0
+    if panel_trmmt
+        _ordinary_trmmt_upper!(M, A, n)
+        _ordinary_fill_lower_from_upper_skew!(A, n)
+    end
     for j in 1:n
         target=ipiv[j]
         if target != j
@@ -46,7 +51,9 @@ function _ordinary_utu2inv_complex_c_order!(n::Int, A::AbstractMatrix{ComplexF64
             end
         end
     end
-    LinearAlgebra.BLAS.trmm!('L','U','T','U',1.0+0.0im,M,A)
+    if !panel_trmmt
+        LinearAlgebra.BLAS.trmm!('L','U','T','U',1.0+0.0im,M,A)
+    end
     for i in 1:n
         target=ipiv[i]
         if target != i

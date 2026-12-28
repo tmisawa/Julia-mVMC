@@ -52,6 +52,13 @@ copyright (C) Dept. Phys., Univ. Tokyo. The Julia port retains the MPL-2.0
 notice. The full license is in
 [`ordinary_real_inverse.LICENSE`](MVMCOptimizers.jl/src/ordinary_real_inverse.LICENSE).
 
+The panel factorization in `MVMCOptimizers.jl/src/block_replay.jl` adapts
+Michael Wimmer's DSKTRF, ZSKTRF, DLASKTRF and ZLASKTRF in
+[PFAPACK](https://github.com/issp-center-dev/mVMC/tree/v1.5.0/src/pfapack/fortran).
+The LAPACK-style BSD license notices are reproduced in
+[`ordinary_real_factor.LICENSE`](MVMCOptimizers.jl/src/ordinary_real_factor.LICENSE)
+and [`ordinary_complex_factor.LICENSE`](MVMCOptimizers.jl/src/ordinary_complex_factor.LICENSE).
+
 ## C mVMC reference (test fixtures, NOT source)
 
 Julia-mVMC ships the following fixtures in `test/integration/reference/`

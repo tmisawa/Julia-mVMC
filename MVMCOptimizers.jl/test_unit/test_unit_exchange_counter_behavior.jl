@@ -93,6 +93,14 @@ function exchange_counter_originals()
         # save blocks from 0c4a959 without changing the proposal or RNG code.
         @test count("_save_sample!(", body) == 1
         real_mode = name == "vmc_make_sample_real!"
+        # Restore the two original weight expressions from the scoped C
+        # comparison helpers. Keep both historical hashes unchanged.
+        weight = real_mode ? "_real_hop_weight(x, log_ip_new, log_ip_old)" :
+            "_sampler_exp(2.0 * real(x + log_ip_new - log_ip_old))"
+        original_weight = real_mode ? "exp(2.0 * (x + log_ip_new - log_ip_old))" :
+            "exp(2.0 * real(x + log_ip_new - log_ip_old))"
+        @test count(weight, ordinary) == 2
+        ordinary = replace(ordinary, weight => original_weight)
         kind = real_mode ? "real" : "complex"
         saved = read(joinpath(@__DIR__, "fixtures", "exchange_save_$kind.txt"), String)
         # The historical implementation materialized all initial inverses

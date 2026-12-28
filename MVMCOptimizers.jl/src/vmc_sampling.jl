@@ -2407,7 +2407,7 @@ function vmc_make_sample!(
                 if use_rbm
                     x += real(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, rbm_plan))
                 end
-                w = exp(2.0 * real(x + log_ip_new - log_ip_old))
+                w = _sampler_exp(2.0 * real(x + log_ip_new - log_ip_old))
                 if !isfinite(w)
                     w = -1.0  # Should be rejected
                 end
@@ -2583,7 +2583,7 @@ function vmc_make_sample!(
                 if use_rbm
                     x += real(log_rbm_ratio(rbm_cnt_new, rbm_cnt_old, rbm_plan))
                 end
-                w = exp(2.0 * real(x + log_ip_new - log_ip_old))
+                w = _sampler_exp(2.0 * real(x + log_ip_new - log_ip_old))
                 if !isfinite(w)
                     w = -1.0  # Should be rejected
                 end
@@ -2840,7 +2840,7 @@ function calculate_m_all_fsz!(
         buf_m = thread_ws.buf_m_complex
 
         # C's full skew factorization is shared by the two spin layouts.
-        info = _ordinary_zsktf2_c_order!(inv_m, iwork)
+        info = _full_skew_factor!(inv_m, iwork, buf_m)
         _full_skew_usable(info, inv_m) || return info
 
         # Calculate Pfaffian using utu2pfa(n, a, lda, ipiv)
@@ -3437,7 +3437,7 @@ function vmc_make_sample_fsz!(
 
                 # Metropolis criterion
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
-                w = exp(2.0 * (x + real(log_ip_new - log_ip_old)))
+                w = _sampler_exp(2.0 * (x + real(log_ip_new - log_ip_old)))
                 if !isfinite(w)
                     w = -1.0
                 end
@@ -3571,7 +3571,7 @@ function vmc_make_sample_fsz!(
                 )
 
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
-                w = exp(2.0 * (x + real(log_ip_new - log_ip_old)))
+                w = _sampler_exp(2.0 * (x + real(log_ip_new - log_ip_old)))
                 if !isfinite(w)
                     w = -1.0
                 end
@@ -3704,7 +3704,7 @@ function vmc_make_sample_fsz!(
                 )
 
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
-                w = exp(2.0 * (x + real(log_ip_new - log_ip_old)))
+                w = _sampler_exp(2.0 * (x + real(log_ip_new - log_ip_old)))
                 if !isfinite(w)
                     w = -1.0
                 end
@@ -4375,7 +4375,7 @@ function calculate_m_all_fsz_real!(
                 slater_offset + rsi * n_site2 + rsj + 1
             ]
         end
-        info = _ordinary_dsktf2_c_order!(inv_m, thread_ws.iwork)
+        info = _full_skew_factor!(inv_m, thread_ws.iwork, thread_ws.buf_m_real)
         _full_skew_usable(info, inv_m) || return info
         pfaff = utu2pfa(n_size, inv_m, n_size, thread_ws.iwork)
         !isfinite(pfaff) && return qp_local
@@ -5373,7 +5373,7 @@ function vmc_make_sample_real!(
                     update_rbm_cnt_hopping!(rbm_new, rbm_old, ri, rj, s, rbm_plan)
                     x += real(log_rbm_ratio(rbm_new, rbm_old, rbm_plan))
                 end
-                w = exp(2.0 * (x + log_ip_new - log_ip_old))
+                w = _real_hop_weight(x, log_ip_new, log_ip_old)
                 if !isfinite(w)
                     w = -1.0  # Should be rejected
                 end
@@ -5540,7 +5540,7 @@ function vmc_make_sample_real!(
                     update_rbm_cnt_hopping!(rbm_new, rbm_new, rj, ri, t, rbm_plan)
                     x += real(log_rbm_ratio(rbm_new, rbm_old, rbm_plan))
                 end
-                w = exp(2.0 * (x + log_ip_new - log_ip_old))
+                w = _real_hop_weight(x, log_ip_new, log_ip_old)
                 if !isfinite(w)
                     w = -1.0  # Should be rejected
                 end
@@ -5963,7 +5963,7 @@ function vmc_make_sample_fsz_real!(
                 )
 
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
-                w = exp(2.0 * (x + (log_ip_new - log_ip_old)))
+                w = _sampler_exp(2.0 * (x + (log_ip_new - log_ip_old)))
                 if !isfinite(w)
                     w = -1.0
                 end
@@ -6082,7 +6082,7 @@ function vmc_make_sample_fsz_real!(
                 )
 
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
-                w = exp(2.0 * (x + (log_ip_new - log_ip_old)))
+                w = _sampler_exp(2.0 * (x + (log_ip_new - log_ip_old)))
                 if !isfinite(w)
                     w = -1.0
                 end
@@ -6208,7 +6208,7 @@ function vmc_make_sample_fsz_real!(
                 )
 
                 x = log_proj_ratio(proj_cnt_new, tmp_ele_proj_cnt, data)
-                w = exp(2.0 * (x + (log_ip_new - log_ip_old)))
+                w = _sampler_exp(2.0 * (x + (log_ip_new - log_ip_old)))
                 if !isfinite(w)
                     w = -1.0
                 end

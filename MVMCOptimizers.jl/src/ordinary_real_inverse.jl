@@ -107,14 +107,13 @@ const _ORDINARY_TRMMT_PANEL = 64
 # Mirrors the Rust port's `trmmt_upper_lutu` (deps/trmmt.tcc): each 64-column
 # panel only needs the leading `rows × rows` block of M and the leading `rows`
 # rows of A, so the product stays cache resident and touches half the entries.
-function _ordinary_trmmt_upper_real!(M::AbstractMatrix{Float64},
-                                     A::AbstractMatrix{Float64}, n::Int)
+function _ordinary_trmmt_upper!(M::AbstractMatrix{T}, A::AbstractMatrix{T}, n::Int) where {T}
     @inbounds for panel_col in 0:_ORDINARY_TRMMT_PANEL:(n-1)
         nloc = min(_ORDINARY_TRMMT_PANEL, n - panel_col)
         rows = panel_col + nloc
         Mblock = @view M[1:rows, 1:rows]
         Ablock = @view A[1:rows, (panel_col+1):(panel_col+nloc)]
-        LinearAlgebra.BLAS.trmm!('L', 'U', 'T', 'U', 1.0, Mblock, Ablock)
+        LinearAlgebra.BLAS.trmm!('L', 'U', 'T', 'U', one(T), Mblock, Ablock)
     end
     return nothing
 end
@@ -122,11 +121,11 @@ end
 # Restore the strict lower triangle from skew-symmetry after the upper-only
 # panel product, row by row in 8-column blocks (the Rust `fill_lower_from_upper_skew`
 # order). The diagonal becomes exactly zero.
-function _ordinary_fill_lower_from_upper_skew!(A::AbstractMatrix{Float64}, n::Int)
+function _ordinary_fill_lower_from_upper_skew!(A::AbstractMatrix{T}, n::Int) where {T}
     @inbounds for j0 in 0:8:(n-1)
         j1 = min(j0 + 8, n)
         for j in j0:(j1-1)
-            A[j+1, j+1] = 0.0
+            A[j+1, j+1] = zero(T)
         end
         for i in (j0+1):(n-1)
             jmax = min(j1 - 1, i - 1)
@@ -157,9 +156,9 @@ function _ordinary_utu2inv_real_c_order!(n::Int, A::AbstractMatrix{Float64}, ldA
     # Optimize the measured matrix sizes. Tiny SR-CG systems amplify provider
     # roundoff: on macOS Julia 1.11, a 2.8e-17 inverse difference at n=6 changed
     # the first parameter update. Retain their established LAPACK provider.
-    if 64 < n <= 192
+    if 64 < n <= 192 && iszero(_C_BLOCK_REPLAY_WIDTH[])
         _ordinary_panel_trtri_real!(@view(A[1:n-1,2:n]))
-    elseif 32 <= n <= 64
+    elseif 32 <= n <= 64 && iszero(_C_BLOCK_REPLAY_WIDTH[])
         _ordinary_unit_upper_trtri_real!(@view(A[1:n-1,2:n]))
     else
         LinearAlgebra.LAPACK.trtri!('U', 'U', @view(A[1:n-1,2:n]))
@@ -177,7 +176,7 @@ function _ordinary_utu2inv_real_c_order!(n::Int, A::AbstractMatrix{Float64}, ldA
     # so applying it before or after leaves every column's arithmetic unchanged.
     panel_trmmt = n > _ORDINARY_TRMMT_PANEL
     if panel_trmmt
-        _ordinary_trmmt_upper_real!(M, A, n)
+        _ordinary_trmmt_upper!(M, A, n)
         # Compose the pivot sequence once. Gather each pair from the
         # computed triangle directly into its final position. The solve
         # has finished with M and vt. Reuse them for output and indices.

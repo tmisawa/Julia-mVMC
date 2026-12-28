@@ -55,6 +55,24 @@ field of `zvo_SRinfo.dat` against C mVMC 1.5.0, including `sDiagMax` and
 the SR-CG iteration count. Use matching BLAS and MPI implementations when
 reproducing these rounding-sensitive cases.
 
+For comparisons of complete trajectories, use the scoped CPU option below.
+The setting expires when the call returns, including on exceptions.
+
+```julia
+using MVMCOptimizers
+
+job = MVMCOptimizers.with_c_block_replay(4) do
+    run_para_opt_from_namelist("namelist.def"; mode=:real, nsteps=5, nsmp=1)
+end
+```
+
+This option reproduces the arithmetic of the blocked C build, including
+finite errors that the regular sampler corrects. For example, at width 4
+the two samplers can make different Metropolis decisions at step 95 of
+the Kagome example. Near a singular projection, use the guarded sampler
+for physical results. See `benchmark/compare_block_replay_150.jl` for the
+strict energy, parameter and diagnostic comparison.
+
 The C range is 1 through 100. Other values select 20 for exchange paths
 and 2 (real) or 4 (complex) for hopping alone. For real general orbitals,
 C always uses 4 for hopping alone and 20 otherwise. Julia follows these

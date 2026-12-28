@@ -4,6 +4,10 @@
 
 ### Added
 
+- Add `MVMCOptimizers.with_c_block_replay` for reproducing the finite-precision
+  behavior of C mVMC 1.5.0 on long runs. Ordinary blocked calculations keep
+  the inverse residual check and the near-singular ratio safeguard.
+
 - Native Standard-mode input generation for Hubbard, spin and Kondo models
   on chains, ladders, square, triangular, honeycomb, kagome, orthorhombic,
   face-centered orthorhombic and pyrochlore lattices. This includes

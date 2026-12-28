@@ -531,6 +531,28 @@ MPI 504 ケース（2・4 ランク、幅 2・4・20）を比較した。SR 診�
 幅 1 の直列比較は、C 版で実行できる 1 電子更新が対象。
 Julia の幅 1 での同時 2 電子更新は個別の単体テストで検査する。
 
+#### ブロック更新での長いサンプル列の追試
+
+通常のブロック更新では、逆行列の残差が大きい射影成分を再分解する。
+特異行列に近い成分がある場合、この補正によって C 版と提案の採否が変わり得る。
+例えば、幅 4 の Standard かごめ格子では 95 ステップ目に採否が分かれた。
+同じ Slater 行列から 256 ビット精度で Pfaffian を計算し直すと、重み比は
+0.868521586205798、判定用の乱数は 0.888705089688301 だった。
+Julia 版は 0.868521586205443 で棄却し、C 版は 1.063340260288393 で採択した。
+
+C 版の結果を追試する場合に限り、[比較スクリプト](../benchmark/compare_block_replay_150.jl)
+から `MVMCOptimizers.with_c_block_replay` を使う。シリアル版の C mVMC 1.5.0 を
+`PFAFFIAN_BLOCKED=ON`、`USE_GEMMT=ON` でビルドする。
+
+```sh
+export MVMC_150_BIN=/path/to/blocked/vmc.out
+julia -t1 --project=. benchmark/compare_block_replay_150.jl /path/to/mVMC 4
+```
+
+この比較ではエネルギー、変分パラメータ、SR 診断値、再開用ファイルの全数値に
+完全一致を要求する。128 サイトの Hubbard 鎖では、幅 1・2・4・20・100 について
+各 5 ステップ、1 ステップあたり 300 サンプルの出力がすべて一致した。
+
 ### 個別機能と参照値
 
 `julia -t1 --project=. test/integration/runtests.jl` で
