@@ -74,6 +74,12 @@ README に従って用意した C 版の実行ファイル 2 本を使い、各�
 物理量測定では双方が C 版の最適化結果を読み、8 配置でエネルギーと
 1 体・直接 2 体 Green 関数の各値と平均を比較します。
 
+`test/gpu/reference/mvmc150/verify_sampler.jl` は同じディレクトリの README に
+記載した 2 か所の記録処理を追加し、C 版から提案と判定用の乱数を取得します。
+RTX 3060 の各 GPU で小規模な 3 鎖の計 824 回、128 サイトの鎖の 39,680 回について
+採否と各時点の全電子の配置が一致しました。後者は逆行列の即時更新と遅延更新の
+両方が対象です。
+
 ```sh
 JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/runtests.jl
 JULIA_MVMC_GPU_DEVICE=1 JULIA_MVMC_GPU_PROFILE=1 \

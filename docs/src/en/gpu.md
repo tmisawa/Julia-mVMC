@@ -174,6 +174,13 @@ forward. For PhysCal, both sides start from the same C checkpoint and compare
 the local energies and one-body and direct two-body Green functions on eight
 configurations, as well as the means.
 
+`test/gpu/reference/mvmc150/verify_sampler.jl` also checks the actual
+Metropolis decisions against C. Its recording build requires two extra
+hooks, described in `test/gpu/reference/mvmc150/README.md`. On two RTX 3060
+devices tested separately, all decisions and electron labels matched for
+824 proposals on the small chains and 39,680 on the large chain. The
+large-chain check covers immediate and delayed inverse updates.
+
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero
 odd elimination columns (only even pivots enter its product); the CPU full-normal
