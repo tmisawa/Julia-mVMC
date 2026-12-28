@@ -194,6 +194,41 @@ end
     end
 end
 
+@testset "Mixed walkers at the inverse condition threshold" begin
+    # A final weak pair beyond the first 128 rows exercises the second
+    # pass of the GPU reduction. Each walker occupies disjoint sites.
+    n, batch, nq = 130, 3, 3
+    ns, ne = n*batch, n÷2
+    cfg = reshape(Int32.(0:ns-1), n, batch)
+    slater = zeros(2ns, 2ns, nq)
+    inverse = zeros(n, n, nq, batch)
+    flags = fill(true, nq, batch)
+    flags[1,1] = false  # A failed factorization must stay invalid.
+    expected = copy(flags)
+    for b in 1:batch, q in 1:nq
+        sites = cfg[:,b] .+ [ones(Int,ne); fill(ns+1,ne)]
+        scale = (2.0^-300, 1.0, 2.0^300)[q]
+        exponent = (25, 26, 27)[mod1(b+q-1,3)]
+        expected[q,b] &= exponent <= 26
+        for i in 1:2:n
+            j = i+1
+            x = i == n-1 ? scale * 2.0^(-exponent) : scale
+            slater[sites[i],sites[j],q] = -x
+            slater[sites[j],sites[i],q] = x
+            inverse[i,j,q,b] = -inv(x)
+            inverse[j,i,q,b] = inv(x)
+        end
+    end
+    s = (; configurations=CuArray(cfg), slater=CuArray(slater), nsite=ns, nelec=ne, nqp=nq)
+    packed = CuArray(reshape(permutedims(inverse, (1,2,4,3)), n, n, :))
+    strided = GPU.cache_view(CuArray(permutedims(inverse, (4,1,2,3))))
+    for layout in (CuArray(inverse), packed, strided)
+        valid = CuArray(flags)
+        GPU.check_inverse_cache!(s, valid, layout)
+        @test Array(valid) == expected
+    end
+end
+
 @testset "Pivoted inverses from the stored Pfaffian factors" begin
     rng = MersenneTwister(4873)
     for n in (2, 4, 6, 16, 30, 62)
