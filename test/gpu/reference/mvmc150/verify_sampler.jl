@@ -80,31 +80,34 @@ function replay(data, trace, mode)
     @test vec(Array(state.configurations)) == last(trace.states)
 end
 
-function verify_sampler(dir, binaries; large=false)
+function verify_sampler(dir, binaries; large=false, samples=large ? 300 : 32)
     initial = isfile(joinpath(dir, "initial.def")) ? ["initial.def"] : String[]
     records = record_samples(dir, binaries...; initial)
     data, _ = GPU.prepared_gpu_data(joinpath(dir, "namelist.def"))
-    trace = decode_run(records, large ? 300 : 32; empty_destinations=large)
+    trace = decode_run(records, samples; empty_destinations=large)
     @info "Metropolis tests" steps=length(trace.accepted) accepted=sum(trace.accepted)
     for mode in (large ? (:immediate, :delayed) : (:refactor, :cached))
         @testset "$mode" failfast=true begin
             replay(data, trace, mode)
         end
     end
+    return records
 end
 
-const binaries = reference_binaries(ARGS)
-for model in models
-    @testset "C mVMC 1.5.0 proposals on $model" failfast=true begin
-        fixed_input(model, false) do dir
-            verify_sampler(dir, binaries)
+if abspath(PROGRAM_FILE) == @__FILE__
+    binaries = reference_binaries(ARGS)
+    for model in models
+        @testset "C mVMC 1.5.0 proposals on $model" failfast=true begin
+            fixed_input(model, false) do dir
+                verify_sampler(dir, binaries)
+            end
         end
     end
-end
-@testset "C mVMC 1.5.0 proposals on Hubbard L128" failfast=true begin
-    mktempdir() do tmp
-        dir = joinpath(tmp, "L128")
-        large_optimization_input(dir, 1)
-        verify_sampler(dir, binaries; large=true)
+    @testset "C mVMC 1.5.0 proposals on Hubbard L128" failfast=true begin
+        mktempdir() do tmp
+            dir = joinpath(tmp, "L128")
+            large_optimization_input(dir, 1)
+            verify_sampler(dir, binaries; large=true)
+        end
     end
 end

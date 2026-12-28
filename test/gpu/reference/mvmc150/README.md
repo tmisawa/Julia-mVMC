@@ -132,8 +132,9 @@ In the same function, insert the following block after **each** of the two
 }
 ```
 
-Rebuild this serial C executable. Use it only for the sampler test.
-The other scripts expect the recording file to contain only saved samples.
+Rebuild this serial C executable. Use this version for the sampler and
+Standard tests. Fixture generation and the SR history test expect a
+recording with only saved samples.
 
 ```sh
 julia --project=test/gpu test/gpu/reference/mvmc150/verify_sampler.jl \
@@ -160,3 +161,30 @@ checks the total number accepted and the final configuration.
 
 Replay controls the proposals and the uniforms. Production runs still
 use independent CUDA random streams.
+
+## Standard examples from C mVMC 1.5.0
+
+The optional [Standard test](verify_standard.jl) uses the same sampler
+recording build. Pass the v1.5.0 checkout first. The original serial
+build must have `vmcdry.out` next to `vmc.out`.
+
+```sh
+julia --project=test/gpu test/gpu/reference/mvmc150/verify_standard.jl \
+  /path/to/mVMC /path/to/original/vmc.out /path/to/sampler-recording/vmc.out
+```
+
+The C input generator reads the upstream `StdFace.def` for each model.
+The test runs one optimization step with the original seed, warm-up
+and 1,000 samples. It checks the Hubbard square and triangular lattices,
+the Kondo chain, the Heisenberg chain and square lattice, and the kagome
+lattice. The Kitaev example uses general complex orbitals, so its test
+checks that the CUDA runner rejects the input.
+
+For each real example, both the full factorization and cached inverse
+kernels receive the recorded proposals and acceptance uniforms. The SR
+comparison separately uses the saved sites to check the energy and every
+updated parameter. Both PhysCal runs start from the same C checkpoint
+and check eight samples and their means. The absolute tolerances are
+`1e-9` for energy and Green functions and `1e-8` for parameters. The
+proposal-by-proposal comparisons are exact and can take several minutes
+because each decision is checked on the host.

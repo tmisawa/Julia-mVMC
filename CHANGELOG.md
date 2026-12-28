@@ -4,6 +4,9 @@
 
 ### Added
 
+- Compare CUDA sampling, direct SR and PhysCal with C mVMC 1.5.0 on the
+  six real Standard examples, including the triangular and kagome lattices.
+
 - Add `MVMCOptimizers.with_c_block_replay` for reproducing the finite-precision
   behavior of C mVMC 1.5.0 on long runs. Ordinary blocked calculations keep
   the inverse residual check and the near-singular ratio safeguard.
