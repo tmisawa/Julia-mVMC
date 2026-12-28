@@ -25,6 +25,21 @@ CUDA.allowscalar(false)
         @test Array(getproperty(actual,field))≈getproperty(expected,field) atol=1e-12 rtol=1e-12
         @test Array(getproperty(actual,field))≈Array(getproperty(reference,field)) atol=1e-12 rtol=1e-12
     end
+    # The C first moments are accumulated in sample order. A tree
+    # reduction here can be amplified by the damped covariance solve.
+    ordered = zeros(size(O,1))
+    weighted = zeros(size(O,1))
+    energy = 0.0
+    for b in axes(O,2)
+        energy += energies[b]
+        for p in axes(O,1)
+            ordered[p] += O[p,b]
+            weighted[p] += O[p,b] * energies[b]
+        end
+    end
+    @test Array(actual.meanO) == ordered ./ 32
+    @test Array(actual.HO) == weighted ./ 32
+    @test only(Array(actual.meanE)) == energy / 32
 end
 @testset "Resident direct SR solves and retains failure status" begin
     path=joinpath(@__DIR__,"..","..","examples","inputs","hubbard_chain_real","namelist.def")

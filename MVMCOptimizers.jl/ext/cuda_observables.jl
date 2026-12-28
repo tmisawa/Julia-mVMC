@@ -266,12 +266,8 @@ function inverse_cache_kernel!(cache, pf, valid, cfg, slater, factors, pivots, p
         end
         pfaffian_kernel!(pfs, factors, pivots, n, batch)
         pf[q,b] = pfs[b]
-        for i in 1:n, j in 1:n
-            ri = cfg[i,b] + (i > ne ? ns : 0) + 1
-            rj = cfg[j,b] + (j > ne ? ns : 0) + 1
-            factors[i,j,b] = -slater[ri,rj,q]
-        end
-        valid[q,b] = pf[q,b] != 0 && inverse!(factors, view(cache,:,:,q,:), n, b)
+        valid[q,b] = pf[q,b] != 0 &&
+            inverse_from_factors!(factors, view(cache,:,:,q,:), pivots, n, b)
     end
     return nothing
 end
@@ -444,7 +440,15 @@ function cooperative_inverse_cache_kernel!(cache, pf, valid, cfg, slater, a, inv
             for idx in lane:lanes:n*n
                 i = (idx-1)%n+1
                 j = (idx-1)÷n+1
-                cache[i,j,q,b] = inv[i,j,b]
+                # Project the Gauss-Jordan result once, for both sampling
+                # and measurements. Two-electron moves use skew symmetry.
+                if i < j
+                    x = CUDA.mul_rn(0.5, CUDA.add_rn(inv[i,j,b], -inv[j,i,b]))
+                    cache[i,j,q,b] = x
+                    cache[j,i,q,b] = -x
+                elseif i == j
+                    cache[i,i,q,b] = 0.0
+                end
             end
         end
         sync_threads()

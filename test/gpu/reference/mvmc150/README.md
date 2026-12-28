@@ -188,3 +188,32 @@ and check eight samples and their means. The absolute tolerances are
 `1e-9` for energy and Green functions and `1e-8` for parameters. The
 proposal-by-proposal comparisons are exact and can take several minutes
 because each decision is checked on the host.
+
+### Standard direct SR histories
+
+Run the [20-step check](verify_standard_steps.jl) with the same checkout
+and the simpler recording executable used for the three chains. Only
+the `saveEleConfig` hook is needed.
+
+```sh
+julia --project=test/gpu test/gpu/reference/mvmc150/verify_standard_steps.jl \
+  /path/to/mVMC /path/to/original/vmc.out /path/to/recording/vmc.out
+```
+
+Each step takes a fresh batch of 1,000 C samples and the parameters from
+the preceding CUDA update. Across the six examples this checks 120
+energies and 16,240 updated parameters with the same absolute tolerances
+as the three chains. The kagome example exercises two-electron exchange
+near a node of a single projection sector. The smaller
+[`skew_inverse.jl`](../../skew_inverse.jl) regression uses an analytic
+exchange ratio and runs without C binaries.
+
+Append `--full` to use each generated input's original `NSROptItrStep`.
+This runs 2,400 steps across the six real examples. The check retains
+`NSROptItrSmp=1` to compare the last individual update to `zqp_opt.dat`.
+The original and recording C executables run separately for every model.
+
+```sh
+julia --project=test/gpu test/gpu/reference/mvmc150/verify_standard_steps.jl \
+  /path/to/mVMC /path/to/original/vmc.out /path/to/recording/vmc.out --full
+```

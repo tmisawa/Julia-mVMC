@@ -25,6 +25,7 @@ for n in (64,128), batch in (1,8), nq in (1,3)
     got=Array(GPU.cache_view(cache))
     @test all(Array(valid))
     for q in 1:nq,b in 1:batch
+        @test got[:,:,q,b] == -transpose(got[:,:,q,b])
         @test isapprox(got[:,:,q,b],inv(matrices[q]);atol=1e-9,rtol=1e-9)
         @test norm(matrices[q]*got[:,:,q,b]-I,Inf) < 1e-9
     end
