@@ -212,10 +212,50 @@ function CUDAObservables(s::CUDAState, data; measure_greens=true, compact_transf
         use_compact ? CompactTransform(s,compact_sites) : nothing,warp_hamiltonian)
 end
 
-function CPU.gpu_observables!(s::CUDAState, o::CUDAObservables;sampling_cache=nothing)
-    if o.compact !== nothing
-        return compact_observables!(s,o,o.compact;sampling_cache)
+# A skew inverse can still lose the exchange ratio in the subtraction
+# of two large products. Use the direct Pfaffian and minor paths when
+# the infinity-norm condition number costs half the significand. This
+# criterion is independent of the normalization of the pairing matrix.
+function check_observable_inverse_kernel!(valid, inverse, cfg, slater, ns, ne, batch)
+    m = blockIdx().x
+    b = (m-1) % batch + 1
+    q = (m-1) ÷ batch + 1
+    @inbounds valid[q,b] || return nothing
+    lane = threadIdx().x
+    n = 2ne
+    norm_a = norm_inv = 0.0
+    @inbounds for i in lane:blockDim().x:n
+        ri = cfg[i,b] + (i > ne ? ns : 0) + 1
+        row_a = row_inv = 0.0
+        for j in 1:n
+            rj = cfg[j,b] + (j > ne ? ns : 0) + 1
+            row_a += abs(slater[ri,rj,q])
+            v = ndims(inverse) == 3 ? inverse[i,j,m] : inverse[i,j,q,b]
+            row_inv += abs(v)
+        end
+        norm_a = max(norm_a, row_a)
+        norm_inv = max(norm_inv, row_inv)
     end
+    norms = CuStaticSharedArray(Float64, (128,2))
+    @inbounds begin
+        norms[lane,1] = norm_a
+        norms[lane,2] = norm_inv
+        sync_threads()
+        for step in (64,32,16,8,4,2,1)
+            if lane <= step
+                norms[lane,1] = max(norms[lane,1], norms[lane+step,1])
+                norms[lane,2] = max(norms[lane,2], norms[lane+step,2])
+            end
+            sync_threads()
+        end
+        if lane == 1
+            valid[q,b] = norms[1,1] * norms[1,2] <= inv(sqrt(eps(Float64)))
+        end
+    end
+    return nothing
+end
+
+function prepare_observable_inverses!(s, o, sampling_cache)
     batch = size(s.configurations, 2)
     if sampling_cache !== nothing
         sampling_cache isa GPUSamplingCache || throw(ArgumentError("invalid sampling cache"))
@@ -231,6 +271,20 @@ function CPU.gpu_observables!(s::CUDAState, o::CUDAObservables;sampling_cache=no
             cache_view(o.inverse), o.pfaffians, o.valid, s.configurations, s.slater, factor_view(s.factors),
             pivot_view(s.pivots), s.pfaffians, s.nsite, s.nelec, s.nqp, batch)
     end
+    # Check only the observable copy. A sampler can reuse its own cache
+    # after a measurement, even when the exchange needs a fresh Pfaffian.
+    inverse = o.batched_inverse === nothing ? cache_view(o.inverse) : o.batched_inverse.inverse
+    @cuda threads=128 blocks=batch*s.nqp fastmath=false check_observable_inverse_kernel!(
+        o.valid, inverse, s.configurations, s.slater, s.nsite, s.nelec, batch)
+    return nothing
+end
+
+function CPU.gpu_observables!(s::CUDAState, o::CUDAObservables;sampling_cache=nothing)
+    if o.compact !== nothing
+        return compact_observables!(s,o,o.compact;sampling_cache)
+    end
+    batch = size(s.configurations, 2)
+    prepare_observable_inverses!(s,o,sampling_cache)
     if !isempty(o.transformed) && o.batched_inverse !== nothing
         batched_transform_cache!(s,o,o.batched_inverse)
     elseif !isempty(o.transformed) && s.nelec >= 32
