@@ -77,3 +77,24 @@ For steps 1 through 19 it checks the new parameters against the following
 row of `zvo_var_001.dat`. With `NSROptItrSmp=1`, `zqp_opt.dat` supplies the
 last update. It checks all 60 energies and 2,180 updated parameters over
 the three chains, with absolute tolerances of `1e-9` and `1e-8` respectively.
+
+## Large-matrix kernels on the 128-site Hubbard chain
+
+The optional [large-chain test](verify_large.jl) uses the two C executables
+above and stages the repository's `benchmark/cuda/inputs/hubbard_chain_L128`
+input in a temporary directory.
+
+```sh
+julia --project=test/gpu test/gpu/reference/mvmc150/verify_large.jl \
+  /path/to/original/vmc.out /path/to/recording/vmc.out
+```
+
+It runs five SR steps with 300 samples per step. Each new batch of C
+configurations needs a fresh inverse cache. The test calls `gpu_para_opt!`
+once per batch on the same model, carrying the updated CUDA parameters
+forward. It checks five energies and 3,860 updated parameters.
+
+The PhysCal comparison uses the optimized C checkpoint on both sides.
+It checks each of eight local energies, all requested one-body and
+two-body Green functions, and their means. The test checks the 8,200
+individual values and the 1,025 means to an absolute tolerance of `1e-9`.

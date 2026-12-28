@@ -161,6 +161,13 @@ updated parameters at each step. On two RTX 3060 devices tested separately,
 the largest absolute differences from C were `7.15e-11` for energies and
 `7.88e-9` for updated parameters.
 
+For the large-matrix kernels, run `test/gpu/reference/mvmc150/verify_large.jl`
+with the same C executables. The 128-site Hubbard chain uses 300 configurations
+per direct SR update for five steps. The test carries CUDA's own parameters
+forward. For PhysCal, both sides start from the same C checkpoint and compare
+the local energies and one-body and direct two-body Green functions on eight
+configurations, as well as the means.
+
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero
 odd elimination columns (only even pivots enter its product); the CPU full-normal
