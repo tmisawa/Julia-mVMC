@@ -10,12 +10,12 @@ See the benchmark report for complete-run timings and their sampling scope.
 
 ## Install and run
 
-Use Julia 1.13.1 with this checkout and initialized submodules. The GPU test project
+Use Julia 1.13.5 with this checkout and initialized submodules. The GPU test project
 keeps CUDA separate from the CPU workspace:
 
 ```sh
-julia +1.13.1 --project=test/gpu -e 'using Pkg; Pkg.instantiate(); Pkg.build(["SFMT", "PfaPack"])'
-julia +1.13.1 --project=test/gpu
+julia +1.13.5 --project=test/gpu -e 'using Pkg; Pkg.instantiate(); Pkg.build(["SFMT", "PfaPack"])'
+julia +1.13.5 --project=test/gpu
 ```
 
 ```julia
@@ -63,8 +63,10 @@ functions are supported. Local spins stay singly occupied. The direct SR path
 uses `NSRCG=0`, the existing optimization flags, DSROptRedCut variance filtering,
 diagonal stabilization and step width, and C-compatible parameter gauge shifts.
 
-FSZ/general orbitals, complex runner inputs, RBM, doublon-holon, variational
-OptTrans, Lanczos, and MPI split execution are rejected. Complex batched Pfaffian
+Use the CPU backend for grand-canonical sampling, BackFlow, N-body terms,
+`InUpdateWeight`, sample reweighting, FSZ/general orbitals, complex runner
+inputs, RBM, doublon-holon, variational OptTrans, Lanczos and MPI split
+execution. CUDA optimization also rejects diagonalization (`DSROptStepDt < 0`). Complex batched Pfaffian
 kernels are available independently and tested against the CPU factorization;
 they do not imply support for complex end-to-end GPU runs.
 
@@ -140,6 +142,13 @@ Tests compare every proposal/acceptance step on 20-step shared-tape paths, exact
 configuration/draw packets, numerically close overlaps/observables/SR updates,
 solver residuals and 20-step same-implementation production repeatability.
 
+The C mVMC 1.5.0 test replays the configurations that the C sampler retained
+for real Hubbard, Heisenberg and Kondo chains. It checks eight separate
+measurements per model, including each local energy and all three types
+of Green functions, then compares the PhysCal means. A second batch of 32
+configurations per model checks the energy and every parameter after one
+direct SR step. The test uses committed fixtures and requires no C installation.
+
 Sparse block-skew matrices and individual nodal QP sectors additionally use
 closed-form mathematical checks. The standalone Pfaffian kernel retains zero
 odd elimination columns (only even pivots enter its product); the CPU full-normal
@@ -154,11 +163,12 @@ Julia orbital-value builder's 1e-14 filtering is tested separately using C close
 forms and is not presented as a CPU-reference match for that exceptional case.
 
 ```sh
-JULIA_MVMC_GPU_DEVICE=0 julia +1.13.1 --project=test/gpu test/gpu/pfaffians.jl
-JULIA_MVMC_GPU_DEVICE=0 julia +1.13.1 --project=test/gpu test/gpu/wavefunctions.jl
-JULIA_MVMC_GPU_DEVICE=0 julia +1.13.1 --project=test/gpu test/gpu/parity.jl
-# All GPU gates, including operator coincidences and nodal derivatives:
-JULIA_MVMC_GPU_DEVICE=0 julia +1.13.1 --project=test/gpu test/gpu/runtests.jl
+JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/pfaffians.jl
+JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/wavefunctions.jl
+JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/parity.jl
+julia +1.13.5 --project=test/gpu test/gpu/mvmc150.jl
+# Run the complete suite, including the C comparison.
+JULIA_MVMC_GPU_DEVICE=0 julia +1.13.5 --project=test/gpu test/gpu/runtests.jl
 ```
 
 ## Two-device validation and benchmarking
@@ -168,15 +178,21 @@ A separate process selects device 1, warms up compilation and all measured
 library paths, synchronizes and records CUDA-event as well as host-wall timings.
 Avoid concurrent jobs on that same GPU. Each optimization/PhysCal runner owns
 one device. `test/gpu/benchmark_multi_gpu.jl` additionally splits an identical
-fixed configuration batch across devices0/1 with persistent Julia workers;
-its wall time includes dispatch and synchronization. It does not measure a
-distributed SR solver or a complete two-device Monte Carlo run.
+fixed configuration batch across devices 0 and 1 with persistent Julia workers.
+Its wall time includes dispatch and synchronization. Each optimization or
+PhysCal run still uses one device.
+
+With two GeForce RTX 3060 cards, Julia 1.13.5 and CUDA.jl 6.4.2, the 128-site
+Hubbard test split 256 configurations equally between devices. Compared to
+the CPU, the largest scaled errors were `2.37e-11` for 262,400 observables
+and `6.00e-11` for 197,632 derivatives. The metric is
+`abs(gpu - cpu) / max(1, abs(gpu), abs(cpu))`. Both passed the `1e-9` limit.
 
 ```sh
 JULIA_MVMC_GPU_DEVICE=1 JULIA_MVMC_GPU_PROFILE=1 \
-  julia +1.13.1 --project=test/gpu test/gpu/benchmark.jl
+  julia +1.13.5 --project=test/gpu test/gpu/benchmark.jl
 # Optional larger ordinary input:
-JULIA_MVMC_GPU_DEVICE=1 julia +1.13.1 --project=test/gpu \
+JULIA_MVMC_GPU_DEVICE=1 julia +1.13.5 --project=test/gpu \
   test/gpu/benchmark.jl /path/to/hubbard_L16/namelist.def
 ```
 

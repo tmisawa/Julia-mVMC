@@ -1,5 +1,5 @@
 using CUDA,Test,MVMCOptimizers,Random
-CUDA.device!(parse(Int,get(ENV,"JULIA_MVMC_GPU_DEVICE","1")))
+CUDA.device!(parse(Int,get(ENV,"JULIA_MVMC_GPU_DEVICE","0")))
 CUDA.allowscalar(false)
 const GPU=Base.get_extension(MVMCOptimizers,:MVMCCUDAExt)
 # These kernels only transport existing payloads. Byte identity checks copies,

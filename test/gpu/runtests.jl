@@ -94,3 +94,6 @@ end
 module PairedSamplingInverse
 include("paired_sampling_inverse.jl")
 end
+module MVMC150Parity
+include("mvmc150.jl")
+end

@@ -1,0 +1,55 @@
+# Optional CPU-only fixture regeneration. See README.md for the C builds.
+using TOML
+include("inputs.jl")
+
+function rows(path)
+    return [parse.(Float64, split(line)) for line in eachline(path) if !isempty(strip(line))]
+end
+
+function read_observation(dir, i)
+    suffix = "_" * lpad(i, 3, '0') * ".dat"
+    table(name) = rows(joinpath(dir, "output", "zvo_" * name * suffix))
+    green(name) = [row[end-1] for row in table(name)]
+    return vcat(only(table("out"))[1], green("cisajs"), green("cisajscktalt"),
+                only(table("cisajscktaltex"))[1:2:end])
+end
+
+function capture(model, phys, original, recording)
+    fixed_input(model, phys) do dir
+        recorded = dir * "-recorded"
+        cp(dir, recorded)
+        for (binary, path) in ((original, dir), (recording, recorded))
+            mkpath(joinpath(path, "output"))
+            initial = phys ? ["zqp_opt.dat"] : isfile(joinpath(path, "initial.def")) ? ["initial.def"] : String[]
+            command = Cmd(`$binary -e namelist.def $initial`; dir=path)
+            withenv("OMP_NUM_THREADS"=>"1", "OPENBLAS_NUM_THREADS"=>"1") do
+                run(command)
+            end
+        end
+        # The recorded run supplies only the occupied sites. Check that the
+        # recording hook left every numerical result byte-for-byte unchanged.
+        for file in readdir(joinpath(dir, "output"))
+            endswith(file, ".dat") || continue
+            occursin(r"time|Timer", file) && continue
+            read(joinpath(dir, "output", file)) == read(joinpath(recorded, "output", file)) ||
+                error("recording changed $model $file")
+        end
+        cfg = [parse.(Int, split(line)) for line in eachline(joinpath(recorded, "sample-index.txt"))]
+        @assert length(cfg) == (phys ? 8 : 32)
+        if phys
+            return [Dict("sites"=>cfg[i], "values"=>read_observation(dir, i)) for i in eachindex(cfg)]
+        end
+        zqp = only(rows(joinpath(dir, "output", "zqp_opt.dat")))
+        return Dict("sites"=>cfg, "energy"=>zqp[1], "parameters"=>zqp[7:3:end])
+    end
+end
+
+length(ARGS) == 2 || error("usage: capture.jl /path/to/vmc.out /path/to/recording/vmc.out")
+original, recording = abspath.(ARGS)
+for model in models
+    phys = capture(model, true, original, recording)
+    opt = capture(model, false, original, recording)
+    open(joinpath(@__DIR__, model * ".toml"), "w") do io
+        TOML.print(io, Dict("opt"=>opt, "phys"=>phys); sorted=true)
+    end
+end

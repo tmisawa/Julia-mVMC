@@ -28,7 +28,7 @@ The detailed 1.5.0 gap list is maintained in
 | MPI parallelization | Partially verified / smoke-tested | Direct-SR split, standard-projection split, multiple OptTrans sectors, SR-CG `NSplitSize = 1`, rank0 output, and PhysCal split paths have targeted smoke gates. |
 | Standard mode | Partial | Julia can generate Expert inputs for Hubbard, spin and Kondo models. See [Input files](input_files.md) for supported lattices. |
 | Shared-memory threading | Experimental opt-in | Conservative inner-loop opt-ins only. Sample-level Markov-chain threading is intentionally disabled for C parity. |
-| GPU | Experimental | Real/sz-conserved direct SR only; grand-canonical, BackFlow, Lanczos and N-body paths are not GPU-enabled. |
+| [GPU](gpu.md) | Experimental | Direct SR and PhysCal checked against C 1.5.0 for real spin-conserving chains. Use the CPU for grand-canonical, BackFlow, Lanczos and N-body calculations. |
 
 ## Wave-function convention
 

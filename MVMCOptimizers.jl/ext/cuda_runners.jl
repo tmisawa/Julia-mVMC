@@ -20,12 +20,17 @@ function initial_configurations(data, walkers, rng)
     return cfg
 end
 
+function validate_cuda_optimizer(modpara)
+    modpara.nsrcg == 0 || throw(ArgumentError("CUDA optimization requires direct SR (NSRCG=0)"))
+    modpara.dsr_opt_step_dt >= 0 ||
+        throw(ArgumentError("Diagonalization (DSROptStepDt < 0) requires the CPU backend"))
+end
+
 function prepared_gpu_data(namelist; seed=nothing, initial_def=:auto, opt_para=nothing, physcal=false)
     data = Parsers.parse_expert_mode_files(String(namelist))
     validate_cuda_data(data)
     operator_tables(data)
-    physcal || data.modpara.nsrcg == 0 ||
-        throw(ArgumentError("CUDA optimization requires NSRCG=0"))
+    physcal || validate_cuda_optimizer(data.modpara)
     data.modpara.nmp_trans = max(1, abs(data.modpara.nmp_trans))
     if data.modpara.nelec == 0
         data.modpara.nelec = (data.modpara.nlocspin + data.modpara.ncond) ÷ 2
@@ -151,7 +156,7 @@ function gpu_para_opt_runner!(data::ExpertModeData; configurations, nsteps::Inte
                           warmup::Integer=10, interval::Integer=1, seed::Integer=79,
                           callback=nothing, state=nothing, seed_rng::Bool=true, initial_pfaffians=nothing)
     nsteps > 0 && warmup >= 0 && interval >= 0 || throw(ArgumentError("invalid optimization lengths"))
-    data.modpara.nsrcg == 0 || throw(ArgumentError("CUDA currently uses direct SR (NSRCG=0)"))
+    validate_cuda_optimizer(data.modpara)
     operator_tables(data)
     s = state === nothing ? CPU.gpu_state(data; configurations) : state
     validate_initial_walkers(s, configurations)

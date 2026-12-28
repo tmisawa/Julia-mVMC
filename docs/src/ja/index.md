@@ -28,7 +28,7 @@ C-mVMC の全機能を置き換えるものではありません。未対応の�
 | MPI parallelization | 部分検証 / smoke-tested | direct-SR split、standard-projection split、複数 OptTrans sector、SR-CG `NSplitSize = 1`、rank0 output、PhysCal split を targeted smoke gate で確認。 |
 | Standard モード | 部分対応 | Hubbard、スピン、近藤模型の入力を Julia で生成できる。対応格子は[入力ファイル](input_files.md)を参照。 |
 | Shared-memory threading | experimental opt-in | conservative な inner-loop opt-in のみ。C parity のため sample-level Markov-chain threading は無効。 |
-| GPU | experimental | 実数・Sz 保存系の direct SR のみ。グランドカノニカル、BackFlow、Lanczos、N 体項は GPU 未対応。 |
+| [GPU](gpu.md) | 実験的 | 実数・Sz 保存系の直接 SR と PhysCal を C 1.5.0 の固定配置で検証。グランドカノニカル、BackFlow、Lanczos、N 体項は CPU で実行。 |
 
 ## 波動関数の規約
 
