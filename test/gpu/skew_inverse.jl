@@ -3,39 +3,53 @@ CUDA.device!(parse(Int, get(ENV, "JULIA_MVMC_GPU_DEVICE", "0")))
 CUDA.allowscalar(false)
 const GPU = Base.get_extension(MVMCOptimizers, :MVMCCUDAExt)
 
-@testset "Two-electron exchange near a node of one projected sector" begin
-    path = joinpath(@__DIR__, "..", "..", "examples", "inputs", "hubbard_chain_real", "namelist.def")
+function exchange_example(n, gap)
+    input = n == 6 ? "examples/inputs/hubbard_chain_real" : "benchmark/cuda/inputs/hubbard_chain_L128"
+    path = joinpath(@__DIR__, "..", "..", input, "namelist.def")
     data, _ = GPU.prepared_gpu_data(path; seed=79)
+    empty!(data.transfer_terms)
+    empty!(data.coulomb_intra_terms)
     empty!(data.green_one_terms)
     empty!(data.green_two_ex_terms)
-    data.green_two_terms = [MVMCExpertModeParsers.GreenTwoTerm(5, 0, 0, 5, :up, :up, :down, :down)]
-    s = gpu_state(data; configurations=reshape(Int32.(0:5), 6, 1))
+    data.green_two_terms = [MVMCExpertModeParsers.GreenTwoTerm(n-1, 0, 0, n-1, :up, :up, :down, :down)]
+    s = gpu_state(data; configurations=reshape(Int32.(0:n-1), n, 1))
     fill!(s.parameters, 0)
     weights = zeros(s.nqp)
     weights[1] = weights[end] = 1
     copyto!(s.weights, weights)
 
-    # The first sector has Pfaffian 1 before exchanging sites 0 and 5,
+    # The first sector has Pfaffian 1 before exchanging sites 0 and n-1,
     # and 0 afterwards. The last sector has a nearly dependent column.
-    sites = [1, 2, 3, 10, 11, 12]
-    B = zeros(12, 12)
-    for (i, j) in ((1, 2), (3, 10), (11, 12))
-        B[i,j] = 1
-        B[j,i] = -1
+    occupied = [1:n÷2; n+n÷2+1:2n]
+    sites = [occupied[1:3]; occupied[end-2:end]]
+    B = zeros(2n, 2n)
+    for i in 1:2:n
+        B[occupied[i],occupied[i+1]] = 1
+        B[occupied[i+1],occupied[i]] = -1
     end
-    gap = 2.0^-16
-    A = zeros(12, 12)
+    A = zeros(2n, 2n)
+    # Inserting independent pairs between the six active labels
+    # multiplies both Pfaffians by one.
+    for i in 4:2:n-3
+        A[occupied[i],occupied[i+1]] = 1
+    end
     A[sites[1:5], sites[1:5]] = [0 1 2 3 4; 0 0 5 6 7; 0 0 0 8 9; 0 0 0 0 10; 0 0 0 0 0]
     D = A - transpose(A)
-    A[:,12] = D[:,1] + D[:,2] - D[:,3]
-    A[11,12] += gap
-    A[6,[2,3,10,11,7]] = [2, 1, 0, 1, 1]
-    A[[2,3,10,11],7] = [3, 0, 1, -1]
+    A[:,2n] = D[:,1] + D[:,2] - D[:,3]
+    A[2n-1,2n] += gap
+    A[n,[sites[2:5]; n+1]] = [2, 1, 0, 1, 1]
+    A[sites[2:5],n+1] = [3, 0, 1, -1]
     A = A - transpose(A)
     slater = repeat(-B, 1, 1, s.nqp)
     slater[:,:,end] = -A
     copyto!(s.slater, slater)
     gpu_wavefunctions!(s)
+    return (; data, s, sites, A, slater)
+end
+
+@testset "Two-electron exchange near a node of one projected sector" begin
+    gap = 2.0^-16
+    (; data, s, sites, A, slater) = exchange_example(6, gap)
     o = gpu_observables_workspace(s, data)
     gpu_observables!(s, o)
 
@@ -55,6 +69,62 @@ const GPU = Base.get_extension(MVMCOptimizers, :MVMCCUDAExt)
     direct = Array(sr.derivatives)
     GPU.derivatives!(s, sr, o)
     @test Array(sr.derivatives) ≈ direct atol=1e-12 rtol=1e-12
+
+    # Move closer to the same node, with a nonzero Pfaffian on each
+    # side. Changing the overall scale cannot change a Green function.
+    base = A[11,12] - gap
+    for offset in (2.0^-24, -2.0^-28), scale in (2.0^-20, 1.0, 2.0^20)
+        A[11,12] = base + offset
+        A[12,11] = -A[11,12]
+        slater[:,:,end] = -A
+        copyto!(s.slater, scale .* slater)
+        gpu_wavefunctions!(s)
+        gpu_observables!(s, o)
+        @test Array(o.pfaffians)[end,1] != 0
+        @test Array(o.valid)[1,1]
+        @test !Array(o.valid)[end,1]
+        @test Array(o.values)[2] ≈ -28 / (1 + 11offset) atol=1e-11 rtol=0
+        @test vec(Array(s.configurations)) == Int32.(0:5)
+        # Deleting labels 5 and 6 leaves a four-by-four minor with
+        # Pfaffian 11*scale², even though this sector is nonsingular.
+        GPU.derivatives!(s, sr, o)
+        row = 11 + 11*12 + (s.nqp-1)*12^2
+        @test scale * Array(sr.sensitivity)[row,1] ≈ -11 / (1 + 11offset) atol=1e-11 rtol=0
+    end
+end
+
+@testset "Exchange after compact, full and cooperative transforms" begin
+    n = 128
+    (; data, s, A, slater) = exchange_example(n, 0.0)
+    base = A[2n-1,2n]
+    cache = GPU.GPUSamplingCache(s)
+    for (mode, compact) in (("batched", true), ("batched", false), ("cooperative", false))
+        o = withenv("JULIA_MVMC_GPU_INVERSE"=>mode) do
+            GPU.CUDAObservables(s, data; compact_transform=compact)
+        end
+        @test (o.compact !== nothing) == compact
+        for gap in (2.0^-16, 2.0^-24, -2.0^-28, 0.0)
+            slater[2n-1,2n,end] = -(base + gap)
+            slater[2n,2n-1,end] = base + gap
+            copyto!(s.slater, slater)
+            gpu_wavefunctions!(s)
+            gpu_observables!(s, o)
+            @test only(Array(s.overlaps)) ≈ 1 + 11gap atol=1e-13 rtol=0
+            @test Array(o.valid)[1,1]
+            @test Array(o.valid)[end,1] == (gap == 2.0^-16)
+            tol = gap == 2.0^-16 ? 3e-8 : 1e-11
+            @test Array(o.values)[2] ≈ -28 / (1 + 11gap) atol=tol rtol=0
+            if mode == "batched" && gap == 2.0^-24
+                GPU.refresh_sampling_state!(s, cache)
+                @test Array(cache.valid)[end,1]
+                gpu_observables!(s, o; sampling_cache=cache)
+                @test !Array(o.valid)[end,1]
+                @test Array(cache.valid)[end,1]
+                @test Array(o.values)[2] ≈ -28 / (1 + 11gap) atol=tol rtol=0
+            end
+            @test vec(Array(s.configurations)) == Int32.(0:n-1)
+        end
+    end
 end
 
 @testset "Pivoted inverses from the stored Pfaffian factors" begin

@@ -90,12 +90,7 @@ function compact_scalar_observable_kernel!(prefix,suffix,partial)
     return nothing
 end
 function compact_observables!(s,o,c::CompactTransform;sampling_cache=nothing)
-    if sampling_cache===nothing
-        batched_inverse_cache!(s,o,o.batched_inverse)
-    else
-        sampling_cache isa GPUSamplingCache || throw(ArgumentError("invalid sampling cache"))
-        observable_sampling_cache!(s,o,sampling_cache)
-    end
+    prepare_observable_inverses!(s,o,sampling_cache)
     partial=prepare_compact_transform!(s,o,c)
     batch=size(s.configurations,2)
     suffix=(s.nsite,s.nelec,s.ngutz,s.njastrow,s.nqp,batch)

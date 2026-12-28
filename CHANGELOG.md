@@ -54,6 +54,9 @@
   a node of one projection sector, including in the kagome SR history.
 - Accumulate CUDA direct SR means in sample order for batches of up to
   256 configurations to reduce rounding errors in the covariance matrix.
+- Recompute CUDA exchange amplitudes and SR cofactors directly for
+  ill-conditioned projection sectors. Even when a factorization succeeds,
+  subtracting two large inverse products can lose the entire exchange term.
 - Accumulate real one- and two-body Green measurements in the same order
   as the C measurement routines. Keep the separate reduction order for
   Metropolis proposals and local energies.
