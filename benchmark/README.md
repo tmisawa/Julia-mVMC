@@ -28,6 +28,25 @@ nonfinite values and differences outside `atol=rtol=1e-8` fail the comparison.
 Different math libraries or reduction orders can change a later Monte Carlo
 decision. The first failing row helps locate where the trajectories diverge.
 
+## Blocked Pfaffian diagnostics
+
+Build mVMC v1.5.0 with MPI, `-DPFAFFIAN_BLOCKED=ON` and
+`-DUSE_GEMMT=ON`. Use the same MPI implementation as MPI.jl and matching
+BLAS arithmetic. Run from the Julia workspace root.
+
+```sh
+julia --project=. benchmark/compare_blocked_150.jl /path/to/blocked/vmc.out
+```
+
+The script runs C and Julia in separate temporary directories. It exercises
+reweighted diagonal SR-CG at widths 1 and 2, the ten-site real GeneralRBM
+at width 2, and a six-site GeneralRBM with two MPI ranks and `NSplitSize=2`
+at width 4. It requires exact numeric equality in every `zvo_SRinfo.dat`
+column, including `sDiagMax` and the SR-CG iteration count. Energy, parameter
+history and the final parameter file use the Standard comparison tolerances.
+The report also counts unequal values within tolerance. The diagnostic check
+is sensitive to the BLAS implementation and floating-point reduction order.
+
 # Inner conversion-copy dispatch
 
 Run the standalone copy timing probe through the workspace project, with native

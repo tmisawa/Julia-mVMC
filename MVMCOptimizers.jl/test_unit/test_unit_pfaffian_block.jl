@@ -72,7 +72,10 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
                     general && iseven(step) && (ts[i] = 1-ts[i])
                 end
                 old = copy(b.pf)
-                M.block_propose!(b, target, trial, ts)
+                # The exchange may start on the higher electron index.
+                first_change = last(changes)
+                M.block_propose!(b, target, trial, ts, first_change)
+                @test first(b.changed) == first_change
                 @test b.pf ≈ old rtol=1e-10
                 @test target[1] == 17
                 @test factor!(reference, trial, ts) == 0
@@ -91,8 +94,81 @@ using MVMCExpertModeParsers: ExpertModeData, ModParaParameters
                     @test isempty(b.pending)
                     @test factor!(reference, idx, spin) == 0
                     @test b.inv ≈ br rtol=1e-9
+                    for q in b.range
+                        B = M.block_inverse(b, q)
+                        @test B == -transpose(B)
+                    end
                     @test all(==(13), b.inv[1:4m^2])
                 end
+            end
+        end
+    end
+
+    @testset "Block-relative ratios and rejected proposals" begin
+        function two_electron_block(T, x, limit)
+            data = ExpertModeData()
+            data.modpara = ModParaParameters(nsite=2, nelec=1, nsp_gauss_leg=1, nmp_trans=1)
+            state = M.VMCOptimizationState(2, 1, 0, 0, 1, 1, T === ComplexF64, false)
+            sm = state.slater_matrix
+            S = T === Float64 ? sm.slater_elm_real : sm.slater_elm
+            S .= vec(transpose(T[0 0 1 0; 0 0 x 2; -1 -x 0 0; 0 -2 0 0]))
+            idx = [0, 0]
+            factor! = T === Float64 ? M.calculate_m_all_real! : M.calculate_m_all_fcmp!
+            @test factor!(idx, 1, 2, data, state) == 0
+            return withenv("VMC_BLOCK_UPDATE_SIZE" => string(limit)) do
+                M.sampler_block(T, data, state, 1, 2, idx, nothing)
+            end
+        end
+        for T in (Float64, ComplexF64)
+            b = two_electron_block(T, 0.1, 4)
+            pf = similar(b.pf)
+            M.block_propose!(b, pf, [1, 0], nothing)
+            # The C update contracts the column difference first. A
+            # contraction on the new column alone would give exactly 0.1.
+            @test only(pf) == 1 - (1 - 0.1)
+            M.block_accept!(b, pf)
+            column = copy(b.U[:,1,1])
+            M.block_propose!(b, pf, [1, 1], nothing)
+            @test only(pf) ≈ 2
+            @test b.pending == [1, 2]
+            M.block_reject!(b)
+            @test b.pending == [1]
+            @test b.U[:,1,1] == column
+            @test b.current == [1, 2]
+            @test b.Q[:,1,1] ≈ M.block_inverse(b, 1) * column
+            M.block_propose!(b, pf, [1, 1], nothing)
+            M.block_flush!(b)  # implicit rejection at the end of sampling
+            @test isempty(b.pending)
+            @test only(b.pf) ≈ 0.1
+            @test M.block_inverse(b, 1) ≈ [0 10; -10 0]
+
+            # Neither single hop has weight, but the pair is legal. Width
+            # one must neither split it nor access a nonexistent column.
+            b = two_electron_block(T, 0, 1)
+            M.block_propose!(b, pf, [1, 1], nothing, 2)
+            @test b.pending == [2, 1]
+            @test !b.rebuild && only(pf) == 2
+            M.block_propose!(b, pf, [1, 1], nothing, 1)
+            @test b.pending == [1, 2]
+            @test !b.rebuild && only(pf) == 2
+            M.block_accept!(b, pf)
+            @test isempty(b.pending)
+            @test M.block_inverse(b, 1) == [0 0.5; -0.5 0]
+
+            # Inject a contraction error before the merge to distinguish
+            # a delayed refresh from an immediate full factorization.
+            for error in (1e-12, 1e-4, NaN)
+                b = two_electron_block(T, 0.5, 1)
+                M.block_propose!(b, pf, [1, 0], nothing)
+                b.H[1,1,1] += error
+                M.block_accept!(b, pf)
+                @test only(b.refresh) == (error == 1e-12)
+                if !only(b.refresh)
+                    @test M.block_inverse(b, 1) == [0 2; -2 0]
+                end
+                M.block_flush!(b)
+                @test !only(b.refresh)
+                @test M.block_inverse(b, 1) == [0 2; -2 0]
             end
         end
     end

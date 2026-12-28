@@ -44,6 +44,14 @@ file headers preserved inside each submodule.
 
 ---
 
+## Delayed Pfaffian updates
+
+`MVMCOptimizers.jl/src/pfaffian_block.jl` adapts the algorithm from
+[updated_tdi.tcc in mVMC 1.5.0](https://github.com/issp-center-dev/mVMC/blob/v1.5.0/src/pfupdates/updated_tdi.tcc),
+copyright (C) Dept. Phys., Univ. Tokyo. The Julia port retains the MPL-2.0
+notice. The full license is in
+[`ordinary_real_inverse.LICENSE`](MVMCOptimizers.jl/src/ordinary_real_inverse.LICENSE).
+
 ## C mVMC reference (test fixtures, NOT source)
 
 Julia-mVMC ships the following fixtures in `test/integration/reference/`
